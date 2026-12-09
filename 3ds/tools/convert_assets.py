@@ -517,7 +517,9 @@ def bake_character(char_id, zoom, out_dir):
     rig = LipSyncRig.for_character(char_id)
     rig_lines = []
     wanted = re.compile(r'^((idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?)(-[a-z0-9]+)?|hey|cheer|scared|hairBlow|hairFall'
-                        r'|shoot[1-4]|combo\d+|drop\d+|doorclosed|kick[12])$')
+                        r'|shoot[1-4]|combo\d+|drop\d+|doorclosed|kick[12]'
+                        # Blazin's fight (pico-blazin / darnell-blazin)
+                        r'|block|dodge|fakeout|taunt|punch(High|Low)[12]|hit(High|Low|Spin)|uppercut(Prep|Hit)?|pissed|cringe)$')
     origin = None
     # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
     # defines singUP twice: first as its death loop, then as the real one).
@@ -614,7 +616,7 @@ ANIM_PROP_MAX_FRAMES = 12
 ANIM_PROP_MAX_PIXELS = 600_000  # a prop whose frames need more texture than this stays static
 
 
-def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel):
+def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel, alpha=1.0):
     """Bakes a stage prop's animation(s): danceLeft/danceRight when it dances on the beat, else its starting one.
     At most 12 frames at 12 fps; returns False if a frame does not fit a texture page."""
     anims = {a['name']: a for a in prop['animations']}
@@ -658,7 +660,7 @@ def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel):
     dance = float(prop.get('danceEvery') or 0)
     scroll = prop.get('scroll', [1, 1])
     lines.append(f"aprop|{';'.join(names_out)}|{round(pos[0] * s)}|{round(pos[1] * s)}|{scroll[0]}|{scroll[1]}|{prop.get('zIndex', 0)}"
-                 f"|{full[0] / baked[0]:.4f}|{full[1] / baked[1]:.4f}|{dance}")
+                 f"|{full[0] / baked[0]:.4f}|{full[1] / baked[1]:.4f}|{dance}|{prop.get('name', '')}|{alpha:g}")
     return True
 
 
@@ -668,6 +670,10 @@ def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel):
 #  add: props the script creates; overlay: screen-space pictures (400x240, centre x, centre y, scale);
 #  extra: characters the script adds (id, feet x, feet y, scroll x, scroll y, zIndex).
 STAGE_SCRIPTS = {
+    'phillyBlazin': {
+        # phillyBlazin.hxc: the sky glow, the multiply layer, the white glow and the bolt only show during lightning.
+        'alpha': {'skyAdditive': 0.0, 'lightning': 0.0, 'foregroundMultiply': 0.0, 'additionalLighten': 0.0},
+    },
     'sserafim': {
         # sserafim.hxc: cutscene-only props, the placeholder floor; the door appears when Yunjin kicks it open.
         'hide': {'backTablesCutscene', 'burgerCutscene', 'fucker'},
@@ -742,7 +748,7 @@ def bake_stage(stage_id, out_dir):
                 xml, txt = asset_path(ref, '.xml', libs), asset_path(ref, '.txt', libs)
                 sp = Sparrow(png, xml) if xml else Packer(png, txt) if txt else None
             if sp and sp.frames and prop.get('animations'):
-                if bake_animated_prop(atl, lines, len(lines), prop, sp, pos, s, (fx, fy), (bx, by), pixel):
+                if bake_animated_prop(atl, lines, len(lines), prop, sp, pos, s, (fx, fy), (bx, by), pixel, alpha):
                     continue
                 # Too big to animate: its first frame, static.
                 first = prop['animations'][0].get('prefix') or ''
@@ -768,8 +774,9 @@ def bake_stage(stage_id, out_dir):
         pos = c.get('position', [0, 0])
         cam = c.get('cameraOffsets', [0, 0])
         scroll = c.get('scroll', [1, 1])
+        # "scale": the stage scales this character (Blazin: Pico and Darnell at 1.75)
         lines.append(f"char|{role}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(cam[0] * s)}|{round(cam[1] * s)}|{c.get('zIndex', 0)}"
-                     f"|{scroll[0]}|{scroll[1]}")
+                     f"|{scroll[0]}|{scroll[1]}|{float(c.get('scale', 1.0)):g}")
     for cid, x, y, sx, sy, z in script.get('extra', []):
         lines.append(f"extra|{cid}|{round(x * s)}|{round(y * s)}|{sx}|{sy}|{z}")
     dust = {}
@@ -1188,6 +1195,8 @@ SOUNDS = {
     'intro1-pixel': 'shared/sounds/gameplay/countdown/pixel/introONE.ogg',
     'introGo-pixel': 'shared/sounds/gameplay/countdown/pixel/introGO.ogg',
     'thunder_1': 'week2/sounds/thunder_1.ogg', 'thunder_2': 'week2/sounds/thunder_2.ogg',
+    'Lightning1': 'weekend1/sounds/Lightning1.ogg', 'Lightning2': 'weekend1/sounds/Lightning2.ogg',
+    'Lightning3': 'weekend1/sounds/Lightning3.ogg',
     'train_passes': 'week3/sounds/train_passes.ogg',
     'carPass0': 'week4/sounds/carPass0.ogg', 'carPass1': 'week4/sounds/carPass1.ogg',
 }
@@ -1521,6 +1530,12 @@ EVENT_TYPES = {'FocusCamera': 0, 'PlayAnimation': 1, 'ZoomCamera': 2, 'SetCamera
                'sserafimFlash': 10, 'sserafimPulseLights': 11, 'sserafimKick': 12, 'sserafimEnd': 13, 'sserafimBeautiful': 14}
 # Note kinds the engine knows (source/chart.h); any other kind is 1.
 NOTE_KINDS = {'sakura-joint': 2, 'sakura-bf1': 3, 'sakura-bf2': 4}
+# Blazin: 10 + the index here (source/play.c BLAZIN_* tables follow this order).
+BLAZIN_KINDS = ['punchlow', 'punchlowblocked', 'punchlowdodged', 'punchlowspin', 'punchhigh', 'punchhighblocked',
+                'punchhighdodged', 'punchhighspin', 'blockhigh', 'blocklow', 'blockspin', 'dodgehigh', 'dodgelow',
+                'dodgespin', 'hithigh', 'hitlow', 'hitspin', 'picouppercutprep', 'picouppercut', 'darnelluppercutprep',
+                'darnelluppercut', 'idle', 'fakeout', 'taunt', 'tauntforce', 'reversefakeout']
+NOTE_KINDS.update({'weekend-1-' + k: 10 + i for i, k in enumerate(BLAZIN_KINDS)})
 ICON_IDS = set()  # health icons named by SetHealthIcon events
 STYLES = {'funkin'}  # note styles used by the converted songs
 PLAYERS = set()  # characters that play as the player: Stage.hx flips them the other way (flipX = !data.flipX)

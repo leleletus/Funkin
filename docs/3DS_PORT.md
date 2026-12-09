@@ -22,6 +22,8 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
   - el menú de pausa;
   - los efectos de los scripts de escenario: las ventanas de Philly que cambian de color, el tren de la semana 3 (con el pelo de GF al viento), el coche de la semana 4, los relámpagos de la semana 2 (con los sustos de Boyfriend y GF) y los disparos de Pico en Stress;
   - GF celebra el combo de 50 y llora al perder un combo grande;
+  - **el A-Bot de Nene** (`nene.hxc`): el altavoz en el que se sienta en las versiones Pico y Weekend 1, con su golpe en cada baile, los ojos que miran a quien canta (`FocusCamera`) y el visualizador de 7 barras, calculado en el PC a partir del espectro de la canción (bandas logarítmicas de 10 Hz a 22 kHz entre -65 y -25 dB, como el `SpectralAnalyzer` del juego) y guardado como `songs/<id>/viz.bin` (7 bytes por 1/24 s);
+  - el "Sick!!" y los números del combo en la cámara del HUD, en las posiciones y con la caída del juego (`PopUpStuff`);
   - **Spaghetti** (`sserafim.hxc` reescrito en C): seis personajes que aparecen y cantan según los eventos `sserafimShow`/`sserafimSing`, la patada de Yunjin a la puerta del camión (con su sonido y la puerta que queda en el suelo), las poses de Sakura con Boyfriend (`sakura-joint`, `-bf1`, `-bf2`), GF "beautiful", los iconos que cambian (`SetHealthIcon`), las luces que laten al ritmo en colores, las luces del camión, el oscurecido, la tapa negra, el destello, el polvo del comienzo que se despeja tras la patada, las bocas sincronizadas con la canción (lip sync a 24 fps) y el final "SEE YOU".
 - **Diálogos** de la semana 6 y **cinemáticas en vídeo** de la semana 7 (Ugh, Guns, Stress) y de Weekend 1 (Darnell, 2hot, Blazin).
 - **Game Over** como el original (caída, bucle con "RETRY", confirmación) con su música en las 4 versiones.
@@ -164,6 +166,12 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 | Selección de personaje animada | Retratos de Boyfriend y Pico |
 | Fuentes del juego | Fuente del sistema de la consola |
 | Mods (Polymod, scripts `.hxc`) | Fuera (no hay intérprete de Haxe) |
+
+## Notas de fidelidad (cómo se comprobó)
+
+- **Bocas de Spaghetti:** la posición se calcula como flixel-animate (`FlxSpriteElement` toma solo la posición del símbolo "mouth" y le suma su rotación; el sprite se dibuja desde la esquina de sus límites, con flipX dentro de su caja, rotado alrededor de su centro y menos su `offset`). Se verificó componiendo las cinco caras en el PC.
+- **Yunjin:** su posición del script más (+28, −60) px del juego, medido para que la puerta de su patada (kick2, cuadro 22) caiga exactamente sobre la puerta fija `truckDoor` (99,8 % de coincidencia). El origen que el juego usa para los personajes de Animate (su hitbox) y el del motor (base del primer cuadro de idle) difieren en eso para ella.
+- **Tintes de color:** en Azahar los tintes con mezcla de color (`C2D_PlainImageTint` con *blend*) no se ven, solo la transparencia. Por eso el oscurecido de Spaghetti es una capa negra y el color del polvo se aplica al convertir. Las luces de colores que laten detrás del camión se ven blancas en Azahar; falta comprobar en la consola real si allí sí toman color.
 
 ## Siguientes pasos
 

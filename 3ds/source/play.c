@@ -43,6 +43,7 @@ typedef struct
   bool danceRight, singing;
   int idle, danceL, danceR, sing[4], miss[4];
   float scrollX, scrollY; // parallax, like props (1: moves with the camera)
+  float stageScale;       // the stage's scale for this character (Blazin's fighters: 1.75)
   bool hidden;            // stage scripts hide and show characters
   bool noDance;           // danceEvery 0: holds its animation (Yunjin before she kicks the door open)
   s8 sings;               // sings on the notes of 0 the player, 1 the opponent, -1 neither (Girlfriend)
@@ -154,6 +155,10 @@ static u32 pulseColor[4];
 static float pulseLen;
 static char iconOverride[2][20];
 static Sfx *sserafimSfx[4]; // doorKick1, doorKick2, end1, end2
+// phillyBlazin.hxc: lightning every 7-15 s (the sky glow, a white flash, a bolt at a random x, a thunder sound).
+static bool blazinStage;
+static float lightningIn;
+static Sfx *lightningSfx[3];
 static const int SSERAFIM_CHAR[6] = {3, 1, 4, 5, 0, 2}; // event order: Yunjin, Kazuha, Chaewon, Eunchae, Sakura, GF
 // Game over (GameOverSubState): the stage and the other characters are freed, the player's death atlas is loaded.
 static enum { DEATH_NONE, DEATH_FALL, DEATH_LOOP, DEATH_CONFIRM } death;
@@ -216,6 +221,7 @@ static bool charLoad(Character *c, const char *id)
   snprintf(name, sizeof(name), "char-%s", id);
   memset(c, 0, sizeof(*c));
   c->scrollX = c->scrollY = 1.0f;
+  c->stageScale = 1.0f;
   c->sings = -1;
   if (!atlasLoad(&c->atlas, DATA "/gfx", name)) return false;
   c->loaded = true;
@@ -426,9 +432,57 @@ static void charUpdate(Character *c, float dt)
   }
 }
 
+// Blazin's fight (pico-blazin.hxc, darnell-blazin.hxc): each note kind (10 + index, see convert_assets.py
+// BLAZIN_KINDS) makes Pico and Darnell react, differently when the player hits or misses it.
+enum { B_NONE, B_PH, B_PL, B_BL, B_DO, B_ID, B_FK, B_UP, B_UC, B_UH, B_HH, B_HL, B_HS, B_TA, B_PI, B_CR };
+static const char *BLAZIN_ANIM[] = {"", "punchHigh", "punchLow", "block", "dodge", "idle", "fakeout", "uppercutPrep",
+                                    "uppercut", "uppercutHit", "hitHigh", "hitLow", "hitSpin", "taunt", "pissed", "cringe"};
+static const u8 BLAZIN_PICO_HIT[26] = {B_PL, B_PL, B_PL, B_PL, B_PH, B_PH, B_PH, B_PH, B_BL, B_BL, B_BL, B_DO, B_DO,
+                                       B_DO, B_HH, B_HL, B_HS, B_UP, B_UC, B_ID, B_UH, B_ID, B_FK, B_TA, B_TA, B_NONE};
+static const u8 BLAZIN_PICO_MISS[26] = {B_HL, B_HL, B_HL, B_HS, B_HH, B_HH, B_HH, B_HS, B_HH, B_HL, B_HS, B_HH, B_HL,
+                                        B_HS, B_HH, B_HL, B_HS, B_PH, B_UC, B_ID, B_UH, B_ID, B_HH, B_TA, B_TA, B_ID};
+static const u8 BLAZIN_DARNELL_HIT[26] = {B_HL, B_BL, B_DO, B_HS, B_HH, B_BL, B_DO, B_HS, B_PH, B_PL, B_PH, B_PH, B_PL,
+                                          B_PH, B_PH, B_PL, B_PH, B_NONE, B_UH, B_UP, B_UC, B_ID, B_CR, B_PI, B_PI, B_FK};
+static const u8 BLAZIN_DARNELL_MISS[26] = {B_PL, B_PL, B_PL, B_PL, B_PH, B_PH, B_PH, B_PH, B_PH, B_PL, B_PH, B_PH, B_PL,
+                                           B_PH, B_PH, B_PL, B_PH, B_HH, B_DO, B_UP, B_UC, B_ID, B_NONE, B_PI, B_PI, B_NONE};
+static bool blazinAlt[2];
+
+static void blazinPlay(int who, int code)
+{
+  Character *c = &chars[who];
+  if (!c->loaded || code == B_NONE) return;
+  char name[24];
+  if (code == B_PH || code == B_PL) // the punches alternate between their 1 and 2 versions
+  {
+    blazinAlt[who] = !blazinAlt[who];
+    snprintf(name, sizeof(name), "%s%c", BLAZIN_ANIM[code], blazinAlt[who] ? '1' : '2');
+  }
+  else
+    snprintf(name, sizeof(name), "%s", BLAZIN_ANIM[code]);
+  // moveToFront for the attacks, moveToBack otherwise (zIndex 3000 / 2000)
+  c->z = (code == B_PH || code == B_PL || code == B_UP || code == B_UC) ? 3000 : 2000;
+  if (code == B_ID)
+  {
+    c->singing = false;
+    charPlay(c, c->idle);
+  }
+  else
+    charPlayEvent(c, name);
+}
+
+static bool blazinReact(int kind, bool miss)
+{
+  if (kind < 10 || kind >= 36) return false;
+  int k = kind - 10;
+  blazinPlay(0, (miss ? BLAZIN_PICO_MISS : BLAZIN_PICO_HIT)[k]);
+  blazinPlay(1, (miss ? BLAZIN_DARNELL_MISS : BLAZIN_DARNELL_HIT)[k]);
+  return true;
+}
+
 // Every character that sings on `side`'s notes (sserafimSing switches them between the player and the opponent).
 static void singAll(int side, int dir, bool miss, int kind)
 {
+  if (side == 0 && blazinReact(kind, miss)) return;
   for (int i = 0; i < NCHARS; i++)
   {
     // sserafim-sakura.hxc: her note kinds (Boyfriend's poses and the joint ones) play whoever is set to sing.
@@ -448,7 +502,7 @@ static void charDraw(Character *c, float depth)
 {
   if (!c->loaded || c->anim < 0 || c->hidden) return;
   AtlasAnim *an = &c->atlas.anims[c->anim];
-  float k = stageZoom * c->atlas.drawScale;
+  float k = stageZoom * c->atlas.drawScale * c->stageScale;
   // Flixel's parallax, like the props'.
   float x = c->x - (camX - TOP_W / 2) * c->scrollX - (c->atlas.originX + an->offX) * k;
   float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k;
@@ -534,7 +588,7 @@ static void charFocus(int who)
   Character *c = &chars[who];
   if (!c->loaded) c = &chars[1];
   if (!c->loaded) return;
-  float k = stageZoom * c->atlas.drawScale;
+  float k = stageZoom * c->atlas.drawScale * c->stageScale;
   camTargetX = c->x + c->atlas.camX * k + c->camOffX;
   camTargetY = c->y - (c->idleHeight / 2.0f - c->atlas.camY) * k + c->camOffY;
 }
@@ -586,6 +640,12 @@ void playExit(void)
     sserafimSfx[i] = NULL;
   }
   sserafim = false;
+  for (int i = 0; i < 3; i++)
+  {
+    sfxFree(lightningSfx[i]);
+    lightningSfx[i] = NULL;
+  }
+  blazinStage = false;
 }
 
 static int cmpProp(const void *a, const void *b)
@@ -841,6 +901,13 @@ static void resetSong(void)
   lastCountdown = 99;
   charFocus(1);
   camTweenLen = 0;
+  if (blazinStage)
+  {
+    // phillyBlazin.hxc initializeCamera(): Girlfriend's focus point + (50, -90), and no camera events after.
+    charFocus(2);
+    camTargetX += 50 * TOP_W / 1280.0f * stageZoom;
+    camTargetY -= 90 * TOP_W / 1280.0f * stageZoom;
+  }
   if (sserafim)
   {
     // playCutsceneFromRestart(): the camera at (1070, 470), zoom 0.55.
@@ -939,6 +1006,13 @@ bool playEnter(int index, const char *d)
       sserafimSfx[i] = sfxLoad(path);
     }
   }
+  blazinStage = strcmp(song->stage, "phillyBlazin") == 0;
+  for (int i = 0; blazinStage && i < 3; i++)
+  {
+    snprintf(path, sizeof(path), DATA "/sfx/Lightning%d.pcm", i + 1);
+    lightningSfx[i] = sfxLoad(path);
+  }
+  lightningIn = 1000;
   int extras = 0;
   snprintf(path, sizeof(path), DATA "/gfx/stage-%s.txt", song->stage);
   stageZoom = 1.0f;
@@ -972,6 +1046,7 @@ bool playEnter(int index, const char *d)
       p->scaleY = b;
       p->danceEvery = dance;
       p->alpha = 1.0f;
+      lineTail(line, 11, p->name, sizeof(p->name), &p->alpha);
     }
     else if (sscanf(line, "rect|%x|%d|%d|%d|%d|%f|%f|%d", &rgb, &px, &py, &rw, &rh, &c, &e2, &z) == 8 && propCount < MAX_PROPS)
     {
@@ -1054,8 +1129,8 @@ bool playEnter(int index, const char *d)
     }
     else if (sscanf(line, "char|%23[^|]|%f|%f|%f|%f|%d", who, &a, &b, &c, &e2, &z) == 6)
     {
-      float sx = 1, sy = 1;
-      sscanf(line, "char|%*[^|]|%*f|%*f|%*f|%*f|%*d|%f|%f", &sx, &sy);
+      float sx = 1, sy = 1, csc = 1;
+      sscanf(line, "char|%*[^|]|%*f|%*f|%*f|%*f|%*d|%f|%f|%f", &sx, &sy, &csc);
       int idx = strcmp(who, "bf") == 0 ? 0 : strcmp(who, "dad") == 0 ? 1 : 2;
       // Girlfriend as the opponent (Tutorial) stands where she always does.
       if (idx == 2 && !chars[2].loaded) idx = 1;
@@ -1067,6 +1142,7 @@ bool playEnter(int index, const char *d)
       chars[idx].z = z;
       chars[idx].scrollX = sx;
       chars[idx].scrollY = sy;
+      chars[idx].stageScale = csc > 0 ? csc : 1.0f;
     }
   }
   if (f) fclose(f);
@@ -1717,7 +1793,27 @@ Scene playUpdate(float dt, u32 down, u32 held)
   popup.age += dt;
   for (int i = 0; i < NCHARS; i++)
     charUpdate(&chars[i], dt);
-  if (sserafim) sserafimUpdate(dt);
+  if (sserafim || blazinStage) sserafimUpdate(dt); // stage script clock and prop fades
+  if (blazinStage && st.started && (lightningIn -= dt) <= 0)
+  {
+    lightningIn = 7000 + rand() % 8000;
+    flashProp("skyAdditive", 0.7f, 1.5f, 0);
+    flashProp("additionalLighten", 0.3f, 0.3f, 0);
+    float k = TOP_W / 1280.0f * stageZoom;
+    int bx = rand() % 100 < 65 ? -250 + rand() % 531 : 780 + rand() % 121;
+    for (int i = 0; i < propCount; i++)
+      if (strcmp(props[i].name, "lightning") == 0 && props[i].anim >= 0)
+      {
+        // the strike plays once; it fades over its own length
+        const AtlasAnim *la = &stageAtlas.anims[props[i].anim];
+        props[i].x = (int)(bx * k);
+        props[i].animMs = 0;
+        props[i].alpha = props[i].fadeFrom = 1.0f;
+        props[i].fadeStart = stageMs;
+        props[i].fadeLen = la->count * 1000.0f / (la->fps ? la->fps : 24);
+      }
+    sfxPlay(lightningSfx[rand() % 3], 1.0f);
+  }
   for (int i = 0; i < propCount; i++)
     props[i].animMs += dt;
   phillyMs += dt;
@@ -1786,6 +1882,7 @@ static float strumX(int lane8)
 {
   // Opponent strumline at x 48, the player's at width / 2 + 48 (1280 px wide), lanes 112 px apart.
   float base = lane8 >= 4 ? 48.0f : 640.0f + 48.0f;
+  if (blazinStage && lane8 < 4) base = 640.0f - 2 * 112.0f; // blazin.hxc: centerPlayerStrumline()
   return (base + (lane8 & 3) * 112.0f + 52.0f) * (TOP_W / 1280.0f);
 }
 
@@ -1793,7 +1890,7 @@ static void drawStrums(void)
 {
   for (int lane8 = 0; lane8 < 8; lane8++)
   {
-    if (lane8 >= 4 && sserafim) break; // hideOpponentStrumline()
+    if (lane8 >= 4 && (sserafim || blazinStage)) break; // hideOpponentStrumline()
     int l = lane8 & 3;
     char name[16];
     int f;
@@ -1921,13 +2018,15 @@ static void drawPopup(void)
   if (!popup.rating || popup.age > 700) return;
   const float k = TOP_W / 1280.0f;
   float t = popup.age / 1000.0f;
+  // comboPopUps.offsets ([480, -50] in Blazin)
+  float offX = blazinStage ? 480 : 0, offY = blazinStage ? -50 : 0;
   float alpha = popup.age < 500 ? 1.0f : 1.0f - (popup.age - 500) / 200.0f;
   int rf = hudFrame(popup.rating, 0);
   if (rf >= 0)
   {
     float w = 403 * 0.65f, h = 152 * 0.65f; // the judgement image's size in the game
     float y = 720 * 0.45f - 60 + h / 2 + (-157 * t + 0.5f * 550 * t * t);
-    atlasDrawFrame(&hud, rf, (1280 * 0.474f + w / 2) * k, y * k, 0.7f, alpha);
+    atlasDrawFrame(&hud, rf, (1280 * 0.474f + w / 2 + offX) * k, (y + offY) * k, 0.7f, alpha);
   }
   if (popup.combo >= 10)
   {
@@ -1940,7 +2039,7 @@ static void drawPopup(void)
       name[3] = digits[i];
       int loop = n - i; // the ones digit is n = 1, the rightmost
       float x = 1280 * 0.507f - 36 * loop - 65 + 94 * 0.45f / 2;
-      atlasDrawFrame(&hud, hudFrame(name, 0), x * k, y * k, 0.7f, alpha);
+      atlasDrawFrame(&hud, hudFrame(name, 0), (x + offX) * k, (y + offY) * k, 0.7f, alpha);
     }
   }
 }

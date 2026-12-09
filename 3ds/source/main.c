@@ -247,12 +247,15 @@ static Scene enterScene(Scene from, Scene to)
   return to;
 }
 
+static float shotAt[16];
+static int shotCount, shotNext;
+
 static void readAutotest(Scene *scene)
 {
   FILE *at = fopen(DATA "/autotest.txt", "r");
   if (!at) return;
-  char a[32] = "", b[32] = "hard", c[16] = "";
-  int n = fscanf(at, "%31s %31s %15s", a, b, c);
+  char a[32] = "", b[32] = "hard", c[16] = "", d[128] = "";
+  int n = fscanf(at, "%31s %31s %15s %127s", a, b, c, d);
   fclose(at);
   if (n < 1) return;
   autotestStart = nowMs();
@@ -293,6 +296,11 @@ static void readAutotest(Scene *scene)
   snprintf(playDiff, sizeof(playDiff), "%s", b);
   autotest = AT_SONG;
   autotestSeconds = atof(c) > 0 ? atof(c) : 30;
+  // Optional 4th field: song seconds to capture at ("28,48"), to compare with the original game's captures
+  // (3ds/tools/compare_reference.py).
+  shotCount = 0;
+  for (char *tok = strtok(d, ","); tok && shotCount < 16; tok = strtok(NULL, ","))
+    shotAt[shotCount++] = (float)atof(tok);
   playSong = findSong(a);
   *scene = enterScene(*scene, SCENE_PLAY);
 }
@@ -521,6 +529,13 @@ int main(void)
         logLine("t=%.1fs scene=%d pos=%.0fms fps=%.1f cpu=%.2fms gpu=%.2fms decode=%.1f%% score=%d hit=%d miss=%d health=%.2f tex=%luKB linearFree=%luKB",
                 (nowMs() - autotestStart) / 1000.0, scene, scene == SCENE_PLAY ? s->songPos : 0, fps, cpuMs, gpuMs, audioDecodeUsecPerSec() / 10000.0f, s->score,
                 s->notesHit, s->misses, s->health, (unsigned long)(scene == SCENE_PLAY ? s->textureKB : menuTextureKB()), (unsigned long)linearFreeKB());
+    }
+    if (autotest == AT_SONG && scene == SCENE_PLAY && shotNext < shotCount && playStats()->songPos >= shotAt[shotNext] * 1000)
+    {
+      char name[64];
+      snprintf(name, sizeof(name), "ref-%s-%d", songs[playSong].id, (int)shotAt[shotNext]);
+      saveScreenshot(name);
+      shotNext++;
     }
     if (autotest && scene == SCENE_PLAY && playStats()->started && cpuMs > worstCpu) worstCpu = cpuMs;
     if (autotest == AT_SONG && (nowMs() - autotestStart > autotestSeconds * 1000.0 || scene != SCENE_PLAY))

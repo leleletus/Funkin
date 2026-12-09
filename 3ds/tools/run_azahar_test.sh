@@ -5,6 +5,8 @@
 #   3ds/tools/run_azahar_test.sh tour <seconds per screen> <total seconds>
 #   SECONDS_LIMIT=900 3ds/tools/run_azahar_test.sh week <week id> <difficulty>
 #   SECONDS_LIMIT=120 3ds/tools/run_azahar_test.sh die <song> <difficulty>    (game over, retry)
+#   SHOTS=28,48 3ds/tools/run_azahar_test.sh <song> <difficulty> <seconds>   (also captures at those song seconds:
+#                                              ref-<song>-<second>.bmp, to compare with the original game)
 #
 # The game saves its own screenshots (both screens, BMP) during autotests; with SHOT_DIR set they are copied there.
 #
@@ -43,7 +45,7 @@ close_azahar
 mkdir -p "$SD"
 rm -rf "$SD/funkin3ds"
 cp -r "$HERE/build-data/funkin3ds" "$SD/" && cp "$HERE/funkin3ds.3dsx" "$SD/" || exit 1
-echo "$SONG $DIFF $SECONDS_TO_PLAY" > "$SD/funkin3ds/autotest.txt"
+echo "$SONG $DIFF $SECONDS_TO_PLAY ${SHOTS:-}" > "$SD/funkin3ds/autotest.txt"
 # SETTINGS="downscroll 1" (lines of settings.txt) tests with preferences changed
 [ -n "${SETTINGS:-}" ] && printf "%s\n" "$SETTINGS" > "$SD/funkin3ds/settings.txt"
 rm -f "$LOG"
