@@ -471,7 +471,7 @@ int main(void)
         fpsSamples++;
         if (fps < minFps) minFps = fps;
       }
-      if (autotest == AT_SONG && scene == SCENE_PLAY && s->started && ((int)((nowMs() - autotestStart) / 1000) % 2) == 0)
+      if (autotest == AT_SONG && scene == SCENE_PLAY && s->started && ((int)((nowMs() - autotestStart) / 1000) % 10) == 0)
       {
         char name[48];
         snprintf(name, sizeof(name), "song-%s-%03d", songs[playSong].id, (int)((nowMs() - autotestStart) / 1000));
