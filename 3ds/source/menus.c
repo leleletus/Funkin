@@ -806,6 +806,9 @@ static void creditsDraw(void)
 // ------------------------------------------------------------------ options
 
 static int optSel;
+bool perfTestRequested;
+char perfTestSummary[128];
+#define OPTION_COUNT 5
 
 static void optionsEnter(void)
 {
@@ -818,8 +821,23 @@ static Scene optionsUpdate(float dt, u32 down)
   (void)dt;
   if (down & (KEY_UP | KEY_DOWN))
   {
-    optSel = (optSel + ((down & KEY_DOWN) ? 1 : 3)) % 4;
+    optSel = (optSel + ((down & KEY_DOWN) ? 1 : OPTION_COUNT - 1)) % OPTION_COUNT;
     sfxPlay(sfxScroll, 0.6f);
+  }
+  if (optSel == 4)
+  {
+    if (down & KEY_A)
+    {
+      settingsSave();
+      perfTestRequested = true;
+      sfxPlay(sfxConfirm, 0.6f);
+    }
+    if (down & KEY_B)
+    {
+      sfxPlay(sfxCancel, 0.6f);
+      return SCENE_MAINMENU;
+    }
+    return SCENE_OPTIONS;
   }
   int dir = (down & (KEY_RIGHT | KEY_A)) ? 1 : (down & KEY_LEFT) ? -1 : 0;
   if (dir)
@@ -853,22 +871,25 @@ static void optionsDraw(void)
   C2D_DrawRectSolid(0, 0, 0.15f, TOP_W, TOP_H, rgba(0xEA, 0x71, 0xFD, 120));
   text("OPTIONS", 200, 20, 1.0f, WHITE, C2D_AlignCenter);
   char line[64];
-  const char *names[4] = {"Downscroll", "Ghost Tapping", "Note Offset", "Performance Info"};
-  for (int i = 0; i < 4; i++)
+  const char *names[OPTION_COUNT] = {"Downscroll", "Ghost Tapping", "Note Offset", "Performance Info", "Performance Test"};
+  for (int i = 0; i < OPTION_COUNT; i++)
   {
     if (i == 0) snprintf(line, sizeof(line), "%s:  %s", names[i], settings.downscroll ? "ON" : "OFF");
     else if (i == 1) snprintf(line, sizeof(line), "%s:  %s", names[i], settings.ghostTapping ? "ON" : "OFF");
     else if (i == 2) snprintf(line, sizeof(line), "%s:  %d ms", names[i], settings.noteOffset);
-    else snprintf(line, sizeof(line), "%s:  %s", names[i], settings.perfInfo ? "ON" : "OFF");
-    text(line, 200, 64 + i * 38, i == optSel ? 0.85f : 0.7f, i == optSel ? rgba(255, 255, 140, 255) : WHITE, C2D_AlignCenter);
+    else if (i == 3) snprintf(line, sizeof(line), "%s:  %s", names[i], settings.perfInfo ? "ON" : "OFF");
+    else snprintf(line, sizeof(line), "%s  (A)", names[i]);
+    text(line, 200, 56 + i * 34, i == optSel ? 0.85f : 0.7f, i == optSel ? rgba(255, 255, 140, 255) : WHITE, C2D_AlignCenter);
   }
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
-  static const char *help[4] = {"Notes come from the top and the\nstrumline sits at the bottom.",
-                                "Pressing a key with no note\nis not counted as a miss.",
-                                "Move the notes if they feel early\nor late (positive: later).",
-                                "Bottom screen while playing:\nperformance numbers or the score."};
-  text(help[optSel], BOT_W / 2, 80, 0.55f, WHITE, C2D_AlignCenter);
+  static const char *help[OPTION_COUNT] = {"Notes come from the top and the\nstrumline sits at the bottom.",
+                                           "Pressing a key with no note\nis not counted as a miss.",
+                                           "Move the notes if they feel early\nor late (positive: later).",
+                                           "Bottom screen while playing:\nperformance numbers or the score.",
+                                           "Plays every song by itself for\n25 s (about 35 min) and writes\nthe numbers to log.txt.\nSTART stops it."};
+  text(help[optSel], BOT_W / 2, 60, 0.55f, WHITE, C2D_AlignCenter);
+  if (optSel == 4 && perfTestSummary[0]) text(perfTestSummary, BOT_W / 2, 150, 0.5f, rgba(255, 255, 140, 255), C2D_AlignCenter);
   drawBottomHint("Up/Down: choose   Left/Right/A: change   B: save");
 }
 

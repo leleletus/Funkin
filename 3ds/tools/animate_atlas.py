@@ -7,9 +7,10 @@ once, single frame), mask layers (LT "Clp", and the layers they clip, "Clpb") an
 game's characters and are ignored.
 """
 import json
+import math
 import os
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageFilter
 
 
 def _matrix(mx):
@@ -33,6 +34,25 @@ def _mul(p, c):
 
 
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def _effect(si, matrix):
+    """Colour effect and filters of a symbol instance that the frames show: the alpha multiplier (C: AM, or M 'CA'),
+    and a blur filter (F: BLF), which also widens a movie clip's bounds by its size."""
+    out = {}
+    c = si.get('C')
+    if isinstance(c, dict):
+        am = c.get('AM', c.get('alphaMultiplier'))
+        if am is not None and float(am) < 1.0:
+            out['alpha'] = max(0.0, float(am))
+    for f in si.get('F') or []:
+        if isinstance(f, dict) and f.get('N') in ('BLF', 'blurFilter'):
+            scale = abs(matrix[0]) or 1.0
+            bx, by = float(f.get('BLX', 0)), float(f.get('BLY', 0))
+            out['blur'] = (bx * scale, by * scale)
+            if si.get('ST') in ('MC', 'movieclip'):
+                out['expand'] = (math.ceil(bx) * scale, math.ceil(by) * scale)
+    return out
 
 
 # Animate's long key names (an older, unoptimised export: the A-Bot's atlases) -> the short ones used here.
@@ -144,15 +164,34 @@ class AnimateAtlas:
                             sub = min(first + local, n - 1)
                         else:
                             sub = (first + local) % n
-                        self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), out, mark,
+                        inner = []
+                        self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), inner, mark,
                                    inside or bool(mark and si['SN'] in mark))
+                        effect = _effect(si, matrix)
+                        if effect and inner:
+                            out.append((('fx', effect, inner), None, any(p[2] for p in inner)))
+                        else:
+                            out.extend(inner)
                 break
 
     def _boxes(self, parts):
         """Bounding boxes of drawn parts (a masked group counts with its content)."""
         for name, m, _ in parts:
+            if isinstance(name, tuple) and name[0] == 'fx':
+                # A movie clip's blur widens its bounds by the blur's size (flixel-animate's expandFilterBounds).
+                ex, ey = name[1].get('expand', (0, 0))
+                for b in self._boxes(name[2]):
+                    yield (b[0] - ex, b[1] - ey, b[2] + ex, b[3] + ey)
+                continue
             if isinstance(name, tuple):
-                yield from self._boxes(name[2])
+                # A masked layer only covers what its mask lets through (flixel-animate's bounds do the same).
+                inner, shape = list(self._boxes(name[2])), list(self._boxes(name[1]))
+                if inner and shape:
+                    c = (min(b[0] for b in inner), min(b[1] for b in inner), max(b[2] for b in inner), max(b[3] for b in inner))
+                    k = (min(b[0] for b in shape), min(b[1] for b in shape), max(b[2] for b in shape), max(b[3] for b in shape))
+                    box = (max(c[0], k[0]), max(c[1], k[1]), min(c[2], k[2]), min(c[3], k[3]))
+                    if box[0] < box[2] and box[1] < box[3]:
+                        yield box
                 continue
             a, b, c, d, tx, ty = m
             w, h = self.sprites[name].size
@@ -163,6 +202,16 @@ class AnimateAtlas:
     def _raster(self, parts, size, left, top):
         canvas = Image.new('RGBA', size, (0, 0, 0, 0))
         for name, m, _ in parts:
+            if isinstance(name, tuple) and name[0] == 'fx':
+                layer = self._raster(name[2], size, left, top)
+                fx = name[1]
+                if fx.get('blur'):
+                    bx, by = fx['blur']
+                    layer = layer.filter(ImageFilter.BoxBlur(max(1, round((bx + by) / 4))))
+                if fx.get('alpha', 1.0) < 1.0:
+                    layer.putalpha(layer.getchannel('A').point(lambda v, a=fx['alpha']: round(v * a)))
+                canvas.alpha_composite(layer)
+                continue
             if isinstance(name, tuple):
                 content = self._raster(name[2], size, left, top)
                 shape = self._raster(name[1], size, left, top)

@@ -141,13 +141,16 @@ class AtlasBuilder:
                            check=True, capture_output=True)
             os.remove(png)
             sizes.append((w, h))
-        blob = bytearray(b'FAT2')
+        blob = bytearray(b'FAT3')
         meta = self.meta
         blob += struct.pack('<HHH', len(pages), len(self.frames), len(self.anims))
         blob += struct.pack('<hhhh', meta.get('originX', 0), meta.get('originY', 0), meta.get('camX', 0), meta.get('camY', 0))
         blob += struct.pack('<HH', meta.get('singSteps', 32), meta.get('danceEvery', 4))  # sing steps in 1/4 step units
         # Scale the engine draws at (art the game enlarges is stored at its own size) and flags (1: pixel art).
         blob += struct.pack('<HH', round(meta.get('drawScale', 1.0) * 1000), 1 if meta.get('pixel') else 0)
+        # Characters: the global offsets and the frame's height, apart, since a stage's scale applies to neither
+        # the offsets (Stage.addCharacter adds them after scaling) nor... only to the frame (baked units).
+        blob += struct.pack('<hhh', meta.get('goffX', 0), meta.get('goffY', 0), meta.get('frameH', 0))
         for w, h in sizes:
             blob += struct.pack('<HH', w, h)
         for i, (img, left, top) in enumerate(self.frames):
@@ -212,6 +215,7 @@ class Sparrow:
     def __init__(self, png, xml):
         self.image = Image.open(png).convert('RGBA')
         self.frames = []
+        self.sizes = {}
         for st in ET.parse(xml).getroot().iter('SubTexture'):
             a = st.attrib
             x, y, w, h = (int(float(a[k])) for k in ('x', 'y', 'width', 'height'))
@@ -219,6 +223,8 @@ class Sparrow:
             if a.get('rotated') == 'true':
                 crop = crop.rotate(90, expand=True)
             self.frames.append((a['name'], crop, -int(float(a.get('frameX', 0))), -int(float(a.get('frameY', 0)))))
+            # The frame's full size, transparent margins included (Flixel's frameWidth / frameHeight).
+            self.sizes[a['name']] = (int(float(a.get('frameWidth', w))), int(float(a.get('frameHeight', h))))
 
     def prefix(self, prefix):
         out = [f for f in self.frames if f[0].startswith(prefix)]
@@ -379,6 +385,54 @@ def bake_abot(atl, data, sources, folder, scale, flip):
         put(f'ab-viz{i + 1}', frames)
 
 
+def bake_abot_pixel(atl, data, scale, flip):
+    """nene-pixel.hxc's A-Bot: sprites at x6 (scaled around their centre, no updateHitbox), placed from Nene's corner:
+    body at (296, 430) + 6 x her global offsets; back -55, speaker (-78, 9), head (-325, 72), bars (-162, 16) from it.
+    Her baked frames are her own pixels (1 unit = 6 game px), with the frame box's corner at 0, 0."""
+    folder = os.path.join(ASSETS, 'shared', 'images', 'characters', 'abotPixel')
+    if not os.path.isdir(folder):
+        return
+    goff = data.get('offsets') or [0, 0]
+    unit = float(data.get('scale', 6.0))  # game px per baked unit
+    ax, ay = 296 + goff[0] * unit, 430 + goff[1] * unit
+
+    def frames_of(sp, prefix, px, py, sx=6.0, sy=6.0):
+        out = []
+        for name, img, fx, fy in sp.prefix(prefix):
+            fw, fh = sp.sizes.get(name, img.size)
+            ox, oy = round(fw / 2), round(fh / 2)
+            # top-left of the drawn picture = position + origin * (1 - scale) + trim offset * scale (game px)
+            gx, gy = px + ox * (1 - sx) + fx * sx, py + oy * (1 - sy) + fy * sy
+            im = img if sx == sy == unit else img.resize((max(1, round(img.width * sx / unit)), max(1, round(img.height * sy / unit))),
+                                                          Image.NEAREST)
+            out.append((im, gx / unit, gy / unit))
+        return out
+
+    def put(name, frames):
+        if frames:
+            atl.add_anim(name, [add_flipped(atl, im, l * scale, t * scale, flip) for im, l, t in frames], 24, False)
+
+    head = Sparrow(os.path.join(folder, 'abotHead.png'), os.path.join(folder, 'abotHead.xml'))
+    put('ab-pupilL', frames_of(head, 'toleft0', ax - 325, ay + 72))
+    put('ab-pupilR', frames_of(head, 'toright0', ax - 325, ay + 72))
+    speaker = Sparrow(os.path.join(folder, 'aBotPixelSpeaker.png'), os.path.join(folder, 'aBotPixelSpeaker.xml'))
+    put('ab-speaker', frames_of(speaker, 'danceLeft', ax - 78, ay + 9))
+    back = Image.open(os.path.join(folder, 'aBotPixelBack.png')).convert('RGBA')
+    bw, bh = back.size
+    put('ab-back', [(back.resize((round(bw * 6.1 / unit), bh), Image.NEAREST),
+                     (ax - 55 + bw / 2 * (1 - 6.1)) / unit, (ay + bh / 2 * (1 - 6)) / unit)])
+    body = Sparrow(os.path.join(folder, 'aBotPixelBody.png'), os.path.join(folder, 'aBotPixelBody.xml'))
+    put('ab-body', frames_of(body, 'danceLeft', ax, ay))
+    put('ab-bodyR', frames_of(body, 'danceRight', ax, ay))
+    viz = Sparrow(os.path.join(folder, 'aBotVizPixel.png'), os.path.join(folder, 'aBotVizPixel.xml'))
+    steps_x, steps_y = [0, 7, 8, 9, 10, 6, 7], [0, -2, -1, 0, 0, 1, 2]  # ABotVis (pixel), x6
+    px = py = 0.0
+    for i in range(7):
+        px += steps_x[i] * 6
+        py += steps_y[i] * 6
+        put(f'ab-viz{i + 1}', frames_of(viz, f'viz{i + 1}0', ax - 162 + px, ay + 16 + py))
+
+
 def abot_track(audio, dst):
     """ABotVis levels for a song, precomputed: 7 bars per 1/24 s (0: hidden, else the bar's frame + 1), from the
     instrumental like funkin.vis's SpectralAnalyzer (log-spaced bands 10 Hz - 22 kHz, -65..-25 dB)."""
@@ -510,7 +564,9 @@ def bake_character(char_id, zoom, out_dir):
         fr = sp.prefix(anim['prefix'])
         if anim.get('frameIndices'):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
-        return [(downscale(img, scale, pixel), fx * scale, fy * scale, None, None) for _, img, fx, fy in fr]
+        sizes = getattr(sp, 'sizes', {})
+        return [(downscale(img, scale, pixel), fx * scale, fy * scale, None,
+                 ('box',) + tuple(v * scale for v in sizes.get(name, img.size))) for name, img, fx, fy in fr]
 
     # Sing variants: "-<suffix>" poses chosen by note kinds or events (Spaghetti: Sakura's -joint / -bf1 / -bf2, GF's
     # -beautiful); doorclosed / kick1 / kick2: Yunjin's door kick in Spaghetti.
@@ -519,8 +575,11 @@ def bake_character(char_id, zoom, out_dir):
     wanted = re.compile(r'^((idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?)(-[a-z0-9]+)?|hey|cheer|scared|hairBlow|hairFall'
                         r'|shoot[1-4]|combo\d+|drop\d+|doorclosed|kick[12]'
                         # Blazin's fight (pico-blazin / darnell-blazin)
-                        r'|block|dodge|fakeout|taunt|punch(High|Low)[12]|hit(High|Low|Spin)|uppercut(Prep|Hit)?|pissed|cringe)$')
+                        r'|block|dodge|fakeout|taunt|punch(High|Low)[12]|hit(High|Low|Spin)|uppercut(Prep|Hit)?|pissed|cringe'
+                        # PlayAnimation events and Pico's gun (pico-playable: burpSmile in Guns Pico Mix, cock / shoot)
+                        r'|burp\w*|cock|shoot|shootMISS)$')
     origin = None
+    frame_h = 0
     # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
     # defines singUP twice: first as its death loop, then as the real one).
     latest = {}
@@ -565,6 +624,21 @@ def bake_character(char_id, zoom, out_dir):
             atl.add_anim('~' + anim['name'], spk_ids, fps, loop, (off[0] * scale, off[1] * scale))
             if any(f[3][0] for f in frames):
                 atl.add_anim('~~' + anim['name'], back_ids, fps, loop, (off[0] * scale, off[1] * scale))
+        if origin is None and anim['name'] in ('idle', 'danceLeft') and frames[0][4] and frames[0][4][0] == 'box':
+            # Sparrow / packer: Flixel's characterOrigin is the bottom centre of the whole frame (margins included).
+            fw, fh = frames[0][4][1], frames[0][4][2]
+            origin = (-fw / 2 if flip else fw / 2, fh)
+            frame_h = fh
+        if origin is None and anim['name'] in ('idle', 'danceLeft') and render in ('animateatlas', 'multianimateatlas'):
+            # flixel-animate: the sprite's frame is the box of the whole main timeline, so Flixel's characterOrigin
+            # (centre bottom of the frame) is the centre bottom of that box (checked against the game's own numbers).
+            folder = asset_path(main_ref, '')
+            aa = sources.get(folder) or (AnimateAtlas(folder) if folder and os.path.isdir(folder) else None)
+            if aa is not None:
+                bx0, by0, bx1, by1 = aa.bounds()
+                ox = (bx0 + bx1) / 2 * scale
+                origin = (-ox if flip else ox, by1 * scale)
+                frame_h = (by1 - by0) * scale
         if origin is None and anim['name'] in ('idle', 'danceLeft'):
             boxes = [atl.frames[ids[0]]] + ([atl.frames[spk_ids[0]]] if split else []) + \
                     ([atl.frames[back_ids[0]]] if split and frames[0][3][0] else [])
@@ -572,8 +646,12 @@ def bake_character(char_id, zoom, out_dir):
             x1 = max(l + im.width for im, l, _ in boxes)
             y1 = max(t + im.height for im, _, t in boxes)
             origin = ((x0 + x1) / 2, y1)
+            y0 = min(t for _, _, t in boxes)
+            frame_h = y1 - y0
     if char_id in ABOT_CHARS and render in ('animateatlas', 'multianimateatlas'):
         bake_abot(atl, data, sources, asset_path(main_ref, ''), scale, flip)
+    if char_id == 'nene-pixel':
+        bake_abot_pixel(atl, data, scale, flip)
     if origin is None:
         print(f'[convert] WARNING {char_id}: no idle animation could be baked, character skipped')
         return False
@@ -593,9 +671,19 @@ def bake_character(char_id, zoom, out_dir):
         death.add_anim(anim['name'], ids, fps, anim['name'] == 'deathLoop', (off[0] * scale, off[1] * scale))
     goff = data.get('offsets') or [0, 0]
     cam = data.get('cameraOffsets') or [0, 0]
-    # The game puts a character's feet (centre bottom of its idle frame) on the stage position, plus its offsets.
+    # Game pixels -> baked units: the global offsets and camera offsets are not scaled by the character's own scale.
+    g = scale / float(data.get('scale', 1.0))
+    # Stage.addCharacter / BaseCharacter.setScale: the feet (centre bottom of the frame) go on the stage position,
+    # then the global offsets are added. resetCameraFocusPoint: the camera looks at the frame's centre plus the
+    # character's camera offsets, i.e. feet + global offsets + camera offsets - half the frame's height.
+    # The global offsets count twice in the game: Stage.addCharacter adds them to x / y (not scaled), and
+    # Bopper.getScreenPosition subtracts (animOffsets - globalOffsets) * scale when drawing (scaled with the sprite).
+    # originX/Y: the frame's centre bottom minus the second, scaled one (baked units, drawn at the full scale);
+    # goffX/Y: the first one (game px x g, not scaled by the stage); camX/Y: global + camera offsets (the camera
+    # focus only counts them once); frameH: the frame's height.
     atl.meta = {'originX': int(round(origin[0] - goff[0] * scale)), 'originY': int(round(origin[1] - goff[1] * scale)),
-                'camX': int(round(cam[0] * scale)), 'camY': int(round(cam[1] * scale)),  # baked units, times drawScale
+                'goffX': int(round(goff[0] * g)), 'goffY': int(round(goff[1] * g)), 'frameH': int(round(frame_h)),
+                'camX': int(round((goff[0] + cam[0]) * g)), 'camY': int(round((goff[1] + cam[1]) * g)),
                 'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4),
                 'drawScale': draw_scale, 'pixel': pixel}
     atl.write(out_dir)
@@ -670,6 +758,10 @@ def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel, al
 #  add: props the script creates; overlay: screen-space pictures (400x240, centre x, centre y, scale);
 #  extra: characters the script adds (id, feet x, feet y, scroll x, scroll y, zIndex).
 STAGE_SCRIPTS = {
+    'spookyMansionErect': {
+        # spookyMansionErect.hxc: the lit background and stairs only show during a lightning strike.
+        'alpha': {'bgLight': 0.0, 'stairsLight': 0.0},
+    },
     'phillyBlazin': {
         # phillyBlazin.hxc: the sky glow, the multiply layer, the white glow and the bolt only show during lightning.
         'alpha': {'skyAdditive': 0.0, 'lightning': 0.0, 'foregroundMultiply': 0.0, 'additionalLighten': 0.0},
@@ -689,10 +781,7 @@ STAGE_SCRIPTS = {
                      ('dust/dustBack', -650, -450, 1.15, 1.5, -300, 0x8b6c63, 200, 16),
                      ('dust/dustMid', -650, -600, 1.2, 2.0, -200, 0x6e645c, 150, 24),
                      ('dust/dustBack', -650, -1500, 1.25, 3.5, -150, 0x886a60, 100, 16)],
-        # Yunjin: (-621, 154) in the script, plus (+28, -60) measured so that her kicked door (kick2, frame 22) lands
-        # exactly on the static truckDoor prop the script shows next (99.8 % overlap); the game's origin for Animate
-        # characters (its hitbox) differs from the engine's (the idle frame's bottom centre) by that much for her.
-        'extra': [('sserafim-yunjin', -621 + 28, 154 - 60, 0.95, 0.95, 1000), ('sserafim-chaewon', 687, 98, 0.95, 0.95, 1000),
+        'extra': [('sserafim-yunjin', -621, 154, 0.95, 0.95, 1000), ('sserafim-chaewon', 687, 98, 0.95, 0.95, 1000),
                   ('sserafim-eunchae', 770, 675, 0.97, 0.97, 1000)],
     },
 }
@@ -778,7 +867,11 @@ def bake_stage(stage_id, out_dir):
         lines.append(f"char|{role}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(cam[0] * s)}|{round(cam[1] * s)}|{c.get('zIndex', 0)}"
                      f"|{scroll[0]}|{scroll[1]}|{float(c.get('scale', 1.0)):g}")
     for cid, x, y, sx, sy, z in script.get('extra', []):
-        lines.append(f"extra|{cid}|{round(x * s)}|{round(y * s)}|{sx}|{sy}|{z}")
+        # The script sets these characters' position itself (feet at x, y): unlike the stage's own characters they
+        # get no global offsets, which the engine adds to every character, so they are taken out here.
+        cpath = os.path.join(ASSETS, 'preload', 'data', 'characters', cid + '.json')
+        cgoff = (json.load(open(cpath, encoding='utf-8')).get('offsets') or [0, 0]) if os.path.exists(cpath) else [0, 0]
+        lines.append(f"extra|{cid}|{round((x - cgoff[0]) * s)}|{round((y - cgoff[1]) * s)}|{sx}|{sy}|{z}")
     dust = {}
     for ref, x, y, scroll, scale, vel, rgb, dy, secs in script.get('backdrop', []):
         png = asset_path(ref, '.png', libs)
@@ -1410,6 +1503,20 @@ RESULT_SCRIPTS = {
     'PicoGoodResults': 'shared:resultScreen/results-pico/resultsGOOD',
 }
 RESULT_RANKS = ['perfect', 'excellent', 'great', 'good', 'loss']
+# ResultState's own pictures, composed into the video too (their timers and positions): the sound system behind the
+# character, then the RESULTS title, the tally labels and the score label, each played once and held. The numbers
+# (tallies, score, clear %), the song name and the difficulty change every time: the engine draws them on top.
+RESULT_UI = [
+    {'assetPath': 'shared:resultScreen/soundSystem', 'renderType': 'sparrow', 'prefix': 'sound system', 'offsets': [-15, -180],
+     'delay': 8 / 24, 'loopFrame': 9999, 'zIndex': -100},
+    {'assetPath': 'shared:resultScreen/results', 'renderType': 'sparrow', 'prefix': 'results instance 1', 'offsets': [-200, -10],
+     'delay': 6 / 24, 'loopFrame': 9999, 'zIndex': 1000},
+    {'assetPath': 'shared:resultScreen/ratingsPopin', 'renderType': 'sparrow', 'prefix': 'Categories', 'offsets': [-135, 135],
+     'delay': 21 / 24, 'loopFrame': 9999, 'zIndex': 1000},
+    {'assetPath': 'shared:resultScreen/scorePopin', 'renderType': 'sparrow', 'prefix': 'tally score', 'offsets': [-180, 515],
+     'delay': 36 / 24, 'loopFrame': 9999, 'zIndex': 1000},
+    {'assetPath': 'shared:resultScreen/topBarBlack', 'renderType': 'image', 'offsets': [0, 0], 'delay': 0, 'zIndex': 1100},
+]
 RESULT_SECONDS, RESULT_LOOP_FROM, RESULT_FPS = 8.0, 4.0, 24
 RESULT_BG = (0xFE, 0xCC, 0x5C)
 
@@ -1423,10 +1530,16 @@ class _ResultPart:
         self.scale = scale * float(part.get('scale', 1.0))
         self.offsets = part.get('offsets', [0, 0])
         self.delay = float(part.get('delay') or 0.0)
-        if part.get('renderType') == 'sparrow':
+        if part.get('renderType') == 'image':
+            png = asset_path(ref, '.png')
+            img = Image.open(png).convert('RGBA')
+            self.frames = [('sparrow', ('', img, 0, 0))]
+            self.shift = (scale * self.offsets[0], scale * self.offsets[1])
+        elif part.get('renderType') == 'sparrow':
             png, xml = asset_path(ref, '.png'), asset_path(ref, '.xml')
             sp = Sparrow(png, xml)
-            self.frames = [('sparrow', f) for f in sp.frames]
+            frames = sp.prefix(part['prefix']) if part.get('prefix') else sp.frames
+            self.frames = [('sparrow', f) for f in frames]
             self.shift = (scale * self.offsets[0], scale * self.offsets[1])
         else:
             folder = asset_path(ref, '')
@@ -1488,7 +1601,7 @@ def bake_results(out):
         for rank in RESULT_RANKS:
             name = f'results-{player}-{rank}'
             target = os.path.join(dst, name + '.mpg')
-            parts = [p for p in data.get(rank, []) if p.get('filter', 'naughty') != 'safe']
+            parts = [p for p in data.get(rank, []) if p.get('filter', 'naughty') != 'safe'] + RESULT_UI
             sources = [path]
             if up_to_date(target, *sources):
                 continue
@@ -1633,7 +1746,18 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     inst = os.path.join(audio, f'Inst{suffix}.ogg')
     if not os.path.exists(inst):
         inst = os.path.join(audio, 'Inst.ogg')
-    vocals = lambda names: [p for p in (os.path.join(audio, f'Voices-{c}{suffix}.ogg') for c in names) if os.path.exists(p)]
+    def vocals(names):
+        # Like the game's voice lookup: when Voices-<character> does not exist, the character id loses its last
+        # "-part" until a file is found (bf-car -> bf, pico-playable -> pico, senpai-angry -> senpai).
+        found = []
+        for c in names:
+            while c:
+                path = os.path.join(audio, f'Voices-{c}{suffix}.ogg')
+                if os.path.exists(path):
+                    found.append(path)
+                    break
+                c = c.rsplit('-', 1)[0] if '-' in c else ''
+        return found
     opp = vocals(ch.get('opponentVocals', [ch['opponent']]))
     ply = vocals(ch.get('playerVocals', [ch['player']]))
     if not ply and os.path.exists(os.path.join(audio, f'Voices{suffix}.ogg')):
@@ -1646,7 +1770,7 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
                        + [os.path.join(dst, 'music.ogg')], check=True)
     if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0]):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
-    if ch.get('girlfriend') in ABOT_CHARS or ch['opponent'] in ABOT_CHARS:
+    if ch.get('girlfriend') in ABOT_CHARS | {'nene-pixel'} or ch['opponent'] in ABOT_CHARS:
         abot_track(inst, dst)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
     chars.update(c[0] for c in STAGE_SCRIPTS.get(stage, {}).get('extra', []))

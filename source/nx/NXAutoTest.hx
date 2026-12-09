@@ -1175,6 +1175,36 @@ class NXAutoTest
     refStep(shots, 0);
   }
 
+  /** Writes the real layout numbers of the stage's characters and the camera (for the 3DS converter's rules). */
+  static function refLogLayout(song:String):Void
+  {
+    var ps = PlayState.instance;
+    if (ps == null || ps.currentStage == null) return;
+    @:privateAccess
+    for (id => c in ps.currentStage.characters)
+    {
+      if (c == null) continue;
+      var bounds:String = '';
+      var anim:Null<animate.FlxAnimate> = Std.isOfType(c, animate.FlxAnimate) ? cast c : null;
+      @:privateAccess
+      if (anim != null && anim.timeline != null) bounds = ' tlBounds=${anim.timeline._bounds}';
+      trace('[AUTOTEST] [REFLAYOUT] $song char=$id x=${c.x} y=${c.y} w=${c.width} h=${c.height} fw=${c.frameWidth} fh=${c.frameHeight}'
+        + ' off=${c.offset} origin=${c.origin} scale=${c.scale} feet=${c.feetPosition} orig=${c.originalPosition}'
+        + ' focus=${c.cameraFocusPoint} goff=${c.globalOffsets} anim=${c.getCurrentAnimation()}$bounds');
+    }
+    for (m in ps.currentStage.members)
+    {
+      var sp:Null<flixel.FlxSprite> = Std.isOfType(m, flixel.FlxSprite) ? cast m : null;
+      if (sp != null && Std.isOfType(sp, animate.FlxAnimate) && !Std.isOfType(sp, funkin.play.character.BaseCharacter))
+      {
+        @:privateAccess
+        var b = (cast sp:animate.FlxAnimate).timeline != null ? '${(cast sp:animate.FlxAnimate).timeline._bounds}' : '';
+        trace('[AUTOTEST] [REFLAYOUT] $song sprite x=${sp.x} y=${sp.y} w=${sp.width} h=${sp.height} z=${sp.zIndex} tlBounds=$b');
+      }
+    }
+    trace('[AUTOTEST] [REFLAYOUT] $song camera scroll=${FlxG.camera.scroll} zoom=${FlxG.camera.zoom} follow=${ps.cameraFollowPoint}');
+  }
+
   static function refStep(shots:Array<Array<String>>, i:Int):Void
   {
     if (i >= shots.length)
@@ -1197,7 +1227,10 @@ class NXAutoTest
       targetVariation: s[1]
     }, false);
     var seconds:Float = Std.parseFloat(s[3]);
-    whenSongAt(seconds, () -> shoot('ref-${s[0]}-${s[1]}-${Std.int(seconds)}', true, () -> refStep(shots, i + 1)));
+    whenSongAt(seconds, () -> {
+      refLogLayout(s[0]);
+      shoot('ref-${s[0]}-${s[1]}-${Std.int(seconds)}', true, () -> refStep(shots, i + 1));
+    });
   }
 
   static function startScreenshots():Void
@@ -1284,7 +1317,7 @@ class NXAutoTest
     if (hideScore && score != null) score.visible = false;
     NXDevOverlay.hide();
     // Two frames so the hidden score is really out of the drawn picture.
-    haxe.Timer.delay(() -> NXScreenshot.capture(nx.NXAssetRoot.ROOT + 'logs/screens/$name.png', function(ok:Bool) {
+    haxe.Timer.delay(() -> NXScreenshot.capture(nx.NXMain.getSafeAppSubPath('logs/screens/$name.png'), function(ok:Bool) {
       if (hideScore && score != null) score.visible = wasVisible;
       trace('[AUTOTEST] [SCREENSHOTS] $name: ${ok ? "saved" : "FAILED"}');
       then();

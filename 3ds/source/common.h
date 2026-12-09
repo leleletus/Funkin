@@ -5,7 +5,18 @@
 #include "atlas.h"
 #include "audio.h"
 
-#define DATA "sdmc:/3ds/funkin3ds"
+// Writable files (log, scores, settings, autotest, captures) always go to the SD card. The game's data is read from
+// there too, except in the installable version (.cia, built with ROMFS_DATA), which carries it in its RomFS.
+// Options > Performance test: set by the menu, run by main.c (every song in botplay, a SUITE line per song in log.txt).
+extern bool perfTestRequested;
+extern char perfTestSummary[128];
+
+#define WDATA "sdmc:/3ds/funkin3ds"
+#ifdef ROMFS_DATA
+#define DATA "romfs:"
+#else
+#define DATA WDATA
+#endif
 #define TOP_W 400
 #define TOP_H 240
 #define BOT_W 320

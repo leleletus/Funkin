@@ -21,8 +21,10 @@ bool atlasLoad(Atlas *a, const char *dir, const char *name)
   u16 counts[3];
   s16 meta[4];
   u16 timing[2], extra[2];
-  bool ok = readAll(f, magic, 4) && memcmp(magic, "FAT2", 4) == 0 && readAll(f, counts, sizeof(counts)) && readAll(f, meta, sizeof(meta))
-            && readAll(f, timing, sizeof(timing)) && readAll(f, extra, sizeof(extra));
+  s16 more[3] = {0, 0, 0}; // FAT3: global offsets x, y and the frame's height (characters)
+  bool ok = readAll(f, magic, 4) && (memcmp(magic, "FAT2", 4) == 0 || memcmp(magic, "FAT3", 4) == 0) && readAll(f, counts, sizeof(counts)) &&
+            readAll(f, meta, sizeof(meta)) && readAll(f, timing, sizeof(timing)) && readAll(f, extra, sizeof(extra)) &&
+            (magic[3] != '3' || readAll(f, more, sizeof(more)));
   if (!ok)
   {
     fclose(f);
@@ -39,6 +41,9 @@ bool atlasLoad(Atlas *a, const char *dir, const char *name)
   a->danceQuarterBeats = timing[1];
   a->drawScale = extra[0] ? extra[0] / 1000.0f : 1.0f;
   a->pixel = extra[1] & 1;
+  a->goffX = more[0];
+  a->goffY = more[1];
+  a->frameH = more[2];
 
   u16 (*sizes)[2] = malloc(sizeof(u16[2]) * a->pageCount);
   ok = readAll(f, sizes, sizeof(u16[2]) * a->pageCount);

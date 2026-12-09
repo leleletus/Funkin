@@ -77,7 +77,9 @@ static void drawUpTo(float ms, bool reverse)
     bool shown = reverse ? stickers[i].timing * 0.6f >= ms : stickers[i].timing <= ms;
     if (!shown) continue;
     const AtlasFrame *fr = &atlas.frames[atlas.anims[stickers[i].anim].frames[0]];
-    C2D_DrawImageAtRotated(fr->image, stickers[i].x, stickers[i].y, 0.95f, stickers[i].angle, NULL, 1.0f, 1.0f);
+    // StickerSubState: (x, y) is the sticker's top-left corner and it turns around its centre.
+    C2D_DrawImageAtRotated(fr->image, stickers[i].x + fr->sub.width / 2.0f, stickers[i].y + fr->sub.height / 2.0f, 0.95f, stickers[i].angle,
+                           NULL, 1.0f, 1.0f);
   }
 }
 

@@ -54,6 +54,8 @@ typedef struct
   int mouthSlot; // which mouth atlas (-1: no lip sync)
   // Nene's A-Bot (nene.hxc): "ab-*" animations of her atlas, drawn under her. -1: none.
   int abBody, abEyes, abBg, abPupil, abViz[7];
+  int abBodyR, abSpeaker, abBack, abPupilL, abPupilR; // nene-pixel.hxc's pixel A-Bot
+  bool abRight;
   float abBodyMs, abPupilMs;
   int abPupilFrom, abPupilTo; // the pupils play this frame range (left: 0-16, right: 17-31) and hold the last
 } Character;
@@ -87,6 +89,7 @@ typedef struct
   u32 tint;                 // non-zero: the prop is tinted this colour (RGB)
   bool additive;            // blend 12 (ADD): lights
   bool unshaded;            // not darkened by the scene's darkness (lights, the black cover)
+  bool holdLast;            // plays its animation once and stays on the last frame (phillyStreets' traffic light)
 } Prop;
 
 // Screen-space pictures of a stage script (Spaghetti's "SEE YOU" ending), drawn over everything.
@@ -126,6 +129,10 @@ static float bopMul = 1.0f, hudZoom = 1.0f, bopIntensity = 1.015f;
 static int zoomRate = 4;
 static float camZoom = 1.0f, zoomFrom = 1.0f, zoomTo = 1.0f, zoomStart, zoomLength;
 static float splashMs[4] = {-1, -1, -1, -1};
+// HealthIcon.onStepHit: on every beat the icons grow by 20 % and shrink back over min(2 steps, 0.175 s).
+static float iconBopMs = 1e9f;
+static float charFadeInAt = -1; // stageMs when the characters started fading back in (Spooky Erect's lightning)
+static int trafficLast, trafficEvery = 8; // phillyStreets.hxc changeLights()
 // phillyTrain.hxc: lightColors, a new one every 4 beats; the windows fade during the 4 beats.
 static const u32 PHILLY_COLORS[5] = {0x31A2FD, 0x31FD8C, 0xFB33F5, 0xFBA633, 0xFD4531};
 static u32 phillyColor = 0x31A2FD;
@@ -239,6 +246,11 @@ static bool charLoad(Character *c, const char *id)
   c->abEyes = atlasFind(&c->atlas, "ab-eyes");
   c->abBg = atlasFind(&c->atlas, "ab-bg");
   c->abPupil = atlasFind(&c->atlas, "ab-pupil");
+  c->abBodyR = atlasFind(&c->atlas, "ab-bodyR");
+  c->abSpeaker = atlasFind(&c->atlas, "ab-speaker");
+  c->abBack = atlasFind(&c->atlas, "ab-back");
+  c->abPupilL = atlasFind(&c->atlas, "ab-pupilL");
+  c->abPupilR = atlasFind(&c->atlas, "ab-pupilR");
   for (int i = 0; i < 7; i++)
   {
     char vn[16];
@@ -344,7 +356,8 @@ static void charFree(Character *c)
 static void charDance(Character *c)
 {
   if (!c->loaded) return;
-  c->abBodyMs = 0; // the A-Bot bumps on every dance, from its frame 1
+  c->abBodyMs = 0; // the A-Bot bumps on every dance, from its frame 1 (the pixel one: left and right in turn)
+  c->abRight = !c->abRight;
   if (c->singing || c->noDance) return;
   if (c->danceL >= 0 && c->danceR >= 0)
   {
@@ -504,14 +517,31 @@ static void charDraw(Character *c, float depth)
   AtlasAnim *an = &c->atlas.anims[c->anim];
   float k = stageZoom * c->atlas.drawScale * c->stageScale;
   // Flixel's parallax, like the props'.
-  float x = c->x - (camX - TOP_W / 2) * c->scrollX - (c->atlas.originX + an->offX) * k;
-  float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k;
+  // Stage.addCharacter: the frame (scaled by the stage's scale too) has its centre bottom on the stage position, then
+  // the global offsets are added unscaled by the stage.
+  float k0 = k / c->stageScale;
+  float x = c->x - (camX - TOP_W / 2) * c->scrollX - (c->atlas.originX + an->offX) * k + c->atlas.goffX * k0;
+  float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k + c->atlas.goffY * k0;
   if (c->abBody >= 0)
   {
     // eyes' white box, stereo background, pupils, visualiser bars, then the speaker (nene.hxc's zIndex order)
     const Atlas *a = &c->atlas;
     if (c->abEyes >= 0) atlasDrawFrameScaled(a, a->anims[c->abEyes].frames[0], x, y, depth, 1.0f, k);
     if (c->abBg >= 0) atlasDrawFrameScaled(a, a->anims[c->abBg].frames[0], x, y, depth, 1.0f, k);
+    if (c->abPupilL >= 0) // the pixel A-Bot's head turns left or right and stays
+    {
+      bool right = c->abPupilFrom >= 17;
+      const AtlasAnim *pa = &a->anims[right && c->abPupilR >= 0 ? c->abPupilR : c->abPupilL];
+      int f = (int)(c->abPupilMs * 24 / 1000.0f);
+      atlasDrawFrameScaled(a, pa->frames[f < pa->count ? f : pa->count - 1], x, y, depth, 1.0f, k);
+    }
+    if (c->abSpeaker >= 0)
+    {
+      const AtlasAnim *sa = &a->anims[c->abSpeaker];
+      int f = (int)(c->abBodyMs * 24 / 1000.0f);
+      atlasDrawFrameScaled(a, sa->frames[f < sa->count ? f : sa->count - 1], x, y, depth, 1.0f, k);
+    }
+    if (c->abBack >= 0) atlasDrawFrameScaled(a, a->anims[c->abBack].frames[0], x, y, depth, 1.0f, k);
     if (c->abPupil >= 0)
     {
       const AtlasAnim *pa = &a->anims[c->abPupil];
@@ -532,8 +562,9 @@ static void charDraw(Character *c, float depth)
           atlasDrawFrameScaled(a, va->frames[(v - 1) < va->count ? v - 1 : va->count - 1], x, y, depth, 1.0f, k);
         }
     }
-    const AtlasAnim *ba = &a->anims[c->abBody];
-    int f = 1 + (int)(c->abBodyMs * 24 / 1000.0f);
+    bool pixelBot = c->abBodyR >= 0;
+    const AtlasAnim *ba = &a->anims[pixelBot && c->abRight ? c->abBodyR : c->abBody];
+    int f = (pixelBot ? 0 : 1) + (int)(c->abBodyMs * 24 / 1000.0f);
     if (f >= ba->count) f = ba->count - 1;
     atlasDrawFrameScaled(a, ba->frames[f], x, y, depth, 1.0f, k);
   }
@@ -544,7 +575,13 @@ static void charDraw(Character *c, float depth)
     const AtlasAnim *u = &c->atlas.anims[layer];
     atlasDrawFrameScaled(&c->atlas, u->frames[c->frame < u->count ? c->frame : u->count - 1], x, y, depth, 1.0f, k);
   }
-  atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, 1.0f, k);
+  float alpha = 1.0f;
+  if (charFadeInAt >= 0 && c != &chars[3] && c != &chars[4] && c != &chars[5])
+  {
+    alpha = (stageMs - charFadeInAt) / 1500.0f;
+    if (alpha >= 1) alpha = 1;
+  }
+  atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, alpha, k);
   if (c->mouthSlot >= 0 && c->mouthG && c->mouthG[c->anim] && c->frame < c->mouthCount[c->anim])
   {
     // SserafimLipSyncSprite: frame (song position * 24) - 1 while the character sings, else its first frame.
@@ -589,8 +626,11 @@ static void charFocus(int who)
   if (!c->loaded) c = &chars[1];
   if (!c->loaded) return;
   float k = stageZoom * c->atlas.drawScale * c->stageScale;
-  camTargetX = c->x + c->atlas.camX * k + c->camOffX;
-  camTargetY = c->y - (c->idleHeight / 2.0f - c->atlas.camY) * k + c->camOffY;
+  // resetCameraFocusPoint: feet + global offsets + camera offsets - half the frame's height (only the frame is scaled
+  // by the stage's character scale).
+  float k0 = k / c->stageScale;
+  camTargetX = c->x + c->atlas.camX * k0 + c->camOffX;
+  camTargetY = c->y + c->atlas.camY * k0 - c->atlas.frameH * k / 2 + c->camOffY;
 }
 
 // ------------------------------------------------------------------ loading
@@ -896,6 +936,14 @@ static void resetSong(void)
   zoomLength = 0;
   for (int i = 0; i < 4; i++)
     splashMs[i] = -1;
+  trafficLast = 0;
+  trafficEvery = 8;
+  for (int i = 0; i < propCount; i++)
+    if (props[i].holdLast)
+    {
+      props[i].right = false;
+      props[i].animMs = 1e9f;
+    }
   nextNote = nextEvent = 0;
   lastBeat = -1;
   lastCountdown = 99;
@@ -921,6 +969,7 @@ static void resetSong(void)
   startTick = svcGetSystemTick();
   lastAudioPos = -1;
   stageMs = 0;
+  charFadeInAt = -1;
   if (sserafim) sserafimReset();
   for (int i = 0; i < NCHARS; i++)
     if (chars[i].loaded) charDance(&chars[i]);
@@ -990,7 +1039,7 @@ bool playEnter(int index, const char *d)
   }
   trainStage = strcmp(song->stage, "phillyTrain") == 0;
   if (trainStage) trainSfx = sfxLoad(DATA "/sfx/train_passes.pcm");
-  spooky = strcmp(song->stage, "spookyMansion") == 0;
+  spooky = strncmp(song->stage, "spookyMansion", 13) == 0; // and spookyMansionErect
   if (spooky)
   {
     thunder[0] = sfxLoad(DATA "/sfx/thunder_1.pcm");
@@ -1047,6 +1096,13 @@ bool playEnter(int index, const char *d)
       p->danceEvery = dance;
       p->alpha = 1.0f;
       lineTail(line, 11, p->name, sizeof(p->name), &p->alpha);
+      // phillyStreets.hxc: the traffic light turns green at the start, then changes every 8, 20, 30... beats.
+      if (strcmp(p->name, "phillyTraffic") == 0)
+      {
+        p->holdLast = true;
+        p->animMs = 1e9f;
+        p->danceEvery = 0;
+      }
     }
     else if (sscanf(line, "rect|%x|%d|%d|%d|%d|%f|%f|%d", &rgb, &px, &py, &rw, &rh, &c, &e2, &z) == 8 && propCount < MAX_PROPS)
     {
@@ -1076,7 +1132,10 @@ bool playEnter(int index, const char *d)
       lineTail(line, 11, propName, sizeof(propName), &p->alpha);
       snprintf(p->name, sizeof(p->name), "%s", propName);
       // sserafim.hxc: the lights are added (blend 12) and, like the black cover, not darkened.
-      p->additive = sserafim && (strcmp(propName, "truckLight1") == 0 || strcmp(propName, "backLightColor") == 0);
+      size_t pn = strlen(propName);
+      // sserafim.hxc's lights and any "*_lightmap" layer (phillyStreets.hxc) are added (blend ADD).
+      p->additive = (sserafim && (strcmp(propName, "truckLight1") == 0 || strcmp(propName, "backLightColor") == 0)) ||
+                    (pn > 9 && strcmp(propName + pn - 9, "_lightmap") == 0);
       p->unshaded = sserafim && (strncmp(propName, "truckLight", 10) == 0 || strncmp(propName, "backLight", 9) == 0);
       int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f", &a, &b);
       p->scaleX = n >= 2 ? a : 1.0f;
@@ -1170,6 +1229,11 @@ bool playEnter(int index, const char *d)
   for (int i = 0; i < NCHARS; i++)
     tex += chars[i].atlas.textureBytes;
   st.textureKB = tex / 1024;
+  for (int i = 0; i < NCHARS; i++)
+    if (chars[i].loaded)
+      logLine("char %d x=%.1f y=%.1f scale=%.2f z=%d origin=(%d,%d) goff=(%d,%d) frameH=%d drawScale=%.3f", i, chars[i].x, chars[i].y,
+              chars[i].stageScale, chars[i].z, chars[i].atlas.originX, chars[i].atlas.originY, chars[i].atlas.goffX, chars[i].atlas.goffY,
+              chars[i].atlas.frameH, chars[i].atlas.drawScale);
   logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diff, st.loadMs,
           (unsigned long)st.textureKB, (unsigned long)linearFreeKB());
   return true;
@@ -1611,6 +1675,16 @@ Scene playUpdate(float dt, u32 down, u32 held)
       if (beat % every == 0) charDance(&chars[i]);
     }
     if (sserafim) sserafimBeat(beat);
+    if (beat == trafficLast + trafficEvery && st.songPos >= 0)
+      for (int i = 0; i < propCount; i++)
+        if (props[i].holdLast)
+        {
+          trafficLast = beat;
+          props[i].right = !props[i].right; // animRight: "tored"
+          props[i].animMs = 0;
+          trafficEvery = props[i].right ? 20 : 30;
+        }
+    if (st.songPos >= 0) iconBopMs = 0;
     if (beat % 4 == 0)
     {
       phillyColor = PHILLY_COLORS[rand() % 5];
@@ -1639,8 +1713,20 @@ Scene playUpdate(float dt, u32 down, u32 held)
     if (spooky && st.songPos >= 0 && ((beat == 4 && strcmp(song->base, "spookeez") == 0) || (rand() % 10 == 0 && beat > lightningBeat + lightningOffset)))
     {
       sfxPlay(thunder[rand() % 2], 1.0f);
-      flashMs = 0;
       lightningBeat = beat;
+      // spookyMansionErect.hxc: the lit background and stairs show and fade over 1.5 s, the characters vanish and
+      // come back the same way; the base stage flashes white instead.
+      bool lit = false;
+      for (int i = 0; i < propCount; i++)
+        if (strcmp(props[i].name, "bgLight") == 0 || strcmp(props[i].name, "stairsLight") == 0) lit = true;
+      if (lit)
+      {
+        flashProp("bgLight", 1.0f, 1.5f, 0);
+        flashProp("stairsLight", 1.0f, 1.5f, 0);
+        charFadeInAt = stageMs;
+      }
+      else
+        flashMs = 0;
       lightningOffset = 8 + rand() % 17;
       charPlayEvent(&chars[0], "scared");
       charPlayEvent(&chars[2], "scared");
@@ -1668,10 +1754,11 @@ Scene playUpdate(float dt, u32 down, u32 held)
       {
         // nene.hxc: the A-Bot looks right at the player (frames 17-31), left at the opponent (0-16).
         for (int i = 0; i < NCHARS; i++)
-          if (chars[i].abPupil >= 0 && (ev->target == 0 || ev->target == 1))
+          if ((chars[i].abPupil >= 0 || chars[i].abPupilL >= 0) && (ev->target == 0 || ev->target == 1))
           {
+            // nene.hxc: from frame 0 it moves to the left until frame 17, from 17 to the right until 30.
             chars[i].abPupilFrom = ev->target == 0 ? 17 : 0;
-            chars[i].abPupilTo = ev->target == 0 ? 31 : 16;
+            chars[i].abPupilTo = ev->target == 0 ? 30 : 17;
             chars[i].abPupilMs = 0;
           }
         float k = TOP_W / 1280.0f * stageZoom, tx = ev->a * k, ty = ev->b * k;
@@ -1791,9 +1878,10 @@ Scene playUpdate(float dt, u32 down, u32 held)
   for (int i = 0; i < 8; i++)
     strumConfirm[i] = strumConfirm[i] > dt ? strumConfirm[i] - dt : 0;
   popup.age += dt;
+  iconBopMs += dt;
   for (int i = 0; i < NCHARS; i++)
     charUpdate(&chars[i], dt);
-  if (sserafim || blazinStage) sserafimUpdate(dt); // stage script clock and prop fades
+  if (sserafim || blazinStage || spooky) sserafimUpdate(dt); // stage script clock and prop fades
   if (blazinStage && st.started && (lightningIn -= dt) <= 0)
   {
     lightningIn = 7000 + rand() % 8000;
@@ -1993,52 +2081,54 @@ static void drawHealth(void)
   bool losing = st.health < 0.4f, winning = st.health > 1.6f;
   int pa = iconAnim(0), oa = iconAnim(1);
   // The player's icon is drawn mirrored on the right, like the game's.
+  float bopLen = fminf(stepMs() * 2, 175.0f);
+  float bop = iconBopMs < bopLen ? 1.0f + 0.2f * (1.0f - iconBopMs / bopLen) : 1.0f;
   if (oa >= 0)
   {
     AtlasAnim *an = &icons.anims[oa];
-    atlasDrawFrame(&icons, an->frames[winning && an->count > 1 ? 1 : 0], split - 16, cy, 0.62f, 1.0f);
+    atlasDrawFrameScaled(&icons, an->frames[winning && an->count > 1 ? 1 : 0], split - 16, cy, 0.62f, 1.0f, bop);
   }
   if (pa >= 0)
   {
     // Mirrored: a negative scale draws the frame to the right of x, so x moves back by its width to stay centred.
     AtlasAnim *an = &icons.anims[pa];
     int f = an->frames[losing && an->count > 1 ? 1 : 0];
-    atlasDrawFrameXY(&icons, f, split + 16 - icons.frames[f].sub.width, cy, 0.62f, -1.0f, 1.0f);
+    atlasDrawFrameXY(&icons, f, split + 16 - icons.frames[f].sub.width * bop, cy, 0.62f, -bop, bop);
   }
   char line[64];
   snprintf(line, sizeof(line), "Score: %d", st.score);
   text(line, cx, cy + 10, 0.42f, C2D_Color32(255, 255, 255, 255), C2D_AlignCenter);
 }
 
-// PopUpStuff on the HUD camera: the rating's top-left at (1280 * 0.474, 720 * 0.45 - 60) at scale 0.65 and the combo
-// digits' at (1280 * 0.507 - 36 * n - 65, 720 * 0.44) at 0.45 (n = 1 for the ones); they jump and fall (the rating
-// at 550 px/s2 after -140..-175 px/s, the digits at 250..300 after -130..-150) and fade out.
+// PopUpStuff on the HUD camera: the rating centred on (1280 * 0.474, 720 * 0.45 - 60), the combo digits placed at
+// (1280 * 0.507 - 36 * n - 65, 720 * 0.44) and scaled around their centre (no updateHitbox), so their centres sit at
+// (631 - 36 * n, 376) for n = 1 (the ones) to 3: below and to the left of the rating. Both jump and fall (the rating at
+// 550 px/s2 after -140..-175 px/s, the digits at 250..300 after -130..-150) and fade out. Blazin offsets them
+// (phillyBlazin.hxc: [480, -50]); Spaghetti has none (sserafim.hxc removes them).
 static void drawPopup(void)
 {
-  if (!popup.rating || popup.age > 700) return;
+  if (!popup.rating || popup.age > 700 || sserafim) return;
   const float k = TOP_W / 1280.0f;
   float t = popup.age / 1000.0f;
-  // comboPopUps.offsets ([480, -50] in Blazin)
   float offX = blazinStage ? 480 : 0, offY = blazinStage ? -50 : 0;
   float alpha = popup.age < 500 ? 1.0f : 1.0f - (popup.age - 500) / 200.0f;
   int rf = hudFrame(popup.rating, 0);
   if (rf >= 0)
   {
-    float w = 403 * 0.65f, h = 152 * 0.65f; // the judgement image's size in the game
-    float y = 720 * 0.45f - 60 + h / 2 + (-157 * t + 0.5f * 550 * t * t);
-    atlasDrawFrame(&hud, rf, (1280 * 0.474f + w / 2 + offX) * k, (y + offY) * k, 0.7f, alpha);
+    float y = 720 * 0.45f - 60 + (-157 * t + 0.5f * 550 * t * t);
+    atlasDrawFrame(&hud, rf, (1280 * 0.474f + offX) * k, (y + offY) * k, 0.7f, alpha);
   }
   if (popup.combo >= 10)
   {
     char digits[12];
     int n = snprintf(digits, sizeof(digits), "%03d", popup.combo);
-    float y = 720 * 0.44f + 119 * 0.45f / 2 + (-140 * t + 0.5f * 275 * t * t);
+    float y = 720 * 0.44f + 119 / 2.0f + (-140 * t + 0.5f * 275 * t * t);
     for (int i = 0; i < n; i++)
     {
       char name[8] = "num0";
       name[3] = digits[i];
       int loop = n - i; // the ones digit is n = 1, the rightmost
-      float x = 1280 * 0.507f - 36 * loop - 65 + 94 * 0.45f / 2;
+      float x = 1280 * 0.507f - 36 * loop - 65 + 94 / 2.0f;
       atlasDrawFrame(&hud, hudFrame(name, 0), (x + offX) * k, (y + offY) * k, 0.7f, alpha);
     }
   }
@@ -2058,10 +2148,11 @@ static void drawDeath(void)
     AtlasAnim *an = &deathAtlas.anims[deathAnim];
     int f = (int)(deathMs * an->fps / 1000.0f);
     f = an->loop ? f % an->count : (f < an->count ? f : an->count - 1);
-    float k = stageZoom * deathAtlas.drawScale;
     Character *c = &chars[0];
-    float x = c->x - camX + TOP_W / 2 - (deathAtlas.originX + an->offX) * k;
-    float y = c->y - camY + TOP_H / 2 - (deathAtlas.originY + an->offY) * k;
+    float k = stageZoom * deathAtlas.drawScale * c->stageScale; // the death animation keeps the stage's scale
+    float k0 = k / c->stageScale;
+    float x = c->x - camX + TOP_W / 2 - (deathAtlas.originX + an->offX) * k + deathAtlas.goffX * k0;
+    float y = c->y - camY + TOP_H / 2 - (deathAtlas.originY + an->offY) * k + deathAtlas.goffY * k0;
     float alpha = death == DEATH_CONFIRM && deathMs > 1500 ? fmaxf(0, 1 - (deathMs - 1500) / 1100) : 1.0f;
     atlasDrawFrameScaled(&deathAtlas, an->frames[f], x, y, 0.5f, alpha, k);
   }
@@ -2130,8 +2221,18 @@ void playDraw(void)
     {
       AtlasAnim *an = &stageAtlas.anims[pr->right && pr->animRight >= 0 ? pr->animRight : pr->anim];
       int f = (int)(pr->animMs * an->fps / 1000.0f);
-      f = (an->loop || pr->danceEvery <= 0) ? f % an->count : (f < an->count ? f : an->count - 1);
+      f = ((an->loop || pr->danceEvery <= 0) && !pr->holdLast) ? f % an->count : (f < an->count ? f : an->count - 1);
+      if (pr->additive)
+      {
+        C2D_Flush();
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
+      }
       atlasDrawFrameXY(&stageAtlas, an->frames[f], px, py, depth, pr->scaleX, pr->scaleY);
+      if (pr->additive)
+      {
+        C2D_Flush();
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+      }
     }
     else if (pr->frame < 0)
     {
@@ -2205,9 +2306,9 @@ void playDraw(void)
   }
   atlasShade = 0.0f;
   if (whiteMs >= 0 && whiteLen > 0) // camGame.flash: white, fading over its duration
-    C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.79f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(255 * (1 - whiteMs / whiteLen))));
+    C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.45f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(255 * (1 - whiteMs / whiteLen))));
   if (flashMs < 400)
-    C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.79f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(160 * (1 - flashMs / 400))));
+    C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.45f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(160 * (1 - flashMs / 400))));
   // HUD camera: its own bop.
   C2D_ViewReset();
   C2D_ViewTranslate(TOP_W / 2, TOP_H / 2);

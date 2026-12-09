@@ -29,6 +29,7 @@ typedef struct
   s16 originX, originY, camX, camY; // character atlases: feet position and camera offset
   u16 singQuarterSteps, danceQuarterBeats;
   float drawScale; // art stored smaller than it is drawn (pixel art)
+  s16 goffX, goffY, frameH; // characters: global offsets (not scaled by the stage's scale) and the frame's height
   bool pixel;      // nearest-neighbour filtering
   u32 textureBytes;
 } Atlas;

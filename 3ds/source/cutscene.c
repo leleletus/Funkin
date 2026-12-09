@@ -21,6 +21,9 @@ static C2D_Image image;
 static u8 *yBuf, *uBuf, *vBuf;
 static int vw, vh;
 static bool active, haveFrame, y2rOk, convertPending;
+// Y2R's "transfer finished" event: asked for once per video and closed at the end (asking for it every frame leaked
+// a kernel handle per frame).
+static Handle y2rDone;
 static double frameDuration, readyTime;
 static u32 decodedFrames, skippedFrames;
 static float elapsed;
@@ -30,6 +33,9 @@ static volatile double clockNow;
 static double duration, loopFrom = -1;
 static bool ownSound;
 static volatile bool seekRequest;
+// Looping videos (results): the decoder goes back to loopFrom by itself and adds the skipped length to the frames'
+// times, so the clock keeps running forward and no frame looks late after a loop.
+static volatile double timeBase;
 
 // Decoder thread: keeps one decoded frame waiting in the YUV buffers (linear memory, for the Y2R DMA).
 static void decoderMain(void *arg)
@@ -51,11 +57,18 @@ static void decoderMain(void *arg)
     plm_frame_t *f = plm_decode_video(plm);
     if (!f)
     {
+      if (loopFrom >= 0 && !ownSound)
+      {
+        timeBase += duration - loopFrom;
+        plm_seek(plm, loopFrom, 0);
+        continue;
+      }
       videoEnded = true;
       svcSleepThread(10000000LL);
       continue;
     }
-    if (f->time + frameDuration < clockNow)
+    double ft = f->time + timeBase;
+    if (ft + frameDuration < clockNow)
     {
       skippedFrames++; // already late: do not spend time copying it
       continue;
@@ -67,7 +80,7 @@ static void decoderMain(void *arg)
       memcpy(uBuf + y * (vw / 2), f->cb.data + y * f->cb.width, vw / 2);
       memcpy(vBuf + y * (vw / 2), f->cr.data + y * f->cr.width, vw / 2);
     }
-    readyTime = f->time;
+    readyTime = ft;
     __sync_synchronize(); // the planes are written before the main thread sees the flag
     frameReady = true;
   }
@@ -83,11 +96,14 @@ static bool convertFrame(void)
   Y2RU_SetSendingV(vBuf, vw * vh / 4, vw / 2, 0);
   Y2RU_SetReceiving(tex.data, vw * vh * 2, vw * 8 * 2, 0);
   Y2RU_StartConversion();
-  Handle done;
-  Y2RU_GetTransferEndEvent(&done);
-  Result r = svcWaitSynchronization(done, 200000000LL);
+  Result r = y2rDone ? svcWaitSynchronization(y2rDone, 200000000LL) : -1;
+  if (R_FAILED(r) || r == (Result)0x09401BFE) // timed out: stop it, so it cannot write into memory freed later
+  {
+    Y2RU_StopConversion();
+    return false;
+  }
   GSPGPU_InvalidateDataCache(tex.data, vw * vh * 2);
-  return R_SUCCEEDED(r);
+  return true;
 }
 
 // Called while a frame is being built (after C3D_FrameBegin has waited for the GPU): converts the due frame.
@@ -153,6 +169,8 @@ bool cutsceneStartLoop(const char *name, double loopStart, bool withSound)
   p.alpha = 0xFF;
   if (y2rOk) Y2RU_SetConversionParams(&p);
   Y2RU_SetTransferEndInterrupt(true);
+  y2rDone = 0;
+  if (y2rOk) Y2RU_GetTransferEndEvent(&y2rDone);
 
   // Y2R writes the picture's first line first; the GPU reads textures bottom-up, so v runs downwards here.
   sub.width = vw;
@@ -168,6 +186,7 @@ bool cutsceneStartLoop(const char *name, double loopStart, bool withSound)
   ownSound = withSound;
   loopFrom = loopStart;
   seekRequest = false;
+  timeBase = 0;
   if (withSound)
   {
     snprintf(path, sizeof(path), DATA "/videos/%s.ogg", name);
@@ -206,6 +225,17 @@ void cutsceneStop(void)
   if (ownSound) audioClose(0);
   if (plm) plm_destroy(plm);
   plm = NULL;
+  if (y2rOk)
+  {
+    // Nothing may still be writing into the texture or reading the YUV planes when they are freed.
+    bool busy = true;
+    Y2RU_StopConversion();
+    for (int i = 0; i < 100 && R_SUCCEEDED(Y2RU_IsBusyConversion(&busy)) && busy; i++)
+      svcSleepThread(1000000);
+    if (y2rDone) svcCloseHandle(y2rDone);
+    y2rDone = 0;
+  }
+  gpuIdle(); // nor the GPU reading the texture
   C3D_TexDelete(&tex);
   linearFree(yBuf);
   linearFree(uBuf);
@@ -226,14 +256,6 @@ bool cutsceneUpdate(float dt, u32 down)
   }
   double clock = ownSound ? audioPositionMs() / 1000.0 : 0;
   if (clock <= 0) clock = elapsed / 1000.0; // no sound of its own: the system timer drives the video
-  if (!ownSound && loopFrom >= 0 && clock >= duration && !seekRequest)
-  {
-    // Loop: back to loopFrom (a keyframe) on the decoder thread.
-    elapsed -= (float)((duration - loopFrom) * 1000.0);
-    clock = elapsed / 1000.0;
-    frameReady = false;
-    seekRequest = true;
-  }
   clockNow = clock;
   // A decoded frame that is due is converted when the next frame is drawn (convertDue), once the GPU has
   // finished the previous one: Y2R must not write the texture while the GPU may still be reading it.

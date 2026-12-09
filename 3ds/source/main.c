@@ -23,7 +23,7 @@ static u64 fpsTick;
 //   week <week id> <difficulty>     plays a whole story week with botplay
 //   die <song> <difficulty>         plays without pressing anything: game over, retry, the song loads again
 //   notes <song> <difficulty>       no botplay: 16 screenshots 33 ms apart as the first player note reaches its arrow
-static enum { AT_NONE, AT_SONG, AT_TOUR, AT_WEEK, AT_DIE, AT_NOTES } autotest;
+static enum { AT_NONE, AT_SONG, AT_TOUR, AT_WEEK, AT_DIE, AT_NOTES, AT_SUITE } autotest;
 static float autotestSeconds;
 static char autotestWeek[32];
 static double autotestStart, sceneStart;
@@ -35,9 +35,9 @@ static int fpsSamples;
 // (BGR8, stored rotated: columns of 240 pixels). Used by the autotests.
 static void saveScreenshot(const char *name)
 {
-  mkdir(DATA "/shots", 0777);
+  mkdir(WDATA "/shots", 0777);
   char path[96];
-  snprintf(path, sizeof(path), DATA "/shots/%s.bmp", name);
+  snprintf(path, sizeof(path), WDATA "/shots/%s.bmp", name);
   FILE *f = fopen(path, "wb");
   if (!f) return;
   const int W = 400, H = 480, row = W * 3;
@@ -247,12 +247,87 @@ static Scene enterScene(Scene from, Scene to)
   return to;
 }
 
+// Options > Performance test: every song (each version) in botplay for SUITE_SECONDS from its first beat, one
+// "SUITE" line per song in log.txt (average and lowest FPS, worst CPU frame, textures, free memory).
+#define SUITE_SECONDS 25
+static int suiteIndex, suiteSongs, suiteBelow55, suiteLimit;
+static double suiteSongStart;
+static float suiteWorstFps = 1000, suiteFpsTotal;
+static char suiteWorstSong[32];
+
+static void suiteBegin(Scene *scene)
+{
+  SongInfo *s = &songs[suiteIndex];
+  const char *d = s->diffCount ? s->diffs[0] : "hard";
+  for (int i = 0; i < s->diffCount; i++)
+    if (strcmp(s->diffs[i], "hard") == 0 || strcmp(s->diffs[i], "erect") == 0) d = s->diffs[i];
+  snprintf(playDiff, sizeof(playDiff), "%s", d);
+  playSong = suiteIndex;
+  sumFps = 0;
+  fpsSamples = 0;
+  minFps = 1000;
+  worstCpu = 0;
+  suiteSongStart = 0;
+  *scene = enterScene(*scene, SCENE_PLAY);
+}
+
+static void suiteStart(Scene *scene)
+{
+  autotest = AT_SUITE;
+  botplay = true;
+  autotestStart = nowMs();
+  suiteIndex = suiteSongs = suiteBelow55 = 0;
+  suiteFpsTotal = 0;
+  suiteWorstFps = 1000;
+  suiteWorstSong[0] = 0;
+  logLine("SUITE start: %d song versions, %d s each", songCount, SUITE_SECONDS);
+  suiteBegin(scene);
+}
+
+static void suiteFinish(Scene *scene, bool stopped)
+{
+  autotest = AT_NONE;
+  botplay = false;
+  snprintf(perfTestSummary, sizeof(perfTestSummary), "%s %d songs: average %.1f fps\nlowest %.1f (%s)\n%d song(s) under 55 fps",
+           stopped ? "Stopped after" : "Done,", suiteSongs, suiteSongs ? suiteFpsTotal / suiteSongs : 0, suiteWorstFps < 1000 ? suiteWorstFps : 0,
+           suiteWorstSong, suiteBelow55);
+  logLine("SUITE %s songs=%d avgFps=%.1f lowestFps=%.1f (%s) under55=%d", stopped ? "stopped" : "done", suiteSongs,
+          suiteSongs ? suiteFpsTotal / suiteSongs : 0, suiteWorstFps, suiteWorstSong, suiteBelow55);
+  *scene = enterScene(*scene, SCENE_OPTIONS);
+}
+
+// Called every frame while the suite runs: ends the current song after SUITE_SECONDS (or when it ended by itself).
+static void suiteStep(Scene *scene)
+{
+  const PlayStats *s = playStats();
+  if (*scene == SCENE_PLAY && s->started && suiteSongStart == 0) suiteSongStart = nowMs();
+  bool over = *scene != SCENE_PLAY || (suiteSongStart > 0 && nowMs() - suiteSongStart > SUITE_SECONDS * 1000.0);
+  if (!over) return;
+  float avg = fpsSamples ? sumFps / fpsSamples : 0;
+  logLine("SUITE %s %s avgFps=%.1f minFps=%.1f worstCpu=%.2fms tex=%luKB linearFree=%luKB dead=%d", songs[suiteIndex].id, playDiff, avg,
+          minFps < 1000 ? minFps : 0, worstCpu, (unsigned long)s->textureKB, (unsigned long)linearFreeKB(), s->dead);
+  suiteSongs++;
+  suiteFpsTotal += avg;
+  if (avg < 55) suiteBelow55++;
+  if (minFps < suiteWorstFps)
+  {
+    suiteWorstFps = minFps;
+    snprintf(suiteWorstSong, sizeof(suiteWorstSong), "%s", songs[suiteIndex].id);
+  }
+  if (++suiteIndex >= (suiteLimit > 0 && suiteLimit < songCount ? suiteLimit : songCount))
+  {
+    suiteFinish(scene, false);
+    return;
+  }
+  suiteBegin(scene);
+}
+
 static float shotAt[16];
 static int shotCount, shotNext;
 
 static void readAutotest(Scene *scene)
 {
-  FILE *at = fopen(DATA "/autotest.txt", "r");
+  FILE *at = fopen(WDATA "/autotest.txt", "r");
   if (!at) return;
   char a[32] = "", b[32] = "hard", c[16] = "", d[128] = "";
   int n = fscanf(at, "%31s %31s %15s %127s", a, b, c, d);
@@ -260,6 +335,13 @@ static void readAutotest(Scene *scene)
   if (n < 1) return;
   autotestStart = nowMs();
   botplay = true;
+  if (strcmp(a, "suite") == 0) // the Options > Performance test, optionally on the first N songs only
+  {
+    suiteLimit = atoi(b);
+    menusSkipIntro();
+    suiteStart(scene);
+    return;
+  }
   if (strcmp(a, "tour") == 0)
   {
     autotest = AT_TOUR;
@@ -448,7 +530,12 @@ int main(void)
   top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
   bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
   textBuf = C2D_TextBufNew(4096);
-  remove(DATA "/log.txt");
+#ifdef ROMFS_DATA
+  romfsInit(); // the installable / all-in-one version carries the game's data in its RomFS
+#endif
+  mkdir("sdmc:/3ds", 0777);
+  mkdir(WDATA, 0777); // scores, settings and logs
+  remove(WDATA "/log.txt");
   bool audioOk = audioInit();
   loadLists();
   settingsLoad();
@@ -468,6 +555,11 @@ int main(void)
   {
     hidScanInput();
     u32 down = hidKeysDown(), held = hidKeysHeld();
+    if (autotest == AT_SUITE && (down & KEY_START))
+    {
+      suiteFinish(&scene, true); // START stops the performance test
+      down = 0;
+    }
     if (autotest) down = autotestInput(scene, down);
     double now = nowMs();
     float dt = (float)(now - last);
@@ -477,6 +569,13 @@ int main(void)
     Scene next = scene == SCENE_PLAY ? playUpdate(dt, down, held) : menuUpdate(scene, dt, down, held);
     if (next == SCENE_QUIT) break;
     if (next != scene) scene = enterScene(scene, next);
+    if (perfTestRequested)
+    {
+      perfTestRequested = false;
+      suiteStart(&scene);
+    }
+    else if (autotest == AT_SUITE)
+      suiteStep(&scene);
 
     C2D_TextBufClear(textBuf);
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);

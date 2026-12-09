@@ -65,7 +65,7 @@ u32 linearFreeKB(void)
 
 void logLine(const char *fmt, ...)
 {
-  if (!logFile) logFile = fopen(DATA "/log.txt", "a");
+  if (!logFile) logFile = fopen(WDATA "/log.txt", "a");
   if (!logFile) return;
   va_list ap;
   va_start(ap, fmt);
@@ -88,7 +88,7 @@ static int scoreCount = -1;
 static void scoresLoad(void)
 {
   scoreCount = 0;
-  FILE *f = fopen(DATA "/scores.txt", "r");
+  FILE *f = fopen(WDATA "/scores.txt", "r");
   if (!f) return;
   while (scoreCount < MAX_SCORES && fscanf(f, "%39s %15s %d", scores[scoreCount].id, scores[scoreCount].diff, &scores[scoreCount].score) == 3)
     scoreCount++;
@@ -119,7 +119,7 @@ void scoreSubmit(const char *id, const char *diff, int score)
   }
   if (score <= scores[i].score) return;
   scores[i].score = score;
-  FILE *f = fopen(DATA "/scores.txt", "w");
+  FILE *f = fopen(WDATA "/scores.txt", "w");
   if (!f) return;
   for (int k = 0; k < scoreCount; k++)
     fprintf(f, "%s %s %d\n", scores[k].id, scores[k].diff, scores[k].score);
@@ -172,7 +172,7 @@ Settings settings = {false, true, 0, 0, true};
 
 void settingsLoad(void)
 {
-  FILE *f = fopen(DATA "/settings.txt", "r");
+  FILE *f = fopen(WDATA "/settings.txt", "r");
   if (!f) return;
   char key[32];
   int v;
@@ -189,7 +189,7 @@ void settingsLoad(void)
 
 void settingsSave(void)
 {
-  FILE *f = fopen(DATA "/settings.txt", "w");
+  FILE *f = fopen(WDATA "/settings.txt", "w");
   if (!f) return;
   fprintf(f, "downscroll %d\nghostTapping %d\nnoteOffset %d\ncharacter %d\nperfInfo %d\n", settings.downscroll, settings.ghostTapping,
           settings.noteOffset, settings.character, settings.perfInfo);

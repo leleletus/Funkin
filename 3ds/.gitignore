@@ -8,3 +8,5 @@ build-check/
 # Converted game files (The Funkin' Crew's, generated locally by tools/convert_assets.py)
 build-data/
 tools/__pycache__/
+*.cia
+funkin3ds-cia-qr.png
