@@ -51,6 +51,13 @@ float textWidth(const char *s, float size)
   return w;
 }
 
+void gpuIdle(void)
+{
+  // A frame that draws nothing: C3D_FrameBegin(SYNCDRAW) waits for the previous frame to finish on the GPU.
+  C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+  C3D_FrameEnd(0);
+}
+
 u32 linearFreeKB(void)
 {
   return linearSpaceFree() / 1024;

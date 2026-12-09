@@ -900,8 +900,9 @@ def bake_credits(out):
         f.write('\n'.join(lines))
 
 
-# Story-mode cutscenes (from the songs' scripts: darnell.hxc, 2hot.hxc, blazin.hxc): song, video, when.
-CUTSCENES = [('darnell', 'darnellCutscene', 'start'), ('2hot', '2hotCutscene', 'end'), ('blazin', 'blazinCutscene', 'end')]
+# Story-mode cutscenes (from the songs' scripts: ugh, guns, stress, darnell, 2hot, blazin .hxc): song, video, when.
+CUTSCENES = [('ugh', 'ughCutscene', 'start'), ('guns', 'gunsCutscene', 'start'), ('stress', 'stressCutscene', 'start'),
+             ('darnell', 'darnellCutscene', 'start'), ('2hot', '2hotCutscene', 'end'), ('blazin', 'blazinCutscene', 'end')]
 VIDEO_SIZE = (512, 288)  # 16:9, multiples of 16 (MPEG macroblocks) and of 8 (the console's YUV converter)
 
 
@@ -910,8 +911,8 @@ def bake_videos(out, songs):
     dst = os.path.join(out, 'videos')
     lines = []
     for song, video, when in CUTSCENES:
-        src = os.path.join(ASSETS, 'videos', 'videos', video + '.mp4')
-        if song not in songs or not os.path.exists(src):
+        src = next((p for p in (os.path.join(ASSETS, 'videos', 'videos', video + ext) for ext in ('.mp4', '.mkv')) if os.path.exists(p)), None)
+        if song not in songs or not src:
             continue
         os.makedirs(dst, exist_ok=True)
         w, h = VIDEO_SIZE

@@ -13,7 +13,7 @@ static struct
   int anim;
 } stickers[MAX_STICKERS];
 static int count;
-static bool loaded, uncovering;
+static bool loaded, uncovering, freeNextFrame;
 static float uncoverMs;
 
 static void load(void)
@@ -113,11 +113,24 @@ void stickersUncoverStart(void)
 
 void stickersDrawUncover(float dt)
 {
+  // Freed at the start of the frame after the last one that drew them: the GPU draws a frame after
+  // C3D_FrameEnd, so freeing the textures in the frame that uses them would make it read freed memory.
+  if (freeNextFrame)
+  {
+    freeNextFrame = false;
+    unload();
+    return;
+  }
   if (!uncovering) return;
   uncoverMs += dt;
+  if (uncoverMs > 700)
+  {
+    uncovering = false;
+    freeNextFrame = true;
+    return;
+  }
   C2D_SceneBegin(top);
   drawUpTo(uncoverMs, true);
-  if (uncoverMs > 700) unload();
 }
 
 bool stickersActive(void)
@@ -127,5 +140,6 @@ bool stickersActive(void)
 
 void stickersRelease(void)
 {
-  if (loaded) unload();
+  freeNextFrame = false;
+  if (loaded) unload(); // callers make sure the GPU is idle (gpuIdle)
 }

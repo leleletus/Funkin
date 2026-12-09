@@ -70,6 +70,8 @@ int findSong(const char *id);
 void text(const char *s, float x, float y, float size, u32 color, u32 flags);
 float textWidth(const char *s, float size);
 u32 linearFreeKB(void);
+// Waits until the GPU has finished drawing: call before freeing textures outside the drawing of a frame.
+void gpuIdle(void);
 void logLine(const char *fmt, ...);
 
 // Best scores, kept in sdmc:/3ds/funkin3ds/scores.txt.

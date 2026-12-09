@@ -20,7 +20,7 @@ static Tex3DS_SubTexture sub;
 static C2D_Image image;
 static u8 *yBuf, *uBuf, *vBuf;
 static int vw, vh;
-static bool active, haveFrame, y2rOk;
+static bool active, haveFrame, y2rOk, convertPending;
 static double frameDuration, readyTime;
 static u32 decodedFrames, skippedFrames;
 static float elapsed;
@@ -88,6 +88,21 @@ static bool convertFrame(void)
   Result r = svcWaitSynchronization(done, 200000000LL);
   GSPGPU_InvalidateDataCache(tex.data, vw * vh * 2);
   return R_SUCCEEDED(r);
+}
+
+// Called while a frame is being built (after C3D_FrameBegin has waited for the GPU): converts the due frame.
+static void convertDue(void)
+{
+  if (!convertPending) return;
+  convertPending = false;
+  __sync_synchronize();
+  if (y2rOk && convertFrame())
+  {
+    decodedFrames++;
+    haveFrame = true;
+  }
+  __sync_synchronize();
+  frameReady = false;
 }
 
 bool cutsceneStart(const char *name)
@@ -162,7 +177,7 @@ bool cutsceneStartLoop(const char *name, double loopStart, bool withSound)
   decodedFrames = skippedFrames = 0;
   elapsed = 0;
   haveFrame = false;
-  frameReady = videoEnded = false;
+  frameReady = videoEnded = convertPending = false;
   clockNow = 0;
   decoderRun = true;
   bool n3ds = false;
@@ -220,17 +235,9 @@ bool cutsceneUpdate(float dt, u32 down)
     seekRequest = true;
   }
   clockNow = clock;
-  if (frameReady && readyTime <= clock + 0.005)
-  {
-    __sync_synchronize();
-    if (y2rOk && convertFrame())
-    {
-      decodedFrames++;
-      haveFrame = true;
-    }
-    __sync_synchronize();
-    frameReady = false;
-  }
+  // A decoded frame that is due is converted when the next frame is drawn (convertDue), once the GPU has
+  // finished the previous one: Y2R must not write the texture while the GPU may still be reading it.
+  if (frameReady && readyTime <= clock + 0.005) convertPending = true;
   if (loopFrom < 0 && videoEnded && !frameReady && ((ownSound && audioFinished()) || clock > duration + 0.5))
   {
     cutsceneStop();
@@ -241,6 +248,7 @@ bool cutsceneUpdate(float dt, u32 down)
 
 void cutsceneDraw(void)
 {
+  convertDue();
   C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
   C2D_SceneBegin(top);
   if (haveFrame)
@@ -260,6 +268,7 @@ bool cutsceneActive(void)
 
 void cutsceneDrawVideo(float x, float y, float width)
 {
+  convertDue();
   if (!haveFrame) return;
   float sc = width / vw;
   C2D_DrawImageAt(image, x, y, 0.3f, NULL, sc, sc);

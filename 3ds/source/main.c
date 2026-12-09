@@ -195,6 +195,7 @@ static void drawTransitionUnder(void)
 
 static Scene enterScene(Scene from, Scene to)
 {
+  gpuIdle(); // the screen being left may still be on the GPU: wait before its textures are freed
   sceneStart = nowMs();
   if (to == SCENE_PLAY)
   {
@@ -209,7 +210,14 @@ static Scene enterScene(Scene from, Scene to)
     menusStopMusic();
     if (playSong >= 0 && playEnter(playSong, playDiff))
     {
-      stickersUncoverStart();
+      // A song that opens with a cutscene video: the video covers the screen, the stickers go now.
+      if (playInCutscene())
+      {
+        gpuIdle();
+        stickersRelease();
+      }
+      else
+        stickersUncoverStart();
       return SCENE_PLAY;
     }
     logLine("could not start song %d", playSong);
