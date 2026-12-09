@@ -5,6 +5,7 @@
 // music (instrumental and opponent vocals) is the master clock, the player's vocals follow it.
 
 bool audioInit(void);
+bool audioReady(void); // false without the DSP firmware: the game runs silent on the system timer
 void audioExit(void);
 bool audioOpen(int slot, const char *path);
 void audioClose(int slot);

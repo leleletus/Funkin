@@ -27,6 +27,7 @@ static volatile bool running;
 static LightLock lock;
 static LightEvent wake;
 static volatile bool paused;
+static bool ready; // NDSP started (needs sdmc:/3ds/dspfirm.cdc on a real console)
 static u64 decodeTicks, decodedSamples;
 static volatile u32 decoderLoops;
 
@@ -84,9 +85,15 @@ static void decoderMain(void *arg)
   }
 }
 
+bool audioReady(void)
+{
+  return ready;
+}
+
 bool audioInit(void)
 {
   if (R_FAILED(ndspInit())) return false;
+  ready = true;
   ndspSetOutputMode(NDSP_OUTPUT_STEREO);
   LightLock_Init(&lock);
   LightEvent_Init(&wake, RESET_ONESHOT);
@@ -110,11 +117,13 @@ void audioExit(void)
   }
   for (int i = 0; i < SLOTS; i++)
     audioClose(i);
-  ndspExit();
+  if (ready) ndspExit();
+  ready = false;
 }
 
 bool audioOpen(int slot, const char *path)
 {
+  if (!ready) return false;
   audioClose(slot);
   Stream *s = &streams[slot];
   s->file = fopen(path, "rb");
@@ -161,6 +170,7 @@ void audioClose(int slot)
 
 void audioPlay(void)
 {
+  if (!ready) return;
   LightLock_Lock(&lock);
   for (int i = 0; i < SLOTS; i++)
   {
@@ -178,6 +188,7 @@ void audioPlay(void)
 
 void audioPause(bool p)
 {
+  if (!ready) return;
   paused = p;
   for (int i = 0; i < SLOTS; i++)
     if (streams[i].open) ndspChnSetPaused(i, p);
@@ -244,6 +255,7 @@ static int sfxNext;
 
 Sfx *sfxLoad(const char *path)
 {
+  if (!ready) return NULL;
   FILE *f = fopen(path, "rb");
   if (!f) return NULL;
   char magic[4];
@@ -278,7 +290,7 @@ void sfxFree(Sfx *s)
 
 void sfxPlay(Sfx *s, float volume)
 {
-  if (!s) return;
+  if (!s || !ready) return;
   int ch = SFX_FIRST_CHANNEL + sfxNext;
   ndspWaveBuf *wb = &sfxBufs[sfxNext];
   sfxNext = (sfxNext + 1) % SFX_CHANNELS;

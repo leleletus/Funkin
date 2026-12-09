@@ -42,6 +42,13 @@ void menusStopMusic(void)
 
 static float menuBeat(void)
 {
+  // The music's position; without sound (no DSP firmware) the system timer keeps the beat.
+  static u64 silentStart;
+  if (!audioReady())
+  {
+    if (!silentStart) silentStart = svcGetSystemTick();
+    return (svcGetSystemTick() - silentStart) / (float)CPU_TICKS_PER_MSEC * MENU_BPM / 60000.0f;
+  }
   return (float)audioPositionMs() * MENU_BPM / 60000.0f;
 }
 
@@ -235,8 +242,10 @@ static void titleDraw(void)
   text("Friday Night Funkin'", BOT_W / 2, 70, 0.7f, WHITE, C2D_AlignCenter);
   text("V-Slice for Nintendo 3DS", BOT_W / 2, 98, 0.5f, rgba(255, 75, 180, 255), C2D_AlignCenter);
   text("Unofficial fan port, not affiliated\nwith The Funkin' Crew Inc.", BOT_W / 2, 140, 0.42f, rgba(170, 170, 170, 255), C2D_AlignCenter);
+  if (!audioReady())
+    text("No sound: sdmc:/3ds/dspfirm.cdc is missing.\nDump it once with the DSP1 app.", BOT_W / 2, 176, 0.42f, rgba(255, 200, 120, 255), C2D_AlignCenter);
   // Started without title takeover (from the Album, for example) the console gives far less memory.
-  if (lowMemory)
+  else if (lowMemory)
     text("Low memory: open the Homebrew Launcher\nby holding R while starting a game.", BOT_W / 2, 176, 0.42f, rgba(255, 120, 120, 255), C2D_AlignCenter);
   drawBottomHint("A / START: begin    B: quit");
 }

@@ -388,7 +388,7 @@ bool playEnter(int index, const char *d)
   qsort(props, propCount, sizeof(Prop), cmpProp);
 
   snprintf(path, sizeof(path), DATA "/songs/%s/music.ogg", song->id);
-  if (!audioOpen(0, path)) return false;
+  if (!audioOpen(0, path) && audioReady()) return false;
   snprintf(path, sizeof(path), DATA "/songs/%s/voices.ogg", song->id);
   hasVoices = audioOpen(1, path);
 
@@ -773,6 +773,12 @@ Scene playUpdate(float dt, u32 down, u32 held)
       st.started = true;
       st.songPos = 0;
     }
+  }
+  else if (!audioReady())
+  {
+    // No DSP firmware: the song runs silent on the system timer so it can still be played.
+    st.songPos = -crochet * 5 + (svcGetSystemTick() - startTick) / (double)CPU_TICKS_PER_MSEC - settings.noteOffset;
+    if (chart.noteCount && st.songPos > chart.notes[chart.noteCount - 1].time + 3000) st.finished = true;
   }
   else
   {
