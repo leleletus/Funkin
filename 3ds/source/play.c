@@ -51,7 +51,15 @@ typedef struct
   float (**mouthG)[6];
   u16 *mouthCount;
   int mouthSlot; // which mouth atlas (-1: no lip sync)
+  // Nene's A-Bot (nene.hxc): "ab-*" animations of her atlas, drawn under her. -1: none.
+  int abBody, abEyes, abBg, abPupil, abViz[7];
+  float abBodyMs, abPupilMs;
+  int abPupilFrom, abPupilTo; // the pupils play this frame range (left: 0-16, right: 17-31) and hold the last
 } Character;
+
+// ABotVis levels of the song (songs/<id>/viz.bin): 7 bytes per 1/24 s, 0 hidden, else the bar's frame + 1.
+static u8 *vizTrack;
+static u32 vizTicks;
 
 // Spaghetti's lip sync mouths: an atlas of the distinct mouths and the mouth shown on each 1/24 s of the song.
 static Atlas mouthAtlas[2];
@@ -221,6 +229,20 @@ static bool charLoad(Character *c, const char *id)
     snprintf(miss, sizeof(miss), "%smiss", SING[i]);
     c->miss[i] = atlasFind(&c->atlas, miss);
   }
+  c->abBody = atlasFind(&c->atlas, "ab-body");
+  c->abEyes = atlasFind(&c->atlas, "ab-eyes");
+  c->abBg = atlasFind(&c->atlas, "ab-bg");
+  c->abPupil = atlasFind(&c->atlas, "ab-pupil");
+  for (int i = 0; i < 7; i++)
+  {
+    char vn[16];
+    snprintf(vn, sizeof(vn), "ab-viz%d", i + 1);
+    c->abViz[i] = atlasFind(&c->atlas, vn);
+  }
+  c->abBodyMs = 1e9f;
+  c->abPupilFrom = 17;
+  c->abPupilTo = 31;
+  c->abPupilMs = 1e9f;
   c->mouthSlot = -1;
   snprintf(name, sizeof(name), DATA "/gfx/char-%s.mth", id);
   FILE *mf = fopen(name, "r");
@@ -315,7 +337,9 @@ static void charFree(Character *c)
 
 static void charDance(Character *c)
 {
-  if (!c->loaded || c->singing || c->noDance) return;
+  if (!c->loaded) return;
+  c->abBodyMs = 0; // the A-Bot bumps on every dance, from its frame 1
+  if (c->singing || c->noDance) return;
   if (c->danceL >= 0 && c->danceR >= 0)
   {
     c->danceRight = !c->danceRight;
@@ -391,6 +415,8 @@ static void charUpdate(Character *c, float dt)
   if (!c->loaded || c->anim < 0) return;
   AtlasAnim *an = &c->atlas.anims[c->anim];
   c->animMs += dt;
+  c->abBodyMs += dt;
+  c->abPupilMs += dt;
   int f = (int)(c->animMs * an->fps / 1000.0f);
   c->frame = an->loop ? f % an->count : (f < an->count ? f : an->count - 1);
   if (c->singing && st.songPos > c->singUntil)
@@ -426,6 +452,37 @@ static void charDraw(Character *c, float depth)
   // Flixel's parallax, like the props'.
   float x = c->x - (camX - TOP_W / 2) * c->scrollX - (c->atlas.originX + an->offX) * k;
   float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k;
+  if (c->abBody >= 0)
+  {
+    // eyes' white box, stereo background, pupils, visualiser bars, then the speaker (nene.hxc's zIndex order)
+    const Atlas *a = &c->atlas;
+    if (c->abEyes >= 0) atlasDrawFrameScaled(a, a->anims[c->abEyes].frames[0], x, y, depth, 1.0f, k);
+    if (c->abBg >= 0) atlasDrawFrameScaled(a, a->anims[c->abBg].frames[0], x, y, depth, 1.0f, k);
+    if (c->abPupil >= 0)
+    {
+      const AtlasAnim *pa = &a->anims[c->abPupil];
+      int f = c->abPupilFrom + (int)(c->abPupilMs * 24 / 1000.0f);
+      if (f > c->abPupilTo) f = c->abPupilTo;
+      if (f >= pa->count) f = pa->count - 1;
+      atlasDrawFrameScaled(a, pa->frames[f], x, y, depth, 1.0f, k);
+    }
+    if (vizTrack && st.started)
+    {
+      u32 t = (u32)(st.songPos * 24 / 1000.0f);
+      if (t < vizTicks)
+        for (int b = 0; b < 7; b++)
+        {
+          int v = vizTrack[t * 7 + b];
+          if (v == 0 || c->abViz[b] < 0) continue;
+          const AtlasAnim *va = &a->anims[c->abViz[b]];
+          atlasDrawFrameScaled(a, va->frames[(v - 1) < va->count ? v - 1 : va->count - 1], x, y, depth, 1.0f, k);
+        }
+    }
+    const AtlasAnim *ba = &a->anims[c->abBody];
+    int f = 1 + (int)(c->abBodyMs * 24 / 1000.0f);
+    if (f >= ba->count) f = ba->count - 1;
+    atlasDrawFrameScaled(a, ba->frames[f], x, y, depth, 1.0f, k);
+  }
   for (int i = 0; i < 2; i++)
   {
     int layer = i == 0 ? c->back : c->under;
@@ -511,6 +568,9 @@ void playExit(void)
   for (int i = 0; i < NCHARS; i++)
     charFree(&chars[i]);
   memset(chars, 0, sizeof(chars));
+  free(vizTrack);
+  vizTrack = NULL;
+  vizTicks = 0;
   for (int i = 0; i < 2; i++)
   {
     if (mouthName[i][0]) atlasFree(&mouthAtlas[i]);
@@ -840,6 +900,20 @@ bool playEnter(int index, const char *d)
   if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
   chars[0].sings = 0;
   chars[1].sings = 1;
+  if (chars[2].abBody >= 0 || chars[1].abBody >= 0)
+  {
+    snprintf(path, sizeof(path), DATA "/songs/%s/viz.bin", song->id);
+    FILE *vf = fopen(path, "rb");
+    if (vf)
+    {
+      fseek(vf, 0, SEEK_END);
+      long n = ftell(vf);
+      fseek(vf, 0, SEEK_SET);
+      vizTrack = malloc(n);
+      vizTicks = vizTrack && fread(vizTrack, 1, n, vf) == (size_t)n ? n / 7 : 0;
+      fclose(vf);
+    }
+  }
 
   carStage = strcmp(song->stage, "limoRide") == 0;
   if (carStage)
@@ -897,6 +971,7 @@ bool playEnter(int index, const char *d)
       p->scaleX = a;
       p->scaleY = b;
       p->danceEvery = dance;
+      p->alpha = 1.0f;
     }
     else if (sscanf(line, "rect|%x|%d|%d|%d|%d|%f|%f|%d", &rgb, &px, &py, &rw, &rh, &c, &e2, &z) == 8 && propCount < MAX_PROPS)
     {
@@ -1515,6 +1590,14 @@ Scene playUpdate(float dt, u32 down, u32 held)
     {
       case EV_FOCUS_CAMERA:
       {
+        // nene.hxc: the A-Bot looks right at the player (frames 17-31), left at the opponent (0-16).
+        for (int i = 0; i < NCHARS; i++)
+          if (chars[i].abPupil >= 0 && (ev->target == 0 || ev->target == 1))
+          {
+            chars[i].abPupilFrom = ev->target == 0 ? 17 : 0;
+            chars[i].abPupilTo = ev->target == 0 ? 31 : 16;
+            chars[i].abPupilMs = 0;
+          }
         float k = TOP_W / 1280.0f * stageZoom, tx = ev->a * k, ty = ev->b * k;
         if (ev->target != 255)
         {

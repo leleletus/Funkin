@@ -331,6 +331,84 @@ def _mul_affine(p, c):
             a1 * x2 + c1 * y2 + x1, b1 * x2 + d1 * y2 + y1)
 
 
+# Nene's A-Bot (nene.hxc / NeneBaseCharacter): the speaker she sits on, added by her script. Its parts go into her
+# atlas as "ab-*" animations, placed in her animation space the way the script places them on her sprite.
+ABOT_CHARS = {'nene', 'nene-christmas', 'nene-dark', 'nene-tankmen'}
+ABOT_DIR = os.path.join(ASSETS, 'shared', 'images', 'characters', 'abot')
+ABOT_VIZ_X = [0, 59, 56, 66, 54, 52, 51]  # ABotVis: the bars' steps from left to right
+ABOT_VIZ_Y = [0, -8, -3.5, -0.4, 0.5, 4.7, 7]
+
+
+def bake_abot(atl, data, sources, folder, scale, flip):
+    """abot = Nene's corner + (-95, 384) + her global offsets; around it the eyes' white box (40, 250), the pupils
+    (50, 238), the stereo background (150, 30) and the 7 visualiser bars (207, 84); drawn under her in that order.
+    flixel-animate draws a sprite's timeline from its bounds' corner, so her corner is her timeline's bounds corner."""
+    if folder is None or not os.path.isdir(os.path.join(ABOT_DIR, 'abotSystem')):
+        return
+    nene = sources.get(folder) or AnimateAtlas(folder)
+    b0 = nene.bounds()
+    goff = data.get('offsets') or [0, 0]
+    ax, ay = b0[0] - 95 + goff[0], b0[1] + 384 + goff[1]
+
+    def put(name, frames):
+        ids = []
+        for img, left, top in frames:
+            ids.append(add_flipped(atl, img, left * scale, top * scale, flip))
+        atl.add_anim(name, ids, 24, False)
+
+    eye = Image.new('RGBA', (max(1, round(160 * scale)), max(1, round(60 * scale))), (255, 255, 255, 255))
+    put('ab-eyes', [(eye, ax + 40, ay + 250)])
+    bg = Image.open(os.path.join(ABOT_DIR, 'stereoBG.png')).convert('RGBA')
+    put('ab-bg', [(downscale(bg, scale), ax + 150, ay + 30)])
+    for name, sub, x, y in (('ab-pupil', 'systemEyes', 50, 238), ('ab-body', 'abotSystem', 0, 0)):
+        aa = AnimateAtlas(os.path.join(ABOT_DIR, sub))
+        sb = aa.bounds()
+        frames = []
+        for f in range(aa._length(aa.main)):
+            got = aa.render(('main', f), scale * 2)
+            if got:
+                img, left, top = got
+                frames.append((downscale(img, 0.5), ax + x + left / 2 / scale - sb[0], ay + y + top / 2 / scale - sb[1]))
+        put(name, frames)
+    viz = Sparrow(os.path.join(ABOT_DIR, 'aBotViz.png'), os.path.join(ABOT_DIR, 'aBotViz.xml'))
+    px = py = 0.0
+    for i in range(7):
+        px += ABOT_VIZ_X[i]
+        py += ABOT_VIZ_Y[i]
+        frames = [(downscale(img, scale), ax + 207 + px + fx, ay + 84 + py + fy) for _, img, fx, fy in viz.prefix(f'viz{i + 1}0')]
+        put(f'ab-viz{i + 1}', frames)
+
+
+def abot_track(audio, dst):
+    """ABotVis levels for a song, precomputed: 7 bars per 1/24 s (0: hidden, else the bar's frame + 1), from the
+    instrumental like funkin.vis's SpectralAnalyzer (log-spaced bands 10 Hz - 22 kHz, -65..-25 dB)."""
+    import numpy as np
+    target = os.path.join(dst, 'viz.bin')
+    if up_to_date(target, audio):
+        return
+    pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', audio, '-f', 's16le', '-ac', '1', '-ar', '44100', '-'],
+                         check=True, capture_output=True).stdout
+    x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    n, hop = 1024, 44100 / 24
+    window = np.hanning(n).astype(np.float32)
+    freqs = np.fft.rfftfreq(n, 1 / 44100)
+    edges = np.logspace(np.log10(10), np.log10(22000), 8)
+    out = bytearray()
+    for k in range(int(len(x) / hop)):
+        seg = x[int(k * hop):int(k * hop) + n]
+        if len(seg) < n:
+            seg = np.pad(seg, (0, n - len(seg)))
+        mag = np.abs(np.fft.rfft(seg * window)) / (window.sum() / 2)
+        for b in range(7):
+            band = mag[(freqs >= edges[b]) & (freqs < edges[b + 1])]
+            db = 20 * np.log10(max(float(band.max()) if band.size else 0.0, 1e-9))
+            level = min(max((db + 65) / 40, 0.0), 1.0)
+            v = round(level * 6)
+            out.append(0 if v <= 0 else 1 + (5 - min(max(v - 1, 0), 5)))
+    with open(target, 'wb') as f:
+        f.write(bytes(out))
+
+
 def split_speakers(atlas, ref, scale, full):
     """The parts of a frame drawn in order: [back, speakers, front], each (image, left, top) or None (Girlfriend's
     hair goes behind her speakers, the rest of her in front). None when drawing the parts in that order would not
@@ -492,6 +570,8 @@ def bake_character(char_id, zoom, out_dir):
             x1 = max(l + im.width for im, l, _ in boxes)
             y1 = max(t + im.height for im, _, t in boxes)
             origin = ((x0 + x1) / 2, y1)
+    if char_id in ABOT_CHARS and render in ('animateatlas', 'multianimateatlas'):
+        bake_abot(atl, data, sources, asset_path(main_ref, ''), scale, flip)
     if origin is None:
         print(f'[convert] WARNING {char_id}: no idle animation could be baked, character skipped')
         return False
@@ -1551,6 +1631,8 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
                        + [os.path.join(dst, 'music.ogg')], check=True)
     if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0]):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
+    if ch.get('girlfriend') in ABOT_CHARS or ch['opponent'] in ABOT_CHARS:
+        abot_track(inst, dst)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
     chars.update(c[0] for c in STAGE_SCRIPTS.get(stage, {}).get('extra', []))
     PLAYERS.add(ch['player'])

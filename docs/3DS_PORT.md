@@ -75,6 +75,8 @@ SONGS=tutorial,bopeebo 3ds/tools/build_all.sh   # solo algunas canciones (rápid
 
 - **Resultado:** `3ds/funkin3ds.3dsx` (unos 400 KB) y `3ds/build-data/funkin3ds/` (unos 140 MB con todas las variantes).
 - **En la consola:** `3ds/tools/build_all.sh --sd <raíz de la SD>` copia el ejecutable y los datos a `sdmc:/3ds/` (conserva las puntuaciones y las opciones). Se abre desde el Homebrew Launcher con *title takeover* (mantener R al abrir un juego); si no, el juego tiene menos memoria y lo avisa en el título.
+- **Por WiFi, sin sacar la SD** (`3ds/tools/deploy_3ds.sh`): con el homebrew *ftpd* abierto en la consola, `ftp <IP>` copia el ejecutable y los datos (la primera vez unos 240 MB; después solo lo que cambió); con el Homebrew Launcher esperando (botón Y), `run <IP>` lo envía y lo abre con *3dslink*; `test <IP> <canción> <dificultad> <segundos>` deja una prueba automática para la próxima vez que se abra (`notest` la quita); `logs <IP>` trae `log.txt`.
+- **Medir en la consola real:** con *Opciones > Performance info* activado, el juego escribe cada segundo en `log.txt` los FPS, el tiempo de CPU y GPU, el uso del decodificador de audio, la textura cargada y la memoria lineal libre, también jugando a mano.
 - **Icono:** el convertidor genera el del Homebrew Launcher (`build-data/icon.png`, la cara de Boyfriend), y el Makefile lo usa si existe.
 - **Requisitos del PC:**
   - `sudo pacman -S --needed 3ds-dev 3ds-libvorbisidec 3ds-libogg`;

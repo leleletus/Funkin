@@ -517,7 +517,7 @@ int main(void)
         snprintf(name, sizeof(name), "week-%03d-scene%d", (int)((nowMs() - autotestStart) / 1000), scene);
         saveScreenshot(name);
       }
-      if (autotest)
+      if (autotest || settings.perfInfo) // also when playing by hand with Options > Performance info (real hardware)
         logLine("t=%.1fs scene=%d pos=%.0fms fps=%.1f cpu=%.2fms gpu=%.2fms decode=%.1f%% score=%d hit=%d miss=%d health=%.2f tex=%luKB linearFree=%luKB",
                 (nowMs() - autotestStart) / 1000.0, scene, scene == SCENE_PLAY ? s->songPos : 0, fps, cpuMs, gpuMs, audioDecodeUsecPerSec() / 10000.0f, s->score,
                 s->notesHit, s->misses, s->health, (unsigned long)(scene == SCENE_PLAY ? s->textureKB : menuTextureKB()), (unsigned long)linearFreeKB());

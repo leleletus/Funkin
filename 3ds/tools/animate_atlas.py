@@ -35,10 +35,36 @@ def _mul(p, c):
 IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
+# Animate's long key names (an older, unoptimised export: the A-Bot's atlases) -> the short ones used here.
+LONG_KEYS = {'ANIMATION': 'AN', 'TIMELINE': 'TL', 'LAYERS': 'L', 'Frames': 'FR', 'index': 'I', 'duration': 'DU',
+             'elements': 'E', 'SYMBOL_Instance': 'SI', 'ATLAS_SPRITE_instance': 'ASI', 'SYMBOL_name': 'SN',
+             'Layer_name': 'LN', 'Layer_type': 'LT', 'Clipped_by': 'Clpb', 'Matrix3D': 'M3D', 'firstFrame': 'FF',
+             'loop': 'LP', 'symbolType': 'ST', 'SYMBOL_DICTIONARY': 'SD', 'Symbols': 'S', 'name': 'N'}
+LONG_VALUES = {'LP': {'loop': 'LP', 'playonce': 'PO', 'singleframe': 'SF'}, 'ST': {'graphic': 'G', 'movieclip': 'MC'},
+               'LT': {'Clipper': 'Clp'}}
+
+
+def _short(o):
+    if isinstance(o, dict):
+        out = {}
+        for k, v in o.items():
+            key = LONG_KEYS.get(k, k)
+            v = _short(v)
+            if key in LONG_VALUES and isinstance(v, str):
+                v = LONG_VALUES[key].get(v, v)
+            out[key] = v
+        return out
+    if isinstance(o, list):
+        return [_short(v) for v in o]
+    return o
+
+
 class AnimateAtlas:
     def __init__(self, folder):
         with open(os.path.join(folder, 'Animation.json'), encoding='utf-8-sig') as f:
             self.anim = json.load(f)
+        if 'ANIMATION' in self.anim:
+            self.anim = _short(self.anim)
         self.sprites = {}
         sheets = sorted(n for n in os.listdir(folder) if n.startswith('spritemap') and n.endswith('.json'))
         for name in sheets:
