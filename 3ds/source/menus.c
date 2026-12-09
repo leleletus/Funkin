@@ -348,6 +348,11 @@ static void loadWeekArt(void)
       snprintf(an, sizeof(an), "p%d-danceLeft", k);
       animSet(&weekProps[k], &art2, an);
     }
+    if (weekProps[k].anim < 0) // the level's starting animation (the spinning spaghetti), looping by itself
+    {
+      snprintf(an, sizeof(an), "p%d-start", k);
+      animSet(&weekProps[k], &art2, an);
+    }
   }
 }
 
@@ -1060,25 +1065,57 @@ static void resultsDraw(void)
       if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (70 + 65 * i) * 0.3125f, 610 * 0.3125f + 7.5f, 0.7f, 1.0f);
     }
   }
-  // ClearPercentCounter at (830, 290): counts from 36 below to the clear percentage over 58 / 24 s (quartOut).
+  // ClearPercentCounter at (830, 290): counts from 36 below to the clear percentage over 58 / 24 s (quartOut), its
+  // "CLEAR %" picture at its corner and the digits a row lower (+72), 72 apart (one digit one place right, three one
+  // place left). Done, it fades out 0.75 s later over 0.5 s; then the small counter shows on the top bar.
+  int target = r->totalNotes ? (int)(100.0f * (r->sick + r->good) / r->totalNotes + 0.5f) : 0;
+  if (target > 100) target = 100;
+  const float K = 0.3125f;
   float ct = (resultsMs / 1000.0f - 2.6f) / (58.0f / 24.0f);
-  if (ct > 0)
+  float after = (resultsMs / 1000.0f - 2.6f - 58.0f / 24.0f); // seconds since the count ended
+  float bigAlpha = after < 0.75f ? 1.0f : fmaxf(0.0f, 1.0f - (after - 0.75f) / 0.5f);
+  if (ct > 0 && bigAlpha > 0)
   {
-    int target = r->totalNotes ? (int)(100.0f * (r->sick + r->good) / r->totalNotes + 0.5f) : 0;
-    if (target > 100) target = 100;
     float e = ct >= 1 ? 1 : 1 - powf(1 - ct, 4);
     int from = target > 36 ? target - 36 : 0;
-    snprintf(digits, sizeof(digits), "%d", from + (int)((target - from) * e + 0.5f));
-    resultDigits("c", digits, 830, 290, 72);
+    snprintf(digits, sizeof(digits), "%d", ct >= 1 ? target : from + (int)((target - from) * e + 0.5f));
+    int n = strlen(digits), off = n == 1 ? 1 : n == 3 ? -1 : 0;
     int pa = atlasFind(&art, "cpct");
-    if (pa >= 0) atlasDrawFrame(&art, art.anims[pa].frames[0], (830 + 72 * strlen(digits)) * 0.3125f, 290 * 0.3125f + 7.5f + 6, 0.7f, 1.0f);
+    if (pa >= 0) atlasDrawFrame(&art, art.anims[pa].frames[0], 830 * K, 290 * K + 7.5f, 0.7f, bigAlpha);
+    for (int i = 0; i < n; i++)
+    {
+      char name[8] = {'c', digits[i], 0};
+      int a = atlasFind(&art, name);
+      if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (830 + 72 * (i + off)) * K, (290 + 72) * K + 7.5f, 0.7f, bigAlpha);
+    }
   }
-  // The song and the difficulty on the black top bar.
-  text(r->title, 8, 10, 0.45f, WHITE, 0);
+  // The top bar (ResultState): the difficulty at (555, 123), then the small clear percentage 60 to its right (its text
+  // 40 in, the digits 32 apart from -24, 4 higher each) and the song's name 94 further, sliding down from above.
   char dn[24];
   snprintf(dn, sizeof(dn), "d%s", r->diff);
   int da = atlasFind(&art, dn);
-  if (da >= 0) atlasDrawFrame(&art, art.anims[da].frames[0], TOP_W - 8 - art.frames[art.anims[da].frames[0]].sub.width, 9, 0.7f, 1.0f);
+  float dw = da >= 0 ? art.frames[art.anims[da].frames[0]].sub.width / K : 0;
+  float barT = resultsMs / 1000.0f - 0.8f;
+  float slide = barT <= 0 ? 1.0f : barT >= 0.5f ? 0.0f : powf(2.0f, -10.0f * barT / 0.5f); // expoOut from above
+  float dy = -60.0f * slide;
+  if (da >= 0) atlasDrawFrame(&art, art.anims[da].frames[0], 555 * K, 123 * K + 7.5f + dy, 0.7f, 1.0f);
+  float sx = 555 + dw + 60, sy = 118;
+  if (after >= 1.25f)
+  {
+    int pa = atlasFind(&art, "cpcts");
+    if (pa >= 0) atlasDrawFrame(&art, art.anims[pa].frames[0], (sx + 40) * K, sy * K + 7.5f, 0.7f, 1.0f);
+    snprintf(digits, sizeof(digits), "%d", target);
+    int n = strlen(digits), off = n == 1 ? 1 : n == 3 ? -1 : 0;
+    for (int i = 0; i < n; i++)
+    {
+      char name[8] = {'k', digits[i], 0};
+      int a = atlasFind(&art, name);
+      if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (sx + 32 * (i + off) - 24) * K, (sy - 4 * (i + off)) * K + 7.5f, 0.7f, 1.0f);
+    }
+  }
+  float tx = (sx + 94) * K, ts = 0.45f, tw = textWidth(r->title, ts);
+  if (tw > TOP_W - 4 - tx) ts = fmaxf(0.28f, ts * (TOP_W - 4 - tx) / tw); // long names shrink to fit
+  text(r->title, tx, 97 * K + 7.5f + dy, ts, WHITE, 0);
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
   char line[64];

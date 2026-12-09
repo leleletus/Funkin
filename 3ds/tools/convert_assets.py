@@ -73,8 +73,11 @@ class AtlasBuilder:
         self.hashes = {}
         self.anims = []    # (name, [frame ids], fps, loop, offx, offy)
         self.meta = {}
+        self.shade = None  # AdjustColorShader parameters (brightness, hue, contrast, saturation) baked into new frames
 
     def add_frame(self, img, left=0, top=0):
+        if self.shade:
+            img = multiply_color(img, self.shade[1]) if self.shade[0] == 'mul' else adjust_color(img, *self.shade)
         # Crop to the visible pixels (exports often keep transparent margins): less texture memory, and layouts
         # measure what is really drawn. The frame's position moves with the crop.
         if img.mode == 'RGBA':
@@ -198,12 +201,45 @@ def _pot(n):
     return p
 
 
-def up_to_date(dst, *sources):
-    """True when `dst` exists and is newer than every source (audio and video are only re-encoded when needed)."""
+def up_to_date(dst, *sources, recipe=False):
+    """True when `dst` exists, is newer than every source and was made from the same list of sources (audio and
+    video are only re-encoded when needed). The list is remembered next to the output folder (<out>/../.stamps), so
+    a mix that gains an input (a voice found by a newer lookup rule) is rebuilt even when every file is older
+    (recipe=True, used for the song mixes)."""
     if not os.path.exists(dst):
         return False
     t = os.path.getmtime(dst)
-    return all(os.path.getmtime(src) <= t for src in sources if src and os.path.exists(src))
+    if not all(os.path.getmtime(src) <= t for src in sources if src and os.path.exists(src)):
+        return False
+    return not recipe or _stamp(dst) == _recipe(sources)
+
+
+def _recipe(sources):
+    return '\n'.join(os.path.relpath(s, ROOT) for s in sources if s)
+
+
+def _stamp_path(dst):
+    out = os.path.abspath(OUT_ROOT[0])
+    return os.path.join(os.path.dirname(out), '.stamps', os.path.relpath(os.path.abspath(dst), out) + '.src')
+
+
+def _stamp(dst):
+    try:
+        with open(_stamp_path(dst)) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def remember(dst, *sources):
+    """Records which sources made `dst` (see up_to_date)."""
+    path = _stamp_path(dst)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(_recipe(sources))
+
+
+OUT_ROOT = [os.path.join(ROOT, '3ds', 'build-data', 'funkin3ds')]
 
 
 def downscale(img, factor, pixel=False):
@@ -348,16 +384,176 @@ ABOT_VIZ_X = [0, 59, 56, 66, 54, 52, 51]  # ABotVis: the bars' steps from left t
 ABOT_VIZ_Y = [0, -8, -3.5, -0.4, 0.5, 4.7, 7]
 
 
-def bake_abot(atl, data, sources, folder, scale, flip):
-    """abot = Nene's corner + (-95, 384) + her global offsets; around it the eyes' white box (40, 250), the pupils
-    (50, 238), the stereo background (150, 30) and the 7 visualiser bars (207, 84); drawn under her in that order.
-    flixel-animate draws a sprite's timeline from its bounds' corner, so her corner is her timeline's bounds corner."""
+# The Erect stages' AdjustColorShader / DropShadowShader.setAdjustColor on their characters and some props, as
+# (brightness, hue, contrast, saturation), or ('mul', 0xRRGGBB) for a plain FlxSprite.color. Characters by role (bf, dad, gf) or '*' for all; 'props' by name.
+# The shaders are baked into the pictures: per stage, a character gets its own copy (char-<id>@<stage>).
+STAGE_SHADES = {
+    # mainStageErect.hxc: one shader per role
+    'mainStageErect': {'bf': (-23, 12, 7, 0), 'dad': (-33, -32, -23, 0), 'gf': (-30, -9, -4, 0)},
+    # limoRideErect.hxc: the characters, the dancers and the fast car
+    'limoRideErect': {'*': (-30, -30, 0, -20),
+                      'props': {n: (-30, -30, 0, -20) for n in ('limoDancer1', 'limoDancer2', 'limoDancer3', 'limoDancer4', 'limoDancer5', 'fastCar')}},
+    # mallXmasErect.hxc: the characters and Santa (hue 5, saturation 20); the bottom boppers brighter
+    'mallXmasErect': {'*': (0, 5, 0, 20), 'props': {'santa': (0, 5, 0, 20), 'bottomBoppers': (20, 15, 0, 0)}},
+    # phillyTrainErect.hxc: the characters and the train
+    'phillyTrainErect': {'*': (-5, -26, 0, -16), 'props': {'train': (-5, -26, 0, -16)}},
+    # phillyStreetsErect.hxc
+    'phillyStreetsErect': {'*': (-20, -5, -25, -40)},
+    # schoolErect.hxc: DropShadowShader's colour part (its rim light is not drawn)
+    'schoolErect': {'bf': (-66, -10, 24, -23), 'gf': (-42, -10, 5, -25), 'dad': (-66, -10, 24, -23)},
+    # tankmanBattlefieldErect.hxc: DropShadowShader's colour part
+    'tankmanBattlefieldErect': {'*': (-46, -38, -25, -20)},
+    # phillyBlazin.hxc: the fighters' colour 0xDEDEDE, Nene's and her A-Bot's 0x888888 (FlxSprite.color, a multiply;
+    # the lightning's short dip to 0x606060 is not drawn)
+    'phillyBlazin': {'bf': ('mul', 0xDEDEDE), 'dad': ('mul', 0xDEDEDE), 'gf': ('mul', 0x888888)},
+}
+SHADED = {}  # (character id, stage id) -> shade, filled while converting the songs
+
+
+def stage_shade(stage_id, role):
+    t = STAGE_SHADES.get(stage_id, {})
+    return t.get(role) or t.get('*')
+
+
+CHAR_BOX = {}  # character id -> (Flixel width, height in game px, global offsets), filled by bake_character
+
+
+def dark_twin(char_id):
+    """The "-dark" characters' scripts (bf-dark.hxc, gf-dark.hxc, ...) keep a normal, lit copy of the character behind
+    them: normalChar = fetchCharacter('<id>'), moved on every animation to setPosition(this.x + dx, this.y + dy) and
+    shown while the dark one is not fully opaque (Spooky Erect's lightning). Returns (id, dx, dy) or None."""
+    path = os.path.join(ASSETS, 'preload', 'scripts', 'characters', char_id + '.hxc')
+    if not os.path.exists(path):
+        return None
+    src = open(path, encoding='utf-8').read()
+    m = re.search(r"normalChar\s*=\s*CharacterDataParser\.fetchCharacter\('([\w-]+)'\)", src)
+    if not m:
+        return None
+    pos = re.search(r'normalChar\.setPosition\(\s*this\.x\s*(?:([-+])\s*([\d.]+))?\s*,\s*this\.y\s*(?:([-+])\s*([\d.]+))?\s*\)', src)
+    dx = dy = 0.0
+    if pos:
+        dx = float(pos.group(2) or 0) * (-1 if pos.group(1) == '-' else 1)
+        dy = float(pos.group(4) or 0) * (-1 if pos.group(3) == '-' else 1)
+    return m.group(1), dx, dy
+
+
+def write_twin(char_id, out_dir):
+    """char-<id>.twin: "twin|<id>|<dx>|<dy>", the lit copy's stage position minus the dark one's (screen px at zoom
+    1). Both are Flixel sprites placed by their corner: x = position - width / 2 + global offset x, y = position -
+    height + global offset y (Stage.addCharacter), and the copy's corner is the dark one's + (dx, dy), so its stage
+    position is the dark one's + (dx, dy) + its half width / height difference - its global offsets difference."""
+    twin = dark_twin(char_id)
+    if not twin or twin[0] not in CHAR_BOX or char_id not in CHAR_BOX:
+        return
+    tid, dx, dy = twin
+    wd, hd, gd = CHAR_BOX[char_id]
+    wn, hn, gn = CHAR_BOX[tid]
+    px = dx + (wn - wd) / 2 + gd[0] - gn[0]
+    py = dy + (hn - hd) + gd[1] - gn[1]
+    with open(os.path.join(out_dir, f'char-{char_id}.twin'), 'w') as f:
+        f.write(f'twin|{tid}|{px * SCREEN_SCALE:.2f}|{py * SCREEN_SCALE:.2f}\n')
+
+
+def bake_doppelganger(gfx, out):
+    """phillyTrainErect.hxc's cutscene before Pico (Pico Mix): the two Picos (PicoDopplegangerSprite) at the player's
+    corner - (402, 144) and the opponent's - (333, 144.5), each from its timeline's bounds corner, with the stage's
+    colour shader; one shoots ("shoot<Who>") and the other spits ("cigarette<Who>"), 50/50. Four atlases
+    (char-dop-<label>, one animation "a" at 8 fps), placed from the owner's stage position, so the engine draws them like
+    characters standing there. The sounds (picoGasp from both at 0.3 s, picoCigarette at 3.7, picoShoot at 6.29,
+    picoSpin at 10.33) are the same whoever shoots, so they are mixed into the music: music/doppelganger.ogg.
+    The rare explosion ending (8 %) is not baked."""
+    folder = asset_path('philly/erect/pico_doppleganger', '', ['week3'])
+    if not folder or not os.path.isdir(folder) or 'pico-playable' not in CHAR_BOX or 'pico' not in CHAR_BOX:
+        return
+    aa = AnimateAtlas(folder)
+    b0 = aa.bounds()
+    s = SCREEN_SCALE
+    shade = STAGE_SHADES['phillyTrainErect']['*']
+    for who, owner, dx, dy in (('Player', 'pico-playable', -402, -144), ('Opponent', 'pico', -333, -144.5)):
+        w, h, goff = CHAR_BOX[owner]
+        # The owner's Flixel corner from its stage position (Stage.addCharacter), then the script's offset.
+        cx, cy = -w / 2 + goff[0] + dx, -h + goff[1] + dy
+        for kind in ('shoot', 'cigarette'):
+            refs = aa.label_frames(kind + who)[::3]  # 24 -> 8 fps
+            atl = AtlasBuilder(f'char-dop-{kind}{who}', fmt=ART_FORMAT)
+            atl.shade = shade
+            ids = []
+            for r in refs:
+                got = aa.render(r, s * 2)
+                if not got:
+                    ids.append(atl.add_frame(EMPTY))
+                    continue
+                img, left, top = got
+                ids.append(atl.add_frame(downscale(img, 0.5), round(left / 2 + (cx - b0[0]) * s), round(top / 2 + (cy - b0[1]) * s)))
+            atl.add_anim('a', ids, 8, False)
+            atl.meta = {'danceEvery': 0}
+            atl.write(gfx)
+    music = os.path.join(ASSETS, 'week3', 'music', 'cutscene', 'cutscene.ogg')
+    snd = os.path.join(ASSETS, 'week3', 'sounds', 'cutscene')
+    parts = [(music, 0)] + [(os.path.join(snd, n + '.ogg'), t) for n, t in
+                            (('picoGasp', 0.3), ('picoGasp', 0.3), ('picoCigarette', 3.7), ('picoShoot', 6.29), ('picoSpin', 10.33))]
+    parts = [(p, t) for p, t in parts if os.path.exists(p)]
+    dst = os.path.join(out, 'music', 'doppelganger.ogg')
+    if parts and not up_to_date(dst, *[p for p, _ in parts], recipe=True):
+        inputs = sum((['-i', p] for p, _ in parts), [])
+        chains = ''.join(f'[{i}:a]adelay={int(t * 1000)}|{int(t * 1000)}[a{i}];' for i, (_, t) in enumerate(parts))
+        mix = ''.join(f'[a{i}]' for i in range(len(parts))) + f'amix=inputs={len(parts)}:normalize=0:duration=first'
+        subprocess.run(['ffmpeg', '-v', 'error', '-y'] + inputs + ['-filter_complex', chains + mix, '-t', '13',
+                        '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2', dst], check=True)
+        remember(dst, *[p for p, _ in parts])
+
+
+def adjust_color(img, brightness=0.0, hue=0.0, contrast=0.0, saturation=0.0):
+    """AdjustColorShader (adjustColor.frag) on an RGBA picture: ((brightness / 255 + rgb) * hue matrix - 0.25) *
+    contrast + 0.25, then * saturation matrix, on the straight (not premultiplied) colour; the same parameter
+    curves as AdjustColorShader.hx (saturation > 0 counts x3, contrast > 0 on its exponential curve)."""
+    import numpy as np
+    if not (brightness or hue or contrast or saturation):
+        return img
+    h = math.radians(hue)
+    c, s = math.cos(h), math.sin(h)
+    wr, wg, wb = 0.299, 0.587, 0.114
+    hm = np.array([[wr + (1 - wr) * c - wr * s, wg - wg * c - wg * s, wb - wb * c + (1 - wb) * s],
+                   [wr - wr * c + 0.143 * s, wg + (1 - wg) * c + 0.140 * s, wb - wb * c - 0.283 * s],
+                   [wr - wr * c - (1 - wr) * s, wg - wg * c + wg * s, wb + (1 - wb) * c + wb * s]])
+    sv = saturation * 3 if saturation > 0 else saturation
+    sv = 1 + sv / 100
+    lr, lg, lb = 0.2126, 0.7152, 0.0722
+    inv = 1 - sv
+    sm = np.array([[lr * inv + sv, lg * inv, lb * inv], [lr * inv, lg * inv + sv, lb * inv], [lr * inv, lg * inv, lb * inv + sv]])
+    cv = 1 + contrast / 100
+    if cv > 1:
+        cv = ((0.00852259 * math.exp(4.76454 * (cv - 1)) * 1.01) - 0.0086078159) * 10 + 1
+    a = np.asarray(img.convert('RGBA'), dtype=np.float32) / 255
+    rgb = a[..., :3]
+    # GLSL "vec3 * mat3" with the matrix filled column by column from the array: out_j = dot(v, row j of the array)
+    bh = (rgb + brightness / 255) @ hm.T
+    cc = (bh - 0.25) * cv + 0.25
+    out = np.clip(cc @ sm.T, 0, 1)
+    res = np.concatenate([out, a[..., 3:]], axis=-1)
+    return Image.fromarray((res * 255 + 0.5).astype(np.uint8), 'RGBA')
+
+
+def multiply_color(img, rgb):
+    """FlxSprite.color: the picture's colour multiplied by rgb (0xRRGGBB)."""
+    r, g, b, a = img.convert('RGBA').split()
+    cr, cg, cb = (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF
+    return Image.merge('RGBA', [r.point(lambda v: v * cr // 255), g.point(lambda v: v * cg // 255), b.point(lambda v: v * cb // 255), a])
+
+
+def bake_abot(atl, data, sources, folder, scale, flip, dark=False):
+    """nene.hxc: abot = (Nene's x - 95, y + 384) + her global offsets x her scale; around it the eyes' white box
+    (40, 250), the pupils (50, 238), the stereo background (150, 30) and the 7 visualiser bars (207, 84); drawn under
+    her in that order. Nene herself is drawn at x + her global offsets x scale too (Bopper.getScreenPosition), from her
+    timeline's bounds corner (flixel-animate), so the A-Bot is (-95, 384) from that corner, in her own atlas units: her
+    global offsets are not added again here (the engine already moves the whole atlas by them).
+    dark (nene-dark.hxc): the body from abot/dark's texture, the stereo background coloured 0x616785, the eyes' white
+    0x6F96CE and the bars through AdjustColor(brightness -12, hue -26, saturation -45)."""
     if folder is None or not os.path.isdir(os.path.join(ABOT_DIR, 'abotSystem')):
         return
     nene = sources.get(folder) or AnimateAtlas(folder)
     b0 = nene.bounds()
-    goff = data.get('offsets') or [0, 0]
-    ax, ay = b0[0] - 95 + goff[0], b0[1] + 384 + goff[1]
+    ax, ay = b0[0] - 95, b0[1] + 384
 
     def put(name, frames):
         ids = []
@@ -365,12 +561,14 @@ def bake_abot(atl, data, sources, folder, scale, flip):
             ids.append(add_flipped(atl, img, left * scale, top * scale, flip))
         atl.add_anim(name, ids, 24, False)
 
-    eye = Image.new('RGBA', (max(1, round(160 * scale)), max(1, round(60 * scale))), (255, 255, 255, 255))
+    eye = Image.new('RGBA', (max(1, round(160 * scale)), max(1, round(60 * scale))), (0x6F, 0x96, 0xCE, 255) if dark else (255, 255, 255, 255))
     put('ab-eyes', [(eye, ax + 40, ay + 250)])
     bg = Image.open(os.path.join(ABOT_DIR, 'stereoBG.png')).convert('RGBA')
+    if dark:
+        bg = multiply_color(bg, 0x616785)
     put('ab-bg', [(downscale(bg, scale), ax + 150, ay + 30)])
     for name, sub, x, y in (('ab-pupil', 'systemEyes', 50, 238), ('ab-body', 'abotSystem', 0, 0)):
-        aa = AnimateAtlas(os.path.join(ABOT_DIR, sub))
+        aa = AnimateAtlas(os.path.join(ABOT_DIR, 'dark', sub) if dark and sub == 'abotSystem' else os.path.join(ABOT_DIR, sub))
         sb = aa.bounds()
         frames = []
         for f in range(aa._length(aa.main)):
@@ -384,7 +582,8 @@ def bake_abot(atl, data, sources, folder, scale, flip):
     for i in range(7):
         px += ABOT_VIZ_X[i]
         py += ABOT_VIZ_Y[i]
-        frames = [(downscale(img, scale), ax + 207 + px + fx, ay + 84 + py + fy) for _, img, fx, fy in viz.prefix(f'viz{i + 1}0')]
+        frames = [(downscale(adjust_color(img, -12, -26, 0, -45) if dark else img, scale), ax + 207 + px + fx, ay + 84 + py + fy)
+                  for _, img, fx, fy in viz.prefix(f'viz{i + 1}0')]
         put(f'ab-viz{i + 1}', frames)
 
 
@@ -395,9 +594,10 @@ def bake_abot_pixel(atl, data, scale, flip):
     folder = os.path.join(ASSETS, 'shared', 'images', 'characters', 'abotPixel')
     if not os.path.isdir(folder):
         return
-    goff = data.get('offsets') or [0, 0]
     unit = float(data.get('scale', 6.0))  # game px per baked unit
-    ax, ay = 296 + goff[0] * unit, 430 + goff[1] * unit
+    # abot.x = Nene's x + 296 + her global offsets x 6; she is drawn at x + the same offsets, so from her frame's
+    # corner the A-Bot is at (296, 430); the engine moves the whole atlas by her offsets already.
+    ax, ay = 296, 430
 
     def frames_of(sp, prefix, px, py, sx=6.0, sy=6.0):
         out = []
@@ -517,7 +717,8 @@ def add_flipped(atl, img, left, top, flip):
     return atl.add_frame(img, round(left), round(top))
 
 
-def bake_character(char_id, zoom, out_dir):
+def bake_character(char_id, zoom, out_dir, stage=None, shade=None):
+    """stage / shade: a copy for one stage, its shader baked in (char-<id>@<stage>; no death or lip sync files)."""
     path = os.path.join(ASSETS, 'preload', 'data', 'characters', char_id + '.json')
     data = json.load(open(path, encoding='utf-8'))
     full = SCREEN_SCALE * zoom * float(data.get('scale', 1.0))
@@ -527,7 +728,8 @@ def bake_character(char_id, zoom, out_dir):
     # Art the game enlarges (pixel characters at 6x) is stored at its own size and scaled by the GPU when drawn.
     scale = min(full, 1.0)
     draw_scale = full / scale
-    atl = AtlasBuilder('char-' + char_id, fmt=ART_FORMAT)
+    atl = AtlasBuilder('char-' + char_id + (f'@{stage}' if stage else ''), fmt=ART_FORMAT)
+    atl.shade = shade
     render = data.get('renderType', 'sparrow')
     main_ref = data.get('assetPath', '')
     sources = {}
@@ -541,6 +743,16 @@ def bake_character(char_id, zoom, out_dir):
             if folder is None or not os.path.isdir(folder):
                 return []
             atlas = sources.setdefault(folder, AnimateAtlas(folder, HIDDEN_LAYERS.get(char_id, ())))
+            # flixel-animate draws each animation's own timeline from that timeline's bounds corner (the playing
+            # animation's timeline replaces the sprite's: FlxAnimateController), mirrored inside its own width when
+            # flipped. An animation from another atlas (Pico's death, Boyfriend's) is moved into the main atlas'
+            # units: its corner where the main timeline's corner is (its right edge on the main one's when flipped).
+            shift = (0.0, 0.0)
+            main_folder = asset_path(main_ref, '')
+            if folder != main_folder and main_folder and os.path.isdir(main_folder):
+                main_atlas = sources.setdefault(main_folder, AnimateAtlas(main_folder, HIDDEN_LAYERS.get(char_id, ())))
+                mb, sb = main_atlas.bounds(), atlas.bounds()
+                shift = ((mb[2] - sb[2]) if flip else (mb[0] - sb[0]), mb[1] - sb[1])
             refs = atlas.label_frames(anim['prefix'])
             if anim.get('frameIndices'):
                 refs = [refs[i] for i in anim['frameIndices'] if i < len(refs)]
@@ -551,11 +763,12 @@ def bake_character(char_id, zoom, out_dir):
                     continue
                 img, left, top = got
                 layers = split_speakers(atlas, r, scale * 2, got) if split and SPEAKERS in atlas.symbols else None
+                dx, dy = shift[0] * scale, shift[1] * scale
                 if layers and layers[2]:
-                    half = [(downscale(p[0], 0.5), p[1] / 2, p[2] / 2) if p else None for p in layers]
+                    half = [(downscale(p[0], 0.5), p[1] / 2 + dx, p[2] / 2 + dy) if p else None for p in layers]
                     out.append(half[2] + ((half[0], half[1]), (atlas, r)))
                 else:
-                    out.append((downscale(img, 0.5), left / 2, top / 2, None, (atlas, r)))
+                    out.append((downscale(img, 0.5), left / 2 + dx, top / 2 + dy, None, (atlas, r)))
             return out
         png = asset_path(ref, '.png')
         xml = asset_path(ref, '.txt' if render == 'packer' else '.xml')
@@ -582,7 +795,7 @@ def bake_character(char_id, zoom, out_dir):
                         # PlayAnimation events and Pico's gun (pico-playable: burpSmile in Guns Pico Mix, cock / shoot)
                         r'|burp\w*|cock|shoot|shootMISS|lightCan|kickCan|kneeCan|laugh)$')
     origin = None
-    frame_h = 0
+    frame_h = box_w = 0
     # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
     # defines singUP twice: first as its death loop, then as the real one).
     latest = {}
@@ -632,6 +845,7 @@ def bake_character(char_id, zoom, out_dir):
             fw, fh = frames[0][4][1], frames[0][4][2]
             origin = (-fw / 2 if flip else fw / 2, fh)
             frame_h = fh
+            box_w = fw
         if origin is None and anim['name'] in ('idle', 'danceLeft') and render in ('animateatlas', 'multianimateatlas'):
             # flixel-animate: the sprite's frame is the box of the whole main timeline, so Flixel's characterOrigin
             # (centre bottom of the frame) is the centre bottom of that box (checked against the game's own numbers).
@@ -642,6 +856,7 @@ def bake_character(char_id, zoom, out_dir):
                 ox = (bx0 + bx1) / 2 * scale
                 origin = (-ox if flip else ox, by1 * scale)
                 frame_h = (by1 - by0) * scale
+                box_w = (bx1 - bx0) * scale
         if origin is None and anim['name'] in ('idle', 'danceLeft'):
             boxes = [atl.frames[ids[0]]] + ([atl.frames[spk_ids[0]]] if split else []) + \
                     ([atl.frames[back_ids[0]]] if split and frames[0][3][0] else [])
@@ -651,8 +866,9 @@ def bake_character(char_id, zoom, out_dir):
             origin = ((x0 + x1) / 2, y1)
             y0 = min(t for _, _, t in boxes)
             frame_h = y1 - y0
+            box_w = x1 - x0
     if char_id in ABOT_CHARS and render in ('animateatlas', 'multianimateatlas'):
-        bake_abot(atl, data, sources, asset_path(main_ref, ''), scale, flip)
+        bake_abot(atl, data, sources, asset_path(main_ref, ''), scale, flip, dark=char_id.endswith('-dark'))
     if char_id == 'nene-pixel':
         bake_abot_pixel(atl, data, scale, flip)
     if origin is None:
@@ -660,6 +876,8 @@ def bake_character(char_id, zoom, out_dir):
         return False
     # Death animations go to their own atlas (death-<id>), loaded only on a game over.
     death = AtlasBuilder('death-' + char_id, fmt=ART_FORMAT)
+    if stage:
+        data = dict(data, animations=[])  # the stage copy has none
     for anim in data['animations']:
         if anim['name'] not in ('firstDeath', 'deathLoop', 'deathConfirm'):
             continue
@@ -676,6 +894,9 @@ def bake_character(char_id, zoom, out_dir):
     cam = data.get('cameraOffsets') or [0, 0]
     # Game pixels -> baked units: the global offsets and camera offsets are not scaled by the character's own scale.
     g = scale / float(data.get('scale', 1.0))
+    # Flixel's hitbox (width / height, game px) and global offsets, for the lit twins of the "-dark" characters.
+    if not stage:
+        CHAR_BOX[char_id] = (box_w / g, frame_h / g, goff)
     # Stage.addCharacter / BaseCharacter.setScale: the feet (centre bottom of the frame) go on the stage position,
     # then the global offsets are added. resetCameraFocusPoint: the camera looks at the frame's centre plus the
     # character's camera offsets, i.e. feet + global offsets + camera offsets - half the frame's height.
@@ -690,12 +911,15 @@ def bake_character(char_id, zoom, out_dir):
                 'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4),
                 'drawScale': draw_scale, 'pixel': pixel}
     atl.write(out_dir)
-    if rig and rig_lines:
+    if rig and rig_lines and not stage:
         with open(os.path.join(out_dir, f'char-{char_id}.mth'), 'w') as f:
             f.write(f'mouth|{rig.variant}\n' + '\n'.join(rig_lines) + '\n')
         rig.bake(out_dir, scale)
     if death.anims:
-        death.meta = dict(atl.meta)
+        # GameOverSubState: the camera looks at the character's centre plus its death camera offsets (the normal
+        # camera offsets, the character's and the stage's, are taken out).
+        dcam = (data.get('death') or {}).get('cameraOffsets') or [0, 0]
+        death.meta = dict(atl.meta, camX=int(round((goff[0] + dcam[0]) * g)), camY=int(round((goff[1] + dcam[1]) * g)))
         death.write(out_dir)
     return True
 
@@ -707,7 +931,32 @@ ANIM_PROP_MAX_FRAMES = 12
 ANIM_PROP_MAX_PIXELS = 600_000  # a prop whose frames need more texture than this stays static
 
 
-def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel, alpha=1.0):
+class AnimateFrames:
+    """An Animate atlas seen as Sparrow frames for bake_animated_prop: prefix() gives a label's frames (or the whole
+    main timeline when the label does not exist) at the atlas' own size, placed from the timeline's bounds corner
+    (where flixel-animate puts the sprite's position)."""
+
+    def __init__(self, aa):
+        self.aa = aa
+        self.b0 = aa.bounds()
+
+    @property
+    def frames(self):
+        return self.prefix('')
+
+    def prefix(self, label):
+        refs = self.aa.label_frames(label) if label else []
+        refs = refs or [('main', f) for f in range(self.aa._length(self.aa.main))]
+        out = []
+        for r in refs:
+            got = self.aa.render(r, 1.0)
+            if got:
+                img, left, top = got
+                out.append((str(r), img, left - self.b0[0], top - self.b0[1]))
+        return out
+
+
+def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel, alpha=1.0, max_pixels=None):
     """Bakes a stage prop's animation(s): danceLeft/danceRight when it dances on the beat, else its starting one.
     At most 12 frames at 12 fps; returns False if a frame does not fit a texture page."""
     anims = {a['name']: a for a in prop['animations']}
@@ -740,7 +989,7 @@ def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel, al
             out.append((small, round(ox * baked[0]), round(oy * baked[1])))
         baked_anims.append((name, out, fps, bool(an.get('looped', False))))
     pixels = sum(img.width * img.height for _, out, _, _ in baked_anims for img, _, _ in out)
-    if pixels > ANIM_PROP_MAX_PIXELS * (2 if pixel else 1):  # pixel art is stored at its own (small) size
+    if pixels > (max_pixels or ANIM_PROP_MAX_PIXELS) * (2 if pixel else 1):  # pixel art is stored at its own (small) size
         return False
     names_out = []
     for name, out, fps, looped in baked_anims:
@@ -799,7 +1048,9 @@ def bake_stage(stage_id, out_dir):
     lines = []
     script = STAGE_SCRIPTS.get(stage_id, {})
     props = [p for p in data.get('props', []) if p.get('name') not in script.get('hide', ())] + script.get('add', [])
+    prop_shades = STAGE_SHADES.get(stage_id, {}).get('props', {})
     for prop in sorted(props, key=lambda p: p.get('zIndex', 0)):
+        atl.shade = prop_shades.get(prop.get('name'))  # the stage script's shader on this prop, baked in
         alpha = float(script.get('alpha', {}).get(prop.get('name'), prop.get('alpha', 1.0)))
         ref = prop.get('assetPath', '')
         sc = prop.get('scale', [1, 1])
@@ -819,6 +1070,11 @@ def bake_stage(stage_id, out_dir):
             folder = asset_path(ref, '', libs)
             if folder and os.path.isdir(folder):
                 aa = AnimateAtlas(folder)
+                fx, fy = s * sc[0], s * sc[1]
+                # Animated (Week 5 Erect's crowd bops on the beat): its timeline's frames, like a Sparrow prop's.
+                if prop.get('animations') and bake_animated_prop(atl, lines, len(lines), prop, AnimateFrames(aa), pos, s, (fx, fy),
+                                                                 (min(fx, 1.0), min(fy, 1.0)), pixel, alpha, max_pixels=ANIM_PROP_MAX_PIXELS * 3):
+                    continue
                 start = prop.get('startingAnimation')
                 prefix = next((an['prefix'] for an in prop.get('animations', []) if an['name'] == start), None)
                 refs = aa.label_frames(prefix) if prefix else []
@@ -826,7 +1082,9 @@ def bake_stage(stage_id, out_dir):
                 got = aa.render(refs[0], s * max(sc))
                 if got:
                     img, left, top = got
-                    pos = [pos[0] + left / s, pos[1] + top / s]
+                    # flixel-animate puts the timeline's bounds corner on the sprite's position
+                    b0 = aa.bounds()
+                    pos = [pos[0] + left / s - b0[0] * sc[0], pos[1] + top / s - b0[1] * sc[1]]
         else:
             png = asset_path(ref, '.png', libs)
             if not png:
@@ -861,6 +1119,7 @@ def bake_stage(stage_id, out_dir):
                 fid = atl.add_frame(piece, 0, 0)
                 lines.append(f"prop|{fid}|{round(pos[0] * s + x0 * draw[0])}|{round(pos[1] * s + y0 * draw[1])}|{scroll[0]}|{scroll[1]}|{z}"
                              f"|{draw[0]:.4f}|{draw[1]:.4f}|{1 if pixel else 0}|{prop.get('name', '')}|{alpha:g}")
+    atl.shade = None
     atl.meta = {'pixel': any(pr.get('isPixel') for pr in data.get('props', []))}
     for role, c in data.get('characters', {}).items():
         pos = c.get('position', [0, 0])
@@ -1286,6 +1545,11 @@ def bake_story(gfx, out):
             sp = Sparrow(png, xml)
             sc = SCREEN_SCALE * float(prop.get('scale', 1.0))
             for an in prop.get('animations', []):
+                # The level's starting animation is stored first as "p<k>-start" (Spaghetti's looping spin: it
+                # neither idles nor dances, danceEvery 0).
+                if an['name'] == prop.get('startingAnimation') and an['name'] not in ('idle', 'danceLeft'):
+                    _sparrow_anim(atl, sp, f'p{k}-start', an['prefix'], sc, int(an.get('frameRate', 24)), an.get('frameIndices'),
+                                  loop=bool(an.get('looped', False)))
                 _sparrow_anim(atl, sp, f'p{k}-{an["name"]}', an['prefix'], sc, int(an.get('frameRate', 24)), an.get('frameIndices'))
             off = prop.get('offsets', [0, 0])
             props.append(f'{k}:{round(off[0] * SCREEN_SCALE)}:{round(off[1] * SCREEN_SCALE)}')
@@ -1682,15 +1946,20 @@ def bake_results_ui(gfx):
             _, img, fx, fy = fr[-1]  # the digit once its flicker has settled
             put(f's{d}', downscale(img, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
     clear = os.path.join(base, 'clearPercent')
-    cp = Sparrow(os.path.join(clear, 'clearPercentNumberLeft.png'), os.path.join(clear, 'clearPercentNumberLeft.xml'))
-    for d in range(10):
-        fr = cp.prefix(f'number {d} 0')
-        if fr:
-            _, img, fx, fy = fr[0]
-            put(f'c{d}', downscale(img, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
-    pct = os.path.join(clear, 'clearPercentText.png')
-    if os.path.exists(pct):
-        put('cpct', downscale(Image.open(pct).convert('RGBA'), SCREEN_SCALE))
+    # ClearPercentCounter: its digits are made while it counts up from 36 below the target, so with one or two
+    # digits, and every digit then gets the "Right" drawing (only a counter born with three digits starts Left).
+    # c<d>: the big counter's digits; k<d>: the small one's (the top bar); cpct / cpcts: "CLEAR %" big and small.
+    for prefix, sheet in (('c', 'clearPercentNumberRight'), ('k', 'clearPercentNumberSmall')):
+        cp = Sparrow(os.path.join(clear, sheet + '.png'), os.path.join(clear, sheet + '.xml'))
+        for d in range(10):
+            fr = cp.prefix(f'number {d} 0')
+            if fr:
+                _, img, fx, fy = fr[0]
+                put(f'{prefix}{d}', downscale(img, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    for name, file in (('cpct', 'clearPercentText.png'), ('cpcts', 'clearPercentTextSmall.png')):
+        pct = os.path.join(clear, file)
+        if os.path.exists(pct):
+            put(name, downscale(Image.open(pct).convert('RGBA'), SCREEN_SCALE))
     for d in ('easy', 'normal', 'hard', 'erect', 'nightmare'):
         path = os.path.join(base, f'diff_{d}.png')
         if os.path.exists(path):
@@ -1873,19 +2142,26 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
         return found
     opp = vocals(ch.get('opponentVocals', [ch['opponent']]))
     ply = vocals(ch.get('playerVocals', [ch['player']]))
+    if not opp and not os.path.exists(os.path.join(audio, f'Voices{suffix}.ogg')):
+        print(f'[convert] song {entry}: no opponent vocals found')
     if not ply and os.path.exists(os.path.join(audio, f'Voices{suffix}.ogg')):
         ply = [os.path.join(audio, f'Voices{suffix}.ogg')]
     enc = ['-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2']
     music = [inst] + opp
     mix = ['-filter_complex', f'amix=inputs={len(music)}:normalize=0'] if len(music) > 1 else []
-    if not up_to_date(os.path.join(dst, 'music.ogg'), *music):
+    if not up_to_date(os.path.join(dst, 'music.ogg'), *music, recipe=True):
         subprocess.run(['ffmpeg', '-v', 'error', '-y'] + sum((['-i', p] for p in music), []) + mix + enc
                        + [os.path.join(dst, 'music.ogg')], check=True)
-    if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0]):
+        remember(os.path.join(dst, 'music.ogg'), *music)
+    if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0], recipe=True):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
+        remember(os.path.join(dst, 'voices.ogg'), ply[0])
     if ch.get('girlfriend') in ABOT_CHARS | {'nene-pixel'} or ch['opponent'] in ABOT_CHARS:
         abot_track(inst, dst)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
+    for role, cid in (('bf', ch['player']), ('dad', ch['opponent']), ('gf', ch.get('girlfriend', 'gf'))):
+        if stage_shade(stage, role):
+            SHADED[(cid, stage)] = stage_shade(stage, role)
     chars.update(c[0] for c in STAGE_SCRIPTS.get(stage, {}).get('extra', []))
     PLAYERS.add(ch['player'])
     stages.add(stage)
@@ -1926,6 +2202,7 @@ def main():
     if not os.path.exists(TEX3DS):
         sys.exit(f'[convert] tex3ds not found at {TEX3DS} (install 3ds-dev)')
     out = args.out
+    OUT_ROOT[0] = out
     # Graphics and lists are always rebuilt; converted audio and video are kept when they are newer than the
     # official files (--clean starts from nothing).
     if args.clean and os.path.isdir(out):
@@ -1960,7 +2237,16 @@ def main():
         bake_stage(st, gfx)
     # Characters are baked at zoom 1; the engine applies each stage's camera zoom when it draws them.
     for c in sorted(chars):
+        if dark_twin(c):
+            chars.add(dark_twin(c)[0])
+    for c in sorted(chars):
         bake_character(c, 1.0, gfx)
+    for c in sorted(chars):
+        write_twin(c, gfx)
+    for (c, st), shade in sorted(SHADED.items()):
+        bake_character(c, 1.0, gfx, stage=st, shade=shade)
+    if any(l.split('|')[0] == 'pico-pico' for l in lines):
+        bake_doppelganger(gfx, out)
     bake_icons(gfx, chars)
     for style in sorted(STYLES):
         bake_hud(gfx, style)

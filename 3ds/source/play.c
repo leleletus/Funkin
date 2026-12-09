@@ -30,7 +30,7 @@ static const u32 LANE_KEYS[4] = {KEY_DLEFT | KEY_Y, KEY_DDOWN | KEY_B, KEY_DUP |
 static const char *RATINGS[4] = {"sick", "good", "bad", "shit"};
 static const float HEALTH_BONUS[4] = {0.015f * HEALTH_MAX, 0.0075f * HEALTH_MAX, 0.0f, -0.01f * HEALTH_MAX};
 
-typedef struct
+typedef struct Character
 {
   Atlas atlas;
   bool loaded;
@@ -58,6 +58,10 @@ typedef struct
   bool abRight;
   float abBodyMs, abPupilMs;
   int abPupilFrom, abPupilTo; // the pupils play this frame range (left: 0-16, right: 17-31) and hold the last
+  // The "-dark" characters' lit copy (bf-dark.hxc's normalChar): drawn behind, posed like its owner, while the owner
+  // is not fully opaque. isTwin: this is such a copy (drawn only by its owner, never on its own).
+  struct Character *twin;
+  bool isTwin;
 } Character;
 
 // ABotVis levels of the song (songs/<id>/viz.bin): 7 bytes per 1/24 s, 0 hidden, else the bar's frame + 1.
@@ -193,7 +197,7 @@ static int lastBeat, lastCountdown;
 static double lastAudioPos;
 static u64 lastAudioTick, startTick;
 static SongInfo *song;
-static enum { CUT_NONE, CUT_START, CUT_END, CUT_DIALOGUE } cutMode;
+static enum { CUT_NONE, CUT_START, CUT_END, CUT_DIALOGUE, CUT_DOP } cutMode;
 static bool endCutsceneDone;
 static bool startCutscene(const char *when);
 static void openSongAudio(void);
@@ -233,7 +237,10 @@ static bool charLoad(Character *c, const char *id)
   c->scrollX = c->scrollY = 1.0f;
   c->stageScale = 1.0f;
   c->sings = -1;
-  if (!atlasLoad(&c->atlas, DATA "/gfx", name)) return false;
+  // An Erect stage's shader is baked into the character's own copy for that stage (char-<id>@<stage>).
+  char staged[112];
+  snprintf(staged, sizeof(staged), "char-%s@%s", id, song ? song->stage : "");
+  if (!(song && atlasLoad(&c->atlas, DATA "/gfx", staged)) && !atlasLoad(&c->atlas, DATA "/gfx", name)) return false;
   c->loaded = true;
   c->idle = atlasFind(&c->atlas, "idle");
   c->danceL = atlasFind(&c->atlas, "danceLeft");
@@ -523,9 +530,54 @@ static void holdAll(int side)
       chars[i].singUntil = st.songPos + stepMs() * 2;
 }
 
+// spookyMansionErect.hxc's lightning: the characters vanish (alpha 0), come back at 0.06 s, vanish again at 0.12 s and
+// fade back in over 1.5 s. The stage's own three characters only.
+static float charAlpha(const Character *c)
+{
+  if (charFadeInAt < 0 || c->isTwin || c > &chars[2]) return 1.0f;
+  float t = stageMs - charFadeInAt;
+  if (t < 60) return 0.0f;
+  if (t < 120) return 1.0f;
+  float a = (t - 120) / 1500.0f;
+  return a >= 1 ? 1.0f : a;
+}
+
+// Poses the lit copy like its owner (bf-dark.hxc: normalChar.playAnimation(name) on every animation).
+static void twinSync(Character *t, const Character *c)
+{
+  const char *name = c->atlas.anims[c->anim].name;
+  if (t->anim < 0 || strcmp(t->atlas.anims[t->anim].name, name) != 0)
+  {
+    int a = atlasFind(&t->atlas, name);
+    if (a < 0) a = t->idle >= 0 ? t->idle : t->danceL;
+    t->anim = a;
+  }
+  if (t->anim >= 0)
+  {
+    int n = t->atlas.anims[t->anim].count;
+    t->frame = c->frame < n ? c->frame : n - 1;
+  }
+  t->abBodyMs = c->abBodyMs;
+  t->abPupilMs = c->abPupilMs;
+  t->abPupilFrom = c->abPupilFrom;
+  t->abPupilTo = c->abPupilTo;
+  t->abRight = c->abRight;
+  t->hidden = c->hidden;
+}
+
+static bool drawingTwin;
+
 static void charDraw(Character *c, float depth)
 {
-  if (!c->loaded || c->anim < 0 || c->hidden) return;
+  if (!c->loaded || c->anim < 0 || c->hidden || (c->isTwin && !drawingTwin)) return;
+  float alpha = charAlpha(c);
+  if (c->twin && c->twin->loaded && alpha < 1.0f)
+  {
+    twinSync(c->twin, c);
+    drawingTwin = true;
+    charDraw(c->twin, depth - 0.002f);
+    drawingTwin = false;
+  }
   AtlasAnim *an = &c->atlas.anims[c->anim];
   float k = stageZoom * c->atlas.drawScale * c->stageScale;
   // Flixel's parallax, like the props'.
@@ -536,31 +588,33 @@ static void charDraw(Character *c, float depth)
   float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k + c->atlas.goffY * k0;
   if (c->abBody >= 0)
   {
+    // The A-Bot is placed from Nene's position, not moved by her animations' offsets.
+    float ax = x + an->offX * k, ay = y + an->offY * k;
     // eyes' white box, stereo background, pupils, visualiser bars, then the speaker (nene.hxc's zIndex order)
     const Atlas *a = &c->atlas;
-    if (c->abEyes >= 0) atlasDrawFrameScaled(a, a->anims[c->abEyes].frames[0], x, y, depth, 1.0f, k);
-    if (c->abBg >= 0) atlasDrawFrameScaled(a, a->anims[c->abBg].frames[0], x, y, depth, 1.0f, k);
+    if (c->abEyes >= 0) atlasDrawFrameScaled(a, a->anims[c->abEyes].frames[0], ax, ay, depth, alpha, k);
+    if (c->abBg >= 0) atlasDrawFrameScaled(a, a->anims[c->abBg].frames[0], ax, ay, depth, alpha, k);
     if (c->abPupilL >= 0) // the pixel A-Bot's head turns left or right and stays
     {
       bool right = c->abPupilFrom >= 17;
       const AtlasAnim *pa = &a->anims[right && c->abPupilR >= 0 ? c->abPupilR : c->abPupilL];
       int f = (int)(c->abPupilMs * 24 / 1000.0f);
-      atlasDrawFrameScaled(a, pa->frames[f < pa->count ? f : pa->count - 1], x, y, depth, 1.0f, k);
+      atlasDrawFrameScaled(a, pa->frames[f < pa->count ? f : pa->count - 1], ax, ay, depth, alpha, k);
     }
     if (c->abSpeaker >= 0)
     {
       const AtlasAnim *sa = &a->anims[c->abSpeaker];
       int f = (int)(c->abBodyMs * 24 / 1000.0f);
-      atlasDrawFrameScaled(a, sa->frames[f < sa->count ? f : sa->count - 1], x, y, depth, 1.0f, k);
+      atlasDrawFrameScaled(a, sa->frames[f < sa->count ? f : sa->count - 1], ax, ay, depth, alpha, k);
     }
-    if (c->abBack >= 0) atlasDrawFrameScaled(a, a->anims[c->abBack].frames[0], x, y, depth, 1.0f, k);
+    if (c->abBack >= 0) atlasDrawFrameScaled(a, a->anims[c->abBack].frames[0], ax, ay, depth, alpha, k);
     if (c->abPupil >= 0)
     {
       const AtlasAnim *pa = &a->anims[c->abPupil];
       int f = c->abPupilFrom + (int)(c->abPupilMs * 24 / 1000.0f);
       if (f > c->abPupilTo) f = c->abPupilTo;
       if (f >= pa->count) f = pa->count - 1;
-      atlasDrawFrameScaled(a, pa->frames[f], x, y, depth, 1.0f, k);
+      atlasDrawFrameScaled(a, pa->frames[f], ax, ay, depth, alpha, k);
     }
     if (vizTrack && st.started)
     {
@@ -571,29 +625,23 @@ static void charDraw(Character *c, float depth)
           int v = vizTrack[t * 7 + b];
           if (v == 0 || c->abViz[b] < 0) continue;
           const AtlasAnim *va = &a->anims[c->abViz[b]];
-          atlasDrawFrameScaled(a, va->frames[(v - 1) < va->count ? v - 1 : va->count - 1], x, y, depth, 1.0f, k);
+          atlasDrawFrameScaled(a, va->frames[(v - 1) < va->count ? v - 1 : va->count - 1], ax, ay, depth, alpha, k);
         }
     }
     bool pixelBot = c->abBodyR >= 0;
     const AtlasAnim *ba = &a->anims[pixelBot && c->abRight ? c->abBodyR : c->abBody];
     int f = (pixelBot ? 0 : 1) + (int)(c->abBodyMs * 24 / 1000.0f);
     if (f >= ba->count) f = ba->count - 1;
-    atlasDrawFrameScaled(a, ba->frames[f], x, y, depth, 1.0f, k);
+    atlasDrawFrameScaled(a, ba->frames[f], ax, ay, depth, alpha, k);
   }
   for (int i = 0; i < 2; i++)
   {
     int layer = i == 0 ? c->back : c->under;
     if (layer < 0) continue;
     const AtlasAnim *u = &c->atlas.anims[layer];
-    atlasDrawFrameScaled(&c->atlas, u->frames[c->frame < u->count ? c->frame : u->count - 1], x, y, depth, 1.0f, k);
+    atlasDrawFrameScaled(&c->atlas, u->frames[c->frame < u->count ? c->frame : u->count - 1], x, y, depth, alpha, k);
   }
-  float alpha = 1.0f;
-  if (charFadeInAt >= 0 && c != &chars[3] && c != &chars[4] && c != &chars[5])
-  {
-    alpha = (stageMs - charFadeInAt) / 1500.0f;
-    if (alpha >= 1) alpha = 1;
-  }
-  atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, alpha, k);
+  if (alpha > 0.0f) atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, alpha, k);
   if (c->mouthSlot >= 0 && c->mouthG && c->mouthG[c->anim] && c->frame < c->mouthCount[c->anim])
   {
     // SserafimLipSyncSprite: frame (song position * 24) - 1 while the character sings, else its first frame.
@@ -643,6 +691,86 @@ static void charFocus(int who)
   float k0 = k / c->stageScale;
   camTargetX = c->x + c->atlas.camX * k0 + c->camOffX;
   camTargetY = c->y + c->atlas.camY * k0 - c->atlas.frameH * k / 2 + c->camOffY;
+}
+
+// phillyTrainErect.hxc's cutscene before Pico (Pico Mix): two Picos (char-dop-*, see convert_assets.py
+// bake_doppelganger) stand in for Pico and his double, one shoots (50/50) and the other spits his cigarette, over 13 s
+// of music; the camera goes to their middle, the spitter at 4 s, the shooter at 6.3 s and the spitter again at 8.75 s.
+// Then the countdown starts. A skips it.
+static Character *dopChar[2];
+static float dopMs, dopFocus[3][2];
+
+// cameraFocusPoint: the frame's centre plus the character's camera offsets (not the stage's).
+static void focusPoint(const Character *c, float *x, float *y)
+{
+  float k = stageZoom * c->atlas.drawScale * c->stageScale, k0 = k / c->stageScale;
+  *x = c->x + c->atlas.camX * k0;
+  *y = c->y + c->atlas.camY * k0 - c->atlas.frameH * k / 2;
+}
+
+static void dopEnd(void)
+{
+  for (int i = 0; i < 2; i++)
+  {
+    if (dopChar[i]) charFree(dopChar[i]);
+    dopChar[i] = NULL;
+    chars[i].hidden = false;
+  }
+  hudHidden = false;
+}
+
+static bool dopStart(void)
+{
+  if (strcmp(song->id, "pico-pico") != 0 || !chars[0].loaded || !chars[1].loaded) return false;
+  bool playerShoots = rand() % 2;
+  const char *ids[2] = {playerShoots ? "dop-shootPlayer" : "dop-cigarettePlayer", playerShoots ? "dop-cigaretteOpponent" : "dop-shootOpponent"};
+  int slot = 3;
+  for (int i = 0; i < 2; i++)
+  {
+    while (slot < NCHARS && chars[slot].loaded) slot++;
+    if (slot >= NCHARS || !charLoad(&chars[slot], ids[i]))
+    {
+      dopEnd();
+      return false;
+    }
+    Character *d = dopChar[i] = &chars[slot];
+    const Character *o = &chars[i]; // 0: Pico (the player), 1: his double (the opponent)
+    d->x = o->x;
+    d->y = o->y;
+    d->scrollX = o->scrollX;
+    d->scrollY = o->scrollY;
+    d->sings = -1;
+    d->noDance = true;
+    d->anim = 0;
+    d->animMs = 0;
+    d->frame = 0;
+  }
+  chars[0].hidden = chars[1].hidden = true;
+  dopChar[0]->z = chars[0].z + 1;
+  dopChar[1]->z = playerShoots ? dopChar[0]->z - 1 : dopChar[0]->z + 1;
+  float sx, sy, cx, cy;
+  focusPoint(&chars[playerShoots ? 0 : 1], &sx, &sy);
+  focusPoint(&chars[playerShoots ? 1 : 0], &cx, &cy);
+  dopFocus[0][0] = (sx + cx) / 2;
+  dopFocus[0][1] = (sy + cy) / 2;
+  dopFocus[1][0] = cx;
+  dopFocus[1][1] = cy;
+  dopFocus[2][0] = sx;
+  dopFocus[2][1] = sy;
+  camTargetX = dopFocus[0][0];
+  camTargetY = dopFocus[0][1];
+  dopMs = 0;
+  hudHidden = true;
+  audioClose(0);
+  audioClose(1);
+  if (audioOpen(0, DATA "/music/doppelganger.ogg"))
+  {
+    audioSetLoop(0, false);
+    audioPlay();
+  }
+  cutMode = CUT_DOP;
+  logLine("doppelganger cutscene: %s shoots", playerShoots ? "the player" : "the opponent");
+  return true;
 }
 
 // ------------------------------------------------------------------ loading
@@ -1219,6 +1347,37 @@ bool playEnter(int index, const char *d)
   }
   if (f) fclose(f);
   qsort(props, propCount, sizeof(Prop), cmpProp);
+  // The "-dark" characters' lit copies (char-<id>.twin, from their scripts): in the free slots, behind their owner.
+  for (int i = 0; i < 3; i++)
+  {
+    const char *ids[3] = {song->player, song->opponent, song->gf};
+    if (!chars[i].loaded || extras >= NCHARS - 3) continue;
+    snprintf(path, sizeof(path), DATA "/gfx/char-%s.twin", ids[i == 1 && !chars[2].loaded ? 2 : i]);
+    FILE *tf = fopen(path, "r");
+    if (!tf) continue;
+    char tid[32];
+    float dx, dy;
+    if (fgets(line, sizeof(line), tf) && sscanf(line, "twin|%31[^|]|%f|%f", tid, &dx, &dy) == 3)
+    {
+      Character *t = &chars[3 + extras];
+      if (charLoad(t, tid))
+      {
+        extras++;
+        t->isTwin = true;
+        t->sings = -1;
+        t->noDance = true;
+        t->x = chars[i].x + dx * stageZoom;
+        t->y = chars[i].y + dy * stageZoom;
+        t->scrollX = chars[i].scrollX;
+        t->scrollY = chars[i].scrollY;
+        t->stageScale = chars[i].stageScale;
+        t->z = chars[i].z;
+        chars[i].twin = t;
+        logLine("twin %s for char %d at (%.1f, %.1f)", tid, i, t->x, t->y);
+      }
+    }
+    fclose(tf);
+  }
 
   snprintf(path, sizeof(path), DATA "/songs/%s/music.ogg", song->id);
   if (!audioOpen(0, path) && audioReady()) return false;
@@ -1229,6 +1388,7 @@ bool playEnter(int index, const char *d)
   cutMode = CUT_NONE;
   endCutsceneDone = false;
   if (startCutscene("start")) logLine("story cutscene before %s", song->id);
+  else if (dopStart()) {}
   else if (storyWeek >= 0)
   {
     // Week 6: the conversation before the song (the songs' scripts call startConversation).
@@ -1437,8 +1597,16 @@ static void enterDeath(void)
   lossSfx = sfxLoad(path);
   sfxPlay(lossSfx, 0.8f);
   deathPlay("firstDeath");
-  charFocus(0);
-  camTargetY -= 10;
+  // GameOverSubState: the camera goes to the character's centre plus its death camera offsets (death-<id>'s camX / camY
+  // hold them with the global offsets; the normal camera offsets, the character's and the stage's, do not count).
+  {
+    Character *c = &chars[0];
+    const Atlas *m = deathAtlas.frameCount ? &deathAtlas : &c->atlas;
+    float k = stageZoom * c->atlas.drawScale * c->stageScale, k0 = k / c->stageScale;
+    camTargetX = c->x + m->camX * k0;
+    camTargetY = c->y + m->camY * k0 - c->atlas.frameH * k / 2;
+    camTweenLen = 0;
+  }
   death = DEATH_FALL;
   logLine("game over: death atlas %luKB linearFree=%luKB", (unsigned long)(deathAtlas.textureBytes / 1024), (unsigned long)linearFreeKB());
 }
@@ -1587,6 +1755,25 @@ Scene playUpdate(float dt, u32 down, u32 held)
     cutMode = CUT_NONE;
     openSongAudio();
     resetSong(); // the countdown starts after the conversation
+    return SCENE_PLAY;
+  }
+  if (cutMode == CUT_DOP)
+  {
+    dopMs += dt;
+    for (int i = 0; i < NCHARS; i++)
+      charUpdate(&chars[i], dt);
+    int at = dopMs < 4000 ? 0 : dopMs < 6300 ? 1 : dopMs < 8750 ? 2 : 1;
+    camTargetX = dopFocus[at][0];
+    camTargetY = dopFocus[at][1];
+    float k = 1.0f - powf(0.04f, dt / 1000.0f);
+    camX += (camTargetX - camX) * k;
+    camY += (camTargetY - camY) * k;
+    if (dopMs < 13000 && !(down & KEY_A)) return SCENE_PLAY;
+    dopEnd();
+    audioClose(0);
+    cutMode = CUT_NONE;
+    openSongAudio();
+    resetSong(); // the countdown starts after the cutscene
     return SCENE_PLAY;
   }
   if (cutMode != CUT_NONE)
@@ -2033,15 +2220,19 @@ static void drawSplashes(void)
 static void drawNotes(void)
 {
   float speed = chart.scrollSpeed * PIXELS_PER_MS;
+  // Two passes like Strumline's groups: every hold trail first, then the notes over them.
+  for (int pass = 0; pass < 2; pass++)
   for (u32 i = nextNote; i < chart.noteCount; i++)
   {
     Note *n = &chart.notes[i];
     float y = STRUM_Y + SCROLL_DIR * (n->time - st.songPos) * speed;
     if (y > TOP_H + 40 || y < -40 - (settings.downscroll ? 0 : 1e9f)) break;
+    // hideOpponentStrumline() (Blazin, Spaghetti) hides the whole opponent strumline, its notes included.
+    if (n->lane >= 4 && (sserafim || blazinStage)) continue;
     int l = n->lane & 3;
     float x = strumX(n->lane < 4 ? l : l + 4);
     // Strumline.hx: a missed note keeps scrolling as it is; its hold trail, or a dropped one, is hidden.
-    if (n->length > 0 && !n->missed && n->held >= 0)
+    if (pass == 0 && n->length > 0 && !n->missed && n->held >= 0)
     {
       // Hold trail from the strum (once hit) or the note down to its end, then the end cap.
       float trailAlpha = 0.6f;
@@ -2059,18 +2250,18 @@ static void drawNotes(void)
       if (!settings.downscroll)
       {
         float bodyEnd = bottomY - endH;
-        if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.45f, trailAlpha);
-        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.45f, trailAlpha);
+        if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.52f, trailAlpha);
+        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.52f, trailAlpha);
       }
       else
       {
         // Upwards: the end cap is on top, drawn flipped.
         float bodyStart = topY + endH;
-        if (bottomY > bodyStart) atlasDrawStretched(&hud, holdF, x - w / 2, bodyStart, w, bottomY - bodyStart, 0.45f, trailAlpha);
-        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fminf(bodyStart, bottomY), w, -fminf(endH, bottomY - topY), 0.45f, trailAlpha);
+        if (bottomY > bodyStart) atlasDrawStretched(&hud, holdF, x - w / 2, bodyStart, w, bottomY - bodyStart, 0.52f, trailAlpha);
+        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fminf(bodyStart, bottomY), w, -fminf(endH, bottomY - topY), 0.52f, trailAlpha);
       }
     }
-    if (n->hit || y < -40 || y > TOP_H + 40) continue;
+    if (pass == 0 || n->hit || y < -40 || y > TOP_H + 40) continue;
     char name[16];
     snprintf(name, sizeof(name), "note%s", DIR_NAMES[l]);
     atlasDrawFrame(&hud, hudFrame(name, 0), x, y, 0.55f, 1.0f);
@@ -2091,11 +2282,11 @@ static void drawHealth(void)
 {
   float cx = TOP_W / 2.0f, cy = settings.downscroll ? 22.0f : 216.0f;
   int bar = hudFrame("healthBar", 0);
-  atlasDrawFrame(&hud, bar, cx, cy, 0.6f, 1.0f);
+  atlasDrawFrame(&hud, bar, cx, cy, 0.46f, 1.0f);
   float w = bar >= 0 ? hud.frames[bar].sub.width - 4 : 196, h = bar >= 0 ? hud.frames[bar].sub.height - 3 : 4;
   float split = cx - w / 2 + w * (1.0f - st.health / HEALTH_MAX);
-  C2D_DrawRectSolid(cx - w / 2, cy - h / 2, 0.61f, split - (cx - w / 2), h, C2D_Color32(0xFF, 0x00, 0x00, 0xFF));
-  C2D_DrawRectSolid(split, cy - h / 2, 0.61f, cx + w / 2 - split, h, C2D_Color32(0x66, 0xFF, 0x33, 0xFF));
+  C2D_DrawRectSolid(cx - w / 2, cy - h / 2, 0.465f, split - (cx - w / 2), h, C2D_Color32(0xFF, 0x00, 0x00, 0xFF));
+  C2D_DrawRectSolid(split, cy - h / 2, 0.465f, cx + w / 2 - split, h, C2D_Color32(0x66, 0xFF, 0x33, 0xFF));
   bool losing = st.health < 0.4f, winning = st.health > 1.6f;
   int pa = iconAnim(0), oa = iconAnim(1);
   // The player's icon is drawn mirrored on the right, like the game's.
@@ -2104,14 +2295,14 @@ static void drawHealth(void)
   if (oa >= 0)
   {
     AtlasAnim *an = &icons.anims[oa];
-    atlasDrawFrameScaled(&icons, an->frames[winning && an->count > 1 ? 1 : 0], split - 16, cy, 0.62f, 1.0f, bop);
+    atlasDrawFrameScaled(&icons, an->frames[winning && an->count > 1 ? 1 : 0], split - 16, cy, 0.47f, 1.0f, bop);
   }
   if (pa >= 0)
   {
     // Mirrored: a negative scale draws the frame to the right of x, so x moves back by its width to stay centred.
     AtlasAnim *an = &icons.anims[pa];
     int f = an->frames[losing && an->count > 1 ? 1 : 0];
-    atlasDrawFrameXY(&icons, f, split + 16 - icons.frames[f].sub.width * bop, cy, 0.62f, -bop, bop);
+    atlasDrawFrameXY(&icons, f, split + 16 - icons.frames[f].sub.width * bop, cy, 0.47f, -bop, bop);
   }
   char line[64];
   snprintf(line, sizeof(line), "Score: %d", st.score);
@@ -2134,7 +2325,7 @@ static void drawPopup(void)
   if (rf >= 0)
   {
     float y = 720 * 0.45f - 60 + (-157 * t + 0.5f * 550 * t * t);
-    atlasDrawFrame(&hud, rf, (1280 * 0.474f + offX) * k, (y + offY) * k, 0.7f, alpha);
+    atlasDrawFrame(&hud, rf, (1280 * 0.474f + offX) * k, (y + offY) * k, 0.49f, alpha);
   }
   if (popup.combo >= 10)
   {
@@ -2147,7 +2338,7 @@ static void drawPopup(void)
       name[3] = digits[i];
       int loop = n - i; // the ones digit is n = 1, the rightmost
       float x = 1280 * 0.507f - 36 * loop - 65 + 94 / 2.0f;
-      atlasDrawFrame(&hud, hudFrame(name, 0), (x + offX) * k, (y + offY) * k, 0.7f, alpha);
+      atlasDrawFrame(&hud, hudFrame(name, 0), (x + offX) * k, (y + offY) * k, 0.49f, alpha);
     }
   }
 }
@@ -2195,7 +2386,7 @@ static void drawRain(void)
 
 void playDraw(void)
 {
-  if (cutMode != CUT_NONE && cutMode != CUT_DIALOGUE)
+  if (cutMode != CUT_NONE && cutMode != CUT_DIALOGUE && cutMode != CUT_DOP)
   {
     cutsceneDraw();
     return;
@@ -2352,18 +2543,19 @@ void playDraw(void)
   C2D_ViewTranslate(-TOP_W / 2, -TOP_H / 2);
   if (!hudHidden)
   {
+    // PlayState's zIndex order: health bar (800), popups (900), strumlines (1001: strums, holds, notes, splashes).
+    drawHealth();
     drawPopup(); // on the HUD camera, like the game's comboPopUps
     drawStrums();
-    drawSplashes();
     drawNotes();
-    drawHealth();
+    drawSplashes();
   }
   C2D_ViewReset();
   for (int i = 0; i < overlayCount; i++)
     if (overlays[i].shown) atlasDrawFrame(&stageAtlas, overlays[i].frame, overlays[i].x, overlays[i].y, 0.9f, 1.0f);
   if (cutMode == CUT_DIALOGUE) dialogueDraw();
   u32 white = C2D_Color32(255, 255, 255, 255);
-  if (!st.started && !st.dead)
+  if (!st.started && !st.dead && cutMode != CUT_DOP)
   {
     // Countdown images: ready, set, go on the last three beats, fading like the game's.
     float crochet = 60000.0f / chartBpmAt(&chart, 0);

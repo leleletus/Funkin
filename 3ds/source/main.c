@@ -527,6 +527,10 @@ int main(void)
   C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
   C2D_Init(C2D_DEFAULT_MAX_OBJECTS * 2);
   C2D_Prepare();
+  // citro2d sorts by depth and writes depth for every pixel of a quad, transparent ones included, so a sprite drawn
+  // first at a higher depth would erase whatever comes later below it inside its whole rectangle (note splashes and
+  // popups cutting notes in half). Fully transparent pixels are discarded instead.
+  C3D_AlphaTest(true, GPU_GREATER, 0);
   top = C2D_CreateScreenTarget(GFX_TOP, GFX_LEFT);
   bottom = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
   textBuf = C2D_TextBufNew(4096);
