@@ -111,6 +111,13 @@ class NXAutoTest
         }
         catch (e:Dynamic) {}
       }
+      // "REFCAPTURE=<song>:<variation>:<difficulty>:<seconds>,...": the list is kept apart so song names in it do
+      // not match other scenarios.
+      if (StringTools.startsWith(currentScenario, "REFCAPTURE="))
+      {
+        refList = currentScenario.substr("REFCAPTURE=".length).toLowerCase();
+        currentScenario = "REFCAPTURE";
+      }
       if (currentScenario.indexOf("NOTEXMEM") != -1) NXTextureMemory.enabled = false;
       if (currentScenario.indexOf("NOUPLOADREL") != -1) NXTextureMemory.releaseOnUpload = false;
       if (currentScenario.indexOf("NOPOSTREL") != -1) NXTextureMemory.releaseAfterCreate = false;
@@ -144,6 +151,11 @@ class NXAutoTest
 
   static function startScenario(scenario:String):Void
   {
+    if (scenario == "REFCAPTURE")
+    {
+      startRefCapture();
+      return;
+    }
     try
     {
       if (scenario.indexOf("HAPTICS") != -1)
@@ -303,7 +315,7 @@ class NXAutoTest
     testTimer += FlxG.elapsed;
 
     // Timeout de seguridad global por si algo se bloquea por completo
-    var globalTimeout:Float = (currentScenario.indexOf("SCREENSHOTS") != -1) ? 900.0 : (currentScenario.indexOf("MEMORY_BUDGET") != -1) ? 7200.0 : (currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("INC49_REPRO") != -1) ? 4500.0 : (currentScenario.indexOf("CUTSCENE_SKIP") != -1) ? 600.0 : (currentScenario.indexOf("SOAK") != -1) ? 2700.0 : (currentScenario.indexOf("WEEKEND1_FULL") != -1) ? 1500.0 : ((currentScenario.indexOf("PLAYLIST") != -1
+    var globalTimeout:Float = (currentScenario == "REFCAPTURE") ? 3600.0 : (currentScenario.indexOf("SCREENSHOTS") != -1) ? 900.0 : (currentScenario.indexOf("MEMORY_BUDGET") != -1) ? 7200.0 : (currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("INC49_REPRO") != -1) ? 4500.0 : (currentScenario.indexOf("CUTSCENE_SKIP") != -1) ? 600.0 : (currentScenario.indexOf("SOAK") != -1) ? 2700.0 : (currentScenario.indexOf("WEEKEND1_FULL") != -1) ? 1500.0 : ((currentScenario.indexOf("PLAYLIST") != -1
       || currentScenario.indexOf("REGRESSION") != -1) ? 900.0 : 180.0);
     if (testTimer > globalTimeout)
     {
@@ -1145,6 +1157,82 @@ class NXAutoTest
    */
   static var screenshotRestore:Null<Void->Void> = null;
 
+  /**
+   * REFCAPTURE=<song>:<variation>:<difficulty>:<seconds>,...: reference pictures of the original game for the 3DS
+   * version (3ds/tools/compare_reference.py), saved to logs/screens/ref-<song>-<variation>-<seconds>.png. Each song
+   * runs in botplay (freeplay) and is captured once its position reaches the given second, with the score line hidden.
+   */
+  static var refList:String = "";
+
+  static function startRefCapture():Void
+  {
+    NXDevTools.setBotplay(true);
+    funkin.Preferences.debugDisplay = funkin.ui.debug.FunkinDebugDisplay.DebugDisplayMode.Off;
+    funkin.Preferences.switchShowPerfHud = false;
+    NXDevOverlay.hide();
+    var shots = [for (item in refList.split(',')) if (item.split(':').length >= 4) item.split(':')];
+    trace('[AUTOTEST] REFCAPTURE: ${shots.length} shot(s)');
+    refStep(shots, 0);
+  }
+
+  /** Writes the real layout numbers of the stage's characters and the camera (for the 3DS converter's rules). */
+  static function refLogLayout(song:String):Void
+  {
+    var ps = PlayState.instance;
+    if (ps == null || ps.currentStage == null) return;
+    @:privateAccess
+    for (id => c in ps.currentStage.characters)
+    {
+      if (c == null) continue;
+      var bounds:String = '';
+      var anim:Null<animate.FlxAnimate> = Std.isOfType(c, animate.FlxAnimate) ? cast c : null;
+      @:privateAccess
+      if (anim != null && anim.timeline != null) bounds = ' tlBounds=${anim.timeline._bounds}';
+      trace('[AUTOTEST] [REFLAYOUT] $song char=$id x=${c.x} y=${c.y} w=${c.width} h=${c.height} fw=${c.frameWidth} fh=${c.frameHeight}'
+        + ' off=${c.offset} origin=${c.origin} scale=${c.scale} feet=${c.feetPosition} orig=${c.originalPosition}'
+        + ' focus=${c.cameraFocusPoint} goff=${c.globalOffsets} anim=${c.getCurrentAnimation()}$bounds');
+    }
+    for (m in ps.currentStage.members)
+    {
+      var sp:Null<flixel.FlxSprite> = Std.isOfType(m, flixel.FlxSprite) ? cast m : null;
+      if (sp != null && Std.isOfType(sp, animate.FlxAnimate) && !Std.isOfType(sp, funkin.play.character.BaseCharacter))
+      {
+        @:privateAccess
+        var b = (cast sp:animate.FlxAnimate).timeline != null ? '${(cast sp:animate.FlxAnimate).timeline._bounds}' : '';
+        trace('[AUTOTEST] [REFLAYOUT] $song sprite x=${sp.x} y=${sp.y} w=${sp.width} h=${sp.height} z=${sp.zIndex} tlBounds=$b');
+      }
+    }
+    trace('[AUTOTEST] [REFLAYOUT] $song camera scroll=${FlxG.camera.scroll} zoom=${FlxG.camera.zoom} follow=${ps.cameraFollowPoint}');
+  }
+
+  static function refStep(shots:Array<Array<String>>, i:Int):Void
+  {
+    if (i >= shots.length)
+    {
+      passTest();
+      return;
+    }
+    var s = shots[i];
+    var song = SongRegistry.instance.fetchEntry(s[0], {variation: s[1]});
+    if (song == null)
+    {
+      trace('[AUTOTEST] REFCAPTURE: unknown song ${s[0]}');
+      refStep(shots, i + 1);
+      return;
+    }
+    PlayStatePlaylist.isStoryMode = false;
+    LoadingState.loadPlayState({
+      targetSong: song,
+      targetDifficulty: s[2],
+      targetVariation: s[1]
+    }, false);
+    var seconds:Float = Std.parseFloat(s[3]);
+    whenSongAt(seconds, () -> {
+      refLogLayout(s[0]);
+      shoot('ref-${s[0]}-${s[1]}-${Std.int(seconds)}', true, () -> refStep(shots, i + 1));
+    });
+  }
+
   static function startScreenshots():Void
   {
     NXDevTools.setBotplay(true);
@@ -1229,7 +1317,7 @@ class NXAutoTest
     if (hideScore && score != null) score.visible = false;
     NXDevOverlay.hide();
     // Two frames so the hidden score is really out of the drawn picture.
-    haxe.Timer.delay(() -> NXScreenshot.capture(nx.NXAssetRoot.ROOT + 'logs/screens/$name.png', function(ok:Bool) {
+    haxe.Timer.delay(() -> NXScreenshot.capture(nx.NXMain.getSafeAppSubPath('logs/screens/$name.png'), function(ok:Bool) {
       if (hideScore && score != null) score.visible = wasVisible;
       trace('[AUTOTEST] [SCREENSHOTS] $name: ${ok ? "saved" : "FAILED"}');
       then();
