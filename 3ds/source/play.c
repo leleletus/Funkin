@@ -1514,6 +1514,8 @@ static void fillResult(ResultData *r)
   r->totalNotes = st.notesHit + st.misses;
   r->cleared = st.finished && !st.dead;
   r->pico = songIsPico(song);
+  snprintf(r->title, sizeof(r->title), "%s", song->name);
+  snprintf(r->diff, sizeof(r->diff), "%s", diff);
 }
 
 static void addResult(ResultData *total, const ResultData *r)
@@ -1552,6 +1554,9 @@ static Scene finishSong(void)
     char key[40];
     snprintf(key, sizeof(key), "week:%s", w->id);
     if (!botplay) scoreSubmit(key, diff, storyTotal.score);
+    snprintf(storyTotal.title, sizeof(storyTotal.title), "%s", w->name);
+    snprintf(storyTotal.diff, sizeof(storyTotal.diff), "%s", diff);
+    storyTotal.pico = songIsPico(song);
     lastResult = storyTotal;
   }
   else

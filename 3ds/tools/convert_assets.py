@@ -1503,19 +1503,19 @@ RESULT_SCRIPTS = {
     'PicoGoodResults': 'shared:resultScreen/results-pico/resultsGOOD',
 }
 RESULT_RANKS = ['perfect', 'excellent', 'great', 'good', 'loss']
-# ResultState's own pictures, composed into the video too (their timers and positions): the sound system behind the
-# character, then the RESULTS title, the tally labels and the score label, each played once and held. The numbers
+# ResultState's own pictures, composed into the video too (their timers, positions and zIndex: character 500, top
+# bar 1010, sound system 1100, RESULTS title and labels 1200), each played once and held. The numbers
 # (tallies, score, clear %), the song name and the difficulty change every time: the engine draws them on top.
 RESULT_UI = [
     {'assetPath': 'shared:resultScreen/soundSystem', 'renderType': 'sparrow', 'prefix': 'sound system', 'offsets': [-15, -180],
-     'delay': 8 / 24, 'loopFrame': 9999, 'zIndex': -100},
+     'delay': 8 / 24, 'loopFrame': 9999, 'zIndex': 1100},
     {'assetPath': 'shared:resultScreen/results', 'renderType': 'sparrow', 'prefix': 'results instance 1', 'offsets': [-200, -10],
-     'delay': 6 / 24, 'loopFrame': 9999, 'zIndex': 1000},
+     'delay': 6 / 24, 'loopFrame': 9999, 'zIndex': 1200},
     {'assetPath': 'shared:resultScreen/ratingsPopin', 'renderType': 'sparrow', 'prefix': 'Categories', 'offsets': [-135, 135],
-     'delay': 21 / 24, 'loopFrame': 9999, 'zIndex': 1000},
+     'delay': 21 / 24, 'loopFrame': 9999, 'zIndex': 1200},
     {'assetPath': 'shared:resultScreen/scorePopin', 'renderType': 'sparrow', 'prefix': 'tally score', 'offsets': [-180, 515],
-     'delay': 36 / 24, 'loopFrame': 9999, 'zIndex': 1000},
-    {'assetPath': 'shared:resultScreen/topBarBlack', 'renderType': 'image', 'offsets': [0, 0], 'delay': 0, 'zIndex': 1100},
+     'delay': 36 / 24, 'loopFrame': 9999, 'zIndex': 1200},
+    {'assetPath': 'shared:resultScreen/topBarBlack', 'renderType': 'image', 'offsets': [0, 0], 'delay': 0, 'zIndex': 1010},
 ]
 RESULT_SECONDS, RESULT_LOOP_FROM, RESULT_FPS = 8.0, 4.0, 24
 RESULT_BG = (0xFE, 0xCC, 0x5C)
@@ -1586,6 +1586,53 @@ class _ResultPart:
             got = self.atlas.render(f, self.scale)
         self.cache[i] = got
         return got
+
+
+RESULT_TALLY_COLORS = {'w': (255, 255, 255), 'sick': (0x89, 0xE5, 0x9E), 'good': (0x89, 0xC9, 0xE5), 'bad': (0xE6, 0xCF, 0x8A),
+                       'shit': (0xE6, 0x8C, 0x8A), 'missed': (0xC6, 0x8A, 0xE6)}
+
+
+def bake_results_ui(gfx):
+    """The results screen's numbers (ResultState): tally digits in each tally's colour (TallyCounter's flavour,
+    multiplied in here), the score's digital digits, the clear percentage's digits and sign, the difficulty
+    pictures; at the top screen's scale, each frame's corner at 0, 0."""
+    base = os.path.join(ASSETS, 'shared', 'images', 'resultScreen')
+    atl = AtlasBuilder('resultsui', fmt='rgba4')
+
+    def put(name, img, left=0, top=0):
+        atl.add_anim(name, [atl.add_frame(img, round(left), round(top))], 1)
+
+    tally = Sparrow(os.path.join(base, 'tallieNumber.png'), os.path.join(base, 'tallieNumber.xml'))
+    for d in range(10):
+        fr = tally.prefix(f'{d} small')
+        if not fr:
+            continue
+        _, img, fx, fy = fr[0]
+        for key, (r, g, b) in RESULT_TALLY_COLORS.items():
+            rgb = Image.merge('RGB', [ch.point(lambda v, c=c: v * c // 255) for ch, c in zip(img.convert('RGB').split(), (r, g, b))])
+            rgb.putalpha(img.getchannel('A'))
+            put(f't{key}{d}', downscale(rgb, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    score = Sparrow(os.path.join(base, 'score-digital-numbers.png'), os.path.join(base, 'score-digital-numbers.xml'))
+    for d, word in enumerate(['ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'DISABLED']):
+        fr = score.prefix(word + (' DIGITAL' if d < 10 else ''))
+        if fr:
+            _, img, fx, fy = fr[-1]  # the digit once its flicker has settled
+            put(f's{d}', downscale(img, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    clear = os.path.join(base, 'clearPercent')
+    cp = Sparrow(os.path.join(clear, 'clearPercentNumberLeft.png'), os.path.join(clear, 'clearPercentNumberLeft.xml'))
+    for d in range(10):
+        fr = cp.prefix(f'number {d} 0')
+        if fr:
+            _, img, fx, fy = fr[0]
+            put(f'c{d}', downscale(img, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    pct = os.path.join(clear, 'clearPercentText.png')
+    if os.path.exists(pct):
+        put('cpct', downscale(Image.open(pct).convert('RGBA'), SCREEN_SCALE))
+    for d in ('easy', 'normal', 'hard', 'erect', 'nightmare'):
+        path = os.path.join(base, f'diff_{d}.png')
+        if os.path.exists(path):
+            put('d' + d, downscale(Image.open(path).convert('RGBA'), SCREEN_SCALE))
+    atl.write(gfx)
 
 
 def bake_results(out):
@@ -1834,6 +1881,7 @@ def main():
     bake_charselect(gfx)
     bake_freeplay(gfx, out)
     bake_sounds(out)
+    bake_results_ui(gfx)
     bake_stickers(gfx, out)
     bake_credits(out)
     make_app_icon(out)

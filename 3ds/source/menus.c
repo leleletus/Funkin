@@ -907,7 +907,6 @@ static Rank rankOf(const ResultData *r)
   return c >= 1.0f ? RANK_PERFECT : c >= 0.9f ? RANK_EXCELLENT : c >= 0.8f ? RANK_GREAT : c >= 0.6f ? RANK_GOOD : RANK_LOSS;
 }
 
-static const char *RANK_TEXT[5] = {"LOSS", "GOOD", "GREAT", "EXCELLENT", "PERFECT"};
 static const char *RANK_VIDEO[5] = {"loss", "good", "great", "excellent", "perfect"};
 static const char *RANK_MUSIC[5] = {"resultsSHIT", "resultsNORMAL", "resultsNORMAL", "resultsEXCELLENT", "resultsPERFECT"};
 
@@ -929,6 +928,28 @@ static void resultsEnter(void)
   }
   snprintf(name, sizeof(name), "results-%s-%s", who, RANK_VIDEO[rank]);
   resultsVideo = cutsceneStartLoop(name, 4.0, false);
+  atlasLoad(&art, DATA "/gfx", "resultsui"); // the numbers drawn over the video
+}
+
+// ResultState's numbers over the video (game px -> top screen: x 0.3125, 7.5 px down): a string of digit frames
+// named <prefix><digit>, `step` game px apart.
+static void resultDigits(const char *prefix, const char *digits, float x, float y, float step)
+{
+  for (int i = 0; digits[i]; i++)
+  {
+    char name[16];
+    snprintf(name, sizeof(name), "%s%c", prefix, digits[i] == ' ' ? 'X' : digits[i]);
+    int a = atlasFind(&art, name);
+    if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (x + step * i) * 0.3125f, y * 0.3125f + 7.5f, 0.7f, 1.0f);
+  }
+}
+
+// TallyCounter: counts up over 0.5 s once its timer (0.3 s apart from 1.2 s) fires.
+static int tallyAt(int value, int index)
+{
+  float t = (resultsMs / 1000.0f - (1.2f + 0.3f * index)) / 0.5f;
+  if (t <= 0) return -1;
+  return t >= 1 ? value : (int)(value * t);
 }
 
 static Scene resultsUpdate(float dt, u32 down)
@@ -952,12 +973,57 @@ static void resultsDraw(void)
   Rank rank = rankOf(r);
   C2D_TargetClear(top, rgba(0xFE, 0xCC, 0x5C, 255));
   C2D_SceneBegin(top);
+  // The video holds the background, the character, the sound system, the RESULTS title, the tally labels and the
+  // top bar; the numbers, the song and the difficulty go on top, where ResultState puts them.
   cutsceneDrawVideo(0, (TOP_H - 225) / 2.0f, TOP_W);
-  C2D_DrawRectSolid(0, 0, 0.6f, TOP_W, 26, rgba(0, 0, 0, 255));
-  text("RESULTS", 10, 3, 0.7f, WHITE, 0);
-  static const u32 colors[5] = {0xFF7878AA, 0xFF96FF96, 0xFFFFDC78, 0xFF78DCFF, 0xFFFFC8FF};
-  float pop = resultsMs < 300 ? resultsMs / 300 : 1;
-  text(RANK_TEXT[rank], TOP_W - 12, 3, 0.7f * pop + 0.01f, colors[rank] | 0xFF000000, C2D_AlignRight);
+  (void)rank;
+  char digits[16];
+  static const char *tallyKey[7] = {"tw", "tw", "tsick", "tgood", "tbad", "tshit", "tmissed"};
+  static const float tallyPos[7][2] = {{375, 150}, {375, 200}, {230, 277}, {210, 331}, {190, 385}, {220, 439}, {260, 493}};
+  int tallyValue[7] = {r->sick + r->good + r->bad + r->shit, r->maxCombo, r->sick, r->good, r->bad, r->shit, r->misses};
+  for (int i = 0; i < 7; i++)
+  {
+    int v = tallyAt(tallyValue[i], i);
+    if (v < 0) continue;
+    snprintf(digits, sizeof(digits), "%d", v);
+    float x = tallyPos[i][0] - (i < 2 && tallyValue[0] >= 1000 ? 30 : 0);
+    resultDigits(tallyKey[i], digits, x, tallyPos[i][1], 43);
+  }
+  // ResultScore at (35, 305) adds its digits at (x + 65 * i, y) to a sprite group, which adds its own position again:
+  // they end up at (70 + 65 * i, 610), under the SCORE label. 10 digital digits, the unused ones dimmed.
+  if (resultsMs > 37 * 1000.0f / 24)
+  {
+    char sd[12];
+    snprintf(sd, sizeof(sd), "%10d", r->score > 0 ? r->score : 0);
+    for (int i = 0; i < 10; i++)
+      if (sd[i] == ' ') sd[i] = 'X';
+    for (int i = 0; i < 10; i++)
+    {
+      char name[8];
+      snprintf(name, sizeof(name), "s%s", sd[i] == 'X' ? "10" : (char[]){sd[i], 0});
+      int a = atlasFind(&art, name);
+      if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (70 + 65 * i) * 0.3125f, 610 * 0.3125f + 7.5f, 0.7f, 1.0f);
+    }
+  }
+  // ClearPercentCounter at (830, 290): counts from 36 below to the clear percentage over 58 / 24 s (quartOut).
+  float ct = (resultsMs / 1000.0f - 2.6f) / (58.0f / 24.0f);
+  if (ct > 0)
+  {
+    int target = r->totalNotes ? (int)(100.0f * (r->sick + r->good) / r->totalNotes + 0.5f) : 0;
+    if (target > 100) target = 100;
+    float e = ct >= 1 ? 1 : 1 - powf(1 - ct, 4);
+    int from = target > 36 ? target - 36 : 0;
+    snprintf(digits, sizeof(digits), "%d", from + (int)((target - from) * e + 0.5f));
+    resultDigits("c", digits, 830, 290, 72);
+    int pa = atlasFind(&art, "cpct");
+    if (pa >= 0) atlasDrawFrame(&art, art.anims[pa].frames[0], (830 + 72 * strlen(digits)) * 0.3125f, 290 * 0.3125f + 7.5f + 6, 0.7f, 1.0f);
+  }
+  // The song and the difficulty on the black top bar.
+  text(r->title, 8, 10, 0.45f, WHITE, 0);
+  char dn[24];
+  snprintf(dn, sizeof(dn), "d%s", r->diff);
+  int da = atlasFind(&art, dn);
+  if (da >= 0) atlasDrawFrame(&art, art.anims[da].frames[0], TOP_W - 8 - art.frames[art.anims[da].frames[0]].sub.width, 9, 0.7f, 1.0f);
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
   char line[64];

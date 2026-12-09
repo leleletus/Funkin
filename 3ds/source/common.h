@@ -63,6 +63,7 @@ typedef struct
 {
   int score, misses, sick, good, bad, shit, maxCombo, totalNotes;
   bool cleared, pico;
+  char title[48], diff[16]; // the song (or the week in Story Mode) and the difficulty, for the results screen
 } ResultData;
 
 extern C3D_RenderTarget *top, *bottom;
