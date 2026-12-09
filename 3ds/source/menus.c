@@ -506,10 +506,36 @@ static int rowDefaultDiff(int r)
   return 0;
 }
 
+static Anim dj;
+static bool djIntroDone;
+static char djText[3][64];
+static float freeMs;
+
 static void freeplayEnter(void)
 {
-  atlasLoad(&art, DATA "/gfx", "mainmenu");
+  bool pico = settings.character == 1;
+  atlasLoad(&art, DATA "/gfx", pico ? "freeplay-pico" : "freeplay-bf");
   atlasLoad(&art2, DATA "/gfx", "icons");
+  animSet(&dj, &art, "djIntro");
+  djIntroDone = false;
+  freeMs = 0;
+  memset(djText, 0, sizeof(djText));
+  FILE *f = fopen(DATA "/freeplay.txt", "r");
+  char line[200];
+  while (f && fgets(line, sizeof(line), f))
+  {
+    line[strcspn(line, "\r\n")] = 0;
+    char *field[4] = {line, NULL, NULL, NULL};
+    for (int i = 1; i < 4 && field[i - 1]; i++)
+    {
+      field[i] = strchr(field[i - 1], '|');
+      if (field[i]) *field[i]++ = 0;
+    }
+    if (strcmp(field[0], pico ? "pico" : "bf") == 0)
+      for (int i = 0; i < 3; i++)
+        snprintf(djText[i], sizeof(djText[i]), "%s", field[i + 1] ? field[i + 1] : "");
+  }
+  if (f) fclose(f);
   menuMusic();
   storyWeek = -1;
   buildRows();
@@ -518,6 +544,13 @@ static void freeplayEnter(void)
 
 static Scene freeplayUpdate(float dt, u32 down)
 {
+  freeMs += dt;
+  animUpdate(&dj, dt);
+  if (!djIntroDone && animDone(&dj))
+  {
+    animSet(&dj, &art, "djIdle");
+    djIntroDone = true;
+  }
   if (confirmMs < 0 && rowCount)
   {
     if (down & (KEY_DOWN | KEY_UP))
@@ -539,6 +572,8 @@ static Scene freeplayUpdate(float dt, u32 down)
     {
       playSong = rows[freeSel].variant[freeDiff];
       snprintf(playDiff, sizeof(playDiff), "%s", rows[freeSel].diff[freeDiff]);
+      animSet(&dj, &art, "djConfirm");
+      djIntroDone = true;
       startConfirm(SCENE_PLAY);
     }
     if (down & KEY_X)
@@ -552,7 +587,7 @@ static Scene freeplayUpdate(float dt, u32 down)
     sfxPlay(sfxCancel, 0.6f);
     return SCENE_MAINMENU;
   }
-  return confirmTick(dt, SCENE_FREEPLAY, 600);
+  return confirmTick(dt, SCENE_FREEPLAY, 1000);
 }
 
 static void drawIcon(const char *who, float x, float y)
@@ -567,26 +602,46 @@ static void freeplayDraw(void)
 {
   C2D_TargetClear(top, rgba(0, 0, 0, 255));
   C2D_SceneBegin(top);
-  int bg = atlasFind(&art, "menuDesat");
-  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 200, 120, 0.1f, 1.0f);
   bool pico = settings.character == 1;
-  C2D_DrawRectSolid(0, 0, 0.15f, TOP_W, TOP_H, pico ? rgba(0x5A, 0xA8, 0x4F, 120) : rgba(0x9A, 0x4D, 0xD1, 110));
-  text(pico ? "PICO" : "BOYFRIEND", 8, 4, 0.5f, WHITE, 0);
+  // Right: the background art; left: the backing card with its scrolling texts and the DJ (FreeplayState).
+  int bg = atlasFind(&art, "bgArt");
+  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 110, 26, 0.1f, 1.0f);
+  int card = atlasFind(&art, "card");
+  if (card >= 0) atlasDrawFrame(&art, art.anims[card].frames[0], 0, 0, 0.15f, 1.0f);
+  C2D_DrawRectSolid(0, 138, 0.16f, 150, 23, pico ? rgba(0x9A, 0xD2, 0x3C, 255) : rgba(0xFE, 0xDA, 0x00, 255));
+  // The card's texts scroll inside the card only: GPU scissor (the top screen's buffer is 240x400, rotated, so
+  // screen x runs along the buffer's height from the bottom).
+  float scroll = fmodf(freeMs * 0.04f, 200.0f);
+  C2D_Flush();
+  C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, TOP_W - 150, TOP_H, TOP_W);
+  for (int k = -1; k < 2; k++)
+  {
+    text(djText[0], k * 200 - scroll, 28, 1.0f, rgba(255, 255, 255, 140), 0);
+    text(djText[1], k * 200 + scroll - 100, 141, 0.45f, rgba(120, 60, 0, 255), 0);
+    text(djText[2], k * 200 - scroll * 0.7f, 166, 0.5f, rgba(255, 255, 255, 110), 0);
+  }
+  C2D_Flush();
+  C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+  float l, t, w, h;
+  if (dj.anim >= 0 && atlasAnimBounds(&art, atlasFind(&art, "djIdle"), &l, &t, &w, &h)) animDraw(&dj, 75 - (l + w / 2), 238 - (t + h), 0.3f, 1.0f);
+  C2D_DrawRectSolid(0, 0, 0.5f, TOP_W, 24, rgba(0, 0, 0, 200));
+  text("FREEPLAY", 6, 3, 0.6f, WHITE, 0);
   if (rowCount)
   {
     SongInfo *s = &songs[rows[freeSel].variant[freeDiff]];
     const char *d = rows[freeSel].diff[freeDiff];
-    drawIcon(s->opponent, 200, 78);
-    text(s->name, 200, 116, 0.9f, WHITE, C2D_AlignCenter);
     char line[64];
     snprintf(line, sizeof(line), "PERSONAL BEST: %d", scoreGet(s->id, d));
-    text(line, 200, 156, 0.55f, WHITE, C2D_AlignCenter);
+    text(line, TOP_W - 6, 3, 0.5f, WHITE, C2D_AlignRight);
+    C2D_DrawRectSolid(160, 176, 0.5f, 240, 64, rgba(0, 0, 0, 150));
+    drawIcon(s->opponent, 190, 205);
+    text(s->name, 222, 182, 0.65f, WHITE, 0);
     bool hard = strcmp(d, "erect") == 0 || strcmp(d, "nightmare") == 0;
     snprintf(line, sizeof(line), "< %s >", d);
-    text(line, 200, 184, 0.65f, hard ? rgba(255, 120, 200, 255) : rgba(255, 230, 120, 255), C2D_AlignCenter);
+    text(line, 222, 210, 0.6f, hard ? rgba(255, 120, 200, 255) : rgba(255, 230, 120, 255), 0);
   }
   else
-    text("No songs for this character", 200, 110, 0.6f, WHITE, C2D_AlignCenter);
+    text("No songs for this character", 280, 110, 0.5f, WHITE, C2D_AlignCenter);
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
   for (int i = 0; i < rowCount; i++)
@@ -595,6 +650,10 @@ static void freeplayDraw(void)
     if (y < -20 || y > 196) continue;
     SongInfo *first = &songs[rows[i].variant[0]];
     if (i == freeSel) C2D_DrawRectSolid(4, y - 3, 0.2f, BOT_W - 8, 22, rgba(255, 255, 255, 40));
+    char name[32];
+    snprintf(name, sizeof(name), "icon-%s", first->opponent);
+    int ia = atlasFind(&art2, name);
+    if (ia >= 0) atlasDrawFrameScaled(&art2, art2.anims[ia].frames[0], 290, y + 8, 0.3f, 1.0f, 0.45f);
     text(first->name, 16, y, 0.55f, i == freeSel ? rgba(255, 230, 120, 255) : WHITE, 0);
   }
   drawBottomHint("A: play  L/R pad: difficulty  X: character  B: back");

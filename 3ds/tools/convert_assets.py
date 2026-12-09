@@ -584,6 +584,40 @@ def bake_mainmenu(gfx):
     atl.write(gfx)
 
 
+def bake_freeplay(gfx, out):
+    """Freeplay per player: the DJ (intro, idle, confirm), the backing card and the background art."""
+    img = os.path.join(ASSETS, 'preload', 'images', 'freeplay')
+    texts = []
+    for player, dj, card_tint in (('bf', 'freeplay-boyfriend', (0xFF, 0xD4, 0xE9)), ('pico', 'freeplay-pico', (0xC8, 0xF0, 0xA8))):
+        atl = AtlasBuilder('freeplay-' + player, fmt=ART_FORMAT)
+        aa = AnimateAtlas(os.path.join(img, dj))
+        for name, label, loop in (('djIntro', 'Intro', False), ('djIdle', 'Idle', True), ('djConfirm', 'Confirm', False)):
+            refs = aa.label_frames(label)
+            refs = refs[::2] if len(refs) > 8 else refs
+            refs = refs[:24]
+            ids = []
+            for r in refs:
+                got = aa.render(r, SCREEN_SCALE * 2)
+                if got:
+                    im, left, top = got
+                    ids.append(atl.add_frame(downscale(im, 0.5), round(left / 2), round(top / 2)))
+            atl.add_anim(name, ids, 12, loop)
+        bg = os.path.join(img, f'freeplayBGweek1-{player}.png')
+        if os.path.exists(bg):
+            _image_anim(atl, 'bgArt', bg, 0, origin='topleft', size=(300, 188))
+        back = Image.open(os.path.join(img, 'pinkBack.png')).convert('RGBA')
+        back = back.resize((150, 240), Image.LANCZOS)
+        # BackingCard: pinkBack.color = 0xFFFFD4E9 (a multiply tint); Pico's card in green.
+        r, g, b, a = back.split()
+        back = Image.merge('RGBA', [ch.point(lambda v, k=k: v * k // 255) for ch, k in zip((r, g, b), card_tint)] + [a])
+        atl.add_anim('card', [atl.add_frame(back, 0, 0)], 1)
+        atl.write(gfx)
+        data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'players', player + '.json'), encoding='utf-8')).get('freeplayDJ', {})
+        texts.append('|'.join([player, data.get('text1', ''), data.get('text2', ''), data.get('text3', '')]))
+    with open(os.path.join(out, 'freeplay.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(texts) + '\n')
+
+
 def bake_charselect(gfx):
     img = os.path.join(ASSETS, 'preload', 'images', 'charSelect')
     atl = AtlasBuilder('charselect', fmt=ART_FORMAT)
@@ -1014,6 +1048,7 @@ def main():
     bake_title(gfx)
     bake_mainmenu(gfx)
     bake_charselect(gfx)
+    bake_freeplay(gfx, out)
     bake_sounds(out)
     bake_credits(out)
     copy_intro_text(out)
