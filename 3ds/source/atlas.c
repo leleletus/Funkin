@@ -157,3 +157,23 @@ void atlasDrawStretched(const Atlas *a, int frame, float x, float y, float w, fl
   C2D_AlphaImageTint(&tint, alpha);
   C2D_DrawImageAt(fr->image, x, y, depth, alpha < 1.0f ? &tint : NULL, w / fr->sub.width, h / fr->sub.height);
 }
+
+void atlasDrawFrameScaled(const Atlas *a, int frame, float x, float y, float depth, float alpha, float scale)
+{
+  if (frame < 0 || frame >= a->frameCount) return;
+  const AtlasFrame *fr = &a->frames[frame];
+  C2D_ImageTint tint;
+  C2D_AlphaImageTint(&tint, alpha);
+  C2D_DrawImageAt(fr->image, x + fr->left * scale, y + fr->top * scale, depth, alpha < 1.0f ? &tint : NULL, scale, scale);
+}
+
+bool atlasAnimBounds(const Atlas *a, int anim, float *left, float *top, float *w, float *h)
+{
+  if (anim < 0 || anim >= a->animCount || !a->anims[anim].count) return false;
+  const AtlasFrame *fr = &a->frames[a->anims[anim].frames[0]];
+  *left = fr->left;
+  *top = fr->top;
+  *w = fr->sub.width;
+  *h = fr->sub.height;
+  return true;
+}

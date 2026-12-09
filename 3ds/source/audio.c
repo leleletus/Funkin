@@ -11,7 +11,7 @@
 
 typedef struct
 {
-  bool open, eof, started;
+  bool open, eof, started, loop;
   OggVorbis_File vf;
   FILE *file;
   int channels, rate;
@@ -45,6 +45,7 @@ static bool fill(Stream *s, int b)
   {
     int section;
     long n = ov_read(&s->vf, (char *)s->data[b] + got, want - got, &section);
+    if (n == 0 && s->loop && ov_raw_seek(&s->vf, 0) == 0) continue;
     if (n <= 0) break;
     got += n;
   }
@@ -224,4 +225,77 @@ void audioDebug(char *out, int size)
   Stream *s = &streams[0];
   snprintf(out, size, "thread=%d loops=%lu st=%d%d%d%d eof=%d started=%d queued=%llu", decoder != NULL, (unsigned long)decoderLoops,
            s->wb[0].status, s->wb[1].status, s->wb[2].status, s->wb[3].status, s->eof, s->started, (unsigned long long)s->queued);
+}
+
+// ------------------------------------------------------------------ sound effects
+// Short sounds stay decoded in linear memory (raw PCM written by the converter) and play on channels 8-11.
+
+#define SFX_FIRST_CHANNEL 8
+#define SFX_CHANNELS 4
+
+struct Sfx
+{
+  s16 *pcm;
+  u32 samples, rate;
+};
+
+static ndspWaveBuf sfxBufs[SFX_CHANNELS];
+static int sfxNext;
+
+Sfx *sfxLoad(const char *path)
+{
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  char magic[4];
+  u32 hdr[2];
+  Sfx *s = NULL;
+  if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "SFX1", 4) == 0 && fread(hdr, 4, 2, f) == 2)
+  {
+    s = calloc(1, sizeof(Sfx));
+    s->rate = hdr[0];
+    s->samples = hdr[1];
+    s->pcm = linearAlloc(s->samples * 2);
+    if (!s->pcm || fread(s->pcm, 2, s->samples, f) != s->samples)
+    {
+      sfxFree(s);
+      s = NULL;
+    }
+    else
+      DSP_FlushDataCache(s->pcm, s->samples * 2);
+  }
+  fclose(f);
+  return s;
+}
+
+void sfxFree(Sfx *s)
+{
+  if (!s) return;
+  for (int i = 0; i < SFX_CHANNELS; i++)
+    if (sfxBufs[i].data_vaddr == s->pcm) ndspChnWaveBufClear(SFX_FIRST_CHANNEL + i);
+  if (s->pcm) linearFree(s->pcm);
+  free(s);
+}
+
+void sfxPlay(Sfx *s, float volume)
+{
+  if (!s) return;
+  int ch = SFX_FIRST_CHANNEL + sfxNext;
+  ndspWaveBuf *wb = &sfxBufs[sfxNext];
+  sfxNext = (sfxNext + 1) % SFX_CHANNELS;
+  ndspChnWaveBufClear(ch);
+  ndspChnReset(ch);
+  ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
+  ndspChnSetRate(ch, s->rate);
+  ndspChnSetFormat(ch, NDSP_FORMAT_MONO_PCM16);
+  float mix[12] = {volume, volume};
+  ndspChnSetMix(ch, mix);
+  memset(wb, 0, sizeof(*wb));
+  wb->data_vaddr = s->pcm;
+  wb->nsamples = s->samples;
+  ndspChnWaveBufAdd(ch, wb);
+}
+
+void audioSetLoop(int slot, bool loop)
+{
+  streams[slot].loop = loop;
 }

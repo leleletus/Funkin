@@ -1,0 +1,89 @@
+#pragma once
+#include <3ds.h>
+#include <citro2d.h>
+
+#include "atlas.h"
+#include "audio.h"
+
+#define DATA "sdmc:/3ds/funkin3ds"
+#define TOP_W 400
+#define TOP_H 240
+#define BOT_W 320
+#define BOT_H 240
+#define MAX_SONGS 64
+#define MAX_WEEKS 16
+#define MAX_WEEK_SONGS 8
+
+typedef enum
+{
+  SCENE_TITLE,
+  SCENE_MAINMENU,
+  SCENE_STORY,
+  SCENE_FREEPLAY,
+  SCENE_CREDITS,
+  SCENE_PLAY,
+  SCENE_RESULTS,
+  SCENE_QUIT,
+} Scene;
+
+typedef struct
+{
+  char id[32], name[48], diffs[48], player[24], opponent[24], gf[24], stage[32];
+} SongInfo;
+
+typedef struct
+{
+  char id[24], name[48];
+  u32 color;
+  int songCount;
+  char songs[MAX_WEEK_SONGS][32];
+  int propCount;
+  s16 propX[3], propY[3];
+} WeekInfo;
+
+typedef struct
+{
+  int score, misses, sick, good, bad, shit, maxCombo, totalNotes;
+  bool cleared;
+} ResultData;
+
+extern C3D_RenderTarget *top, *bottom;
+extern C2D_TextBuf textBuf;
+extern SongInfo songs[MAX_SONGS];
+extern int songCount;
+extern WeekInfo weeks[MAX_WEEKS];
+extern int weekCount;
+extern int diffSel;
+extern Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4];
+extern bool botplay;
+
+const char *diffName(int d);
+int findSong(const char *id);
+void text(const char *s, float x, float y, float size, u32 color, u32 flags);
+float textWidth(const char *s, float size);
+u32 linearFreeKB(void);
+void logLine(const char *fmt, ...);
+
+// Best scores, kept in sdmc:/3ds/funkin3ds/scores.txt.
+int scoreGet(const char *id, int diff);
+void scoreSubmit(const char *id, int diff, int score);
+
+// A sprite animation from an atlas.
+typedef struct
+{
+  const Atlas *atlas;
+  int anim;
+  float ms;
+} Anim;
+
+void animSet(Anim *a, const Atlas *atlas, const char *name);
+void animRestart(Anim *a);
+void animUpdate(Anim *a, float dt);
+bool animDone(const Anim *a);
+void animDraw(const Anim *a, float x, float y, float depth, float alpha);
+
+// Story mode playlist (empty for freeplay).
+extern int storyWeek, storySong;
+extern ResultData storyTotal;
+extern ResultData lastResult;
+extern int playSong;

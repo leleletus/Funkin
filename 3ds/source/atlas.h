@@ -37,3 +37,6 @@ int atlasFind(const Atlas *a, const char *anim);
 void atlasDrawFrame(const Atlas *a, int frame, float x, float y, float depth, float alpha);
 // Draws frame `frame` stretched to (w, h) from its top-left corner.
 void atlasDrawStretched(const Atlas *a, int frame, float x, float y, float w, float h, float depth, float alpha);
+void atlasDrawFrameScaled(const Atlas *a, int frame, float x, float y, float depth, float alpha, float scale);
+// Position and size of an animation's first frame (relative to its origin).
+bool atlasAnimBounds(const Atlas *a, int anim, float *left, float *top, float *w, float *h);

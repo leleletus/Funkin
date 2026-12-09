@@ -1,0 +1,726 @@
+// Gameplay: the game's charts, audio and scoring rules (funkin.play.PlayState, funkin.play.scoring.Scoring).
+#include "play.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "chart.h"
+
+#define MAX_PROPS 16
+
+// Gameplay constants from the game (funkin.util.Constants, funkin.play.scoring.Scoring).
+#define HIT_WINDOW 160.0f
+#define PIXELS_PER_MS (0.45f * TOP_W / 1280.0f) // 0.45 px/ms at 1280x720
+#define HEALTH_MAX 2.0f
+#define SCORE_HOLD_PER_SEC 250.0f
+#define HEALTH_HOLD_PER_SEC (0.06f * HEALTH_MAX)
+#define HEALTH_MISS (-0.04f * HEALTH_MAX)
+#define STRUM_Y 25.0f
+
+static const char *DIR_NAMES[4] = {"Left", "Down", "Up", "Right"};
+static const char *SING[4] = {"singLEFT", "singDOWN", "singUP", "singRIGHT"};
+static const u32 LANE_KEYS[4] = {KEY_DLEFT | KEY_Y, KEY_DDOWN | KEY_B, KEY_DUP | KEY_X, KEY_DRIGHT | KEY_A};
+static const char *RATINGS[4] = {"sick", "good", "bad", "shit"};
+static const float HEALTH_BONUS[4] = {0.015f * HEALTH_MAX, 0.0075f * HEALTH_MAX, 0.0f, -0.01f * HEALTH_MAX};
+
+typedef struct
+{
+  Atlas atlas;
+  bool loaded;
+  float x, y, camOffX, camOffY;
+  int z, anim, frame, idleHeight;
+  float animMs, singUntil;
+  bool danceRight, singing;
+  int idle, danceL, danceR, sing[4], miss[4];
+} Character;
+
+typedef struct
+{
+  int frame, x, y, z;
+  float scrollX, scrollY;
+} Prop;
+
+static Atlas hud, stageAtlas;
+static Chart chart;
+static Prop props[MAX_PROPS];
+static int propCount;
+static Character chars[3]; // 0 player, 1 opponent, 2 girlfriend
+static float camX, camY, camTargetX, camTargetY;
+static PlayStats st;
+static bool hasVoices;
+static float strumConfirm[8];
+static bool strumPressed[4];
+static struct
+{
+  const char *rating;
+  int combo;
+  float age;
+} popup;
+static u32 nextNote, nextEvent;
+static int lastBeat, lastCountdown;
+static double lastAudioPos;
+static u64 lastAudioTick, startTick;
+static SongInfo *song;
+static int songIndex, diff;
+
+const PlayStats *playStats(void)
+{
+  return &st;
+}
+
+// ------------------------------------------------------------------ characters
+
+static void charPlay(Character *c, int anim)
+{
+  if (anim < 0) return;
+  c->anim = anim;
+  c->animMs = 0;
+}
+
+static bool charLoad(Character *c, const char *id)
+{
+  char name[48];
+  snprintf(name, sizeof(name), "char-%s", id);
+  memset(c, 0, sizeof(*c));
+  if (!atlasLoad(&c->atlas, DATA "/gfx", name)) return false;
+  c->loaded = true;
+  c->idle = atlasFind(&c->atlas, "idle");
+  c->danceL = atlasFind(&c->atlas, "danceLeft");
+  c->danceR = atlasFind(&c->atlas, "danceRight");
+  for (int i = 0; i < 4; i++)
+  {
+    char miss[24];
+    c->sing[i] = atlasFind(&c->atlas, SING[i]);
+    snprintf(miss, sizeof(miss), "%smiss", SING[i]);
+    c->miss[i] = atlasFind(&c->atlas, miss);
+  }
+  int first = c->idle >= 0 ? c->idle : c->danceL;
+  c->anim = -1;
+  charPlay(c, first);
+  if (first >= 0) c->idleHeight = c->atlas.frames[c->atlas.anims[first].frames[0]].sub.height;
+  return true;
+}
+
+static void charDance(Character *c)
+{
+  if (!c->loaded || c->singing) return;
+  if (c->danceL >= 0 && c->danceR >= 0)
+  {
+    c->danceRight = !c->danceRight;
+    charPlay(c, c->danceRight ? c->danceR : c->danceL);
+  }
+  else
+    charPlay(c, c->idle);
+}
+
+static float stepMs(void)
+{
+  return 15000.0f / chartBpmAt(&chart, st.songPos);
+}
+
+static void charSing(Character *c, int dir, bool miss)
+{
+  if (!c->loaded) return;
+  int a = miss ? c->miss[dir] : c->sing[dir];
+  if (a < 0) a = c->sing[dir];
+  charPlay(c, a);
+  c->singing = true;
+  c->singUntil = st.songPos + stepMs() * (c->atlas.singQuarterSteps / 4.0f);
+}
+
+static void charUpdate(Character *c, float dt)
+{
+  if (!c->loaded || c->anim < 0) return;
+  AtlasAnim *an = &c->atlas.anims[c->anim];
+  c->animMs += dt;
+  int f = (int)(c->animMs * an->fps / 1000.0f);
+  c->frame = an->loop ? f % an->count : (f < an->count ? f : an->count - 1);
+  if (c->singing && st.songPos > c->singUntil)
+  {
+    c->singing = false;
+    charDance(c);
+  }
+}
+
+static void charDraw(Character *c, float depth)
+{
+  if (!c->loaded || c->anim < 0) return;
+  AtlasAnim *an = &c->atlas.anims[c->anim];
+  float x = c->x - camX + TOP_W / 2 - c->atlas.originX - an->offX;
+  float y = c->y - camY + TOP_H / 2 - c->atlas.originY - an->offY;
+  atlasDrawFrame(&c->atlas, an->frames[c->frame], x, y, depth, 1.0f);
+}
+
+static void charFocus(int who)
+{
+  Character *c = &chars[who];
+  if (!c->loaded) c = &chars[1];
+  if (!c->loaded) return;
+  camTargetX = c->x + c->atlas.camX + c->camOffX;
+  camTargetY = c->y - c->idleHeight / 2.0f + c->atlas.camY + c->camOffY;
+}
+
+// ------------------------------------------------------------------ loading
+
+void playExit(void)
+{
+  audioClose(0);
+  audioClose(1);
+  chartFree(&chart);
+  atlasFree(&stageAtlas);
+  atlasFree(&hud);
+  for (int i = 0; i < 3; i++)
+    if (chars[i].loaded) atlasFree(&chars[i].atlas);
+  memset(chars, 0, sizeof(chars));
+  propCount = 0;
+}
+
+static int cmpProp(const void *a, const void *b)
+{
+  return ((const Prop *)a)->z - ((const Prop *)b)->z;
+}
+
+static void resetSong(void)
+{
+  for (u32 i = 0; i < chart.noteCount; i++)
+  {
+    chart.notes[i].hit = chart.notes[i].missed = 0;
+    chart.notes[i].held = 0;
+  }
+  int keepLoad = st.loadMs;
+  u32 keepTex = st.textureKB;
+  memset(&st, 0, sizeof(st));
+  st.loadMs = keepLoad;
+  st.textureKB = keepTex;
+  memset(strumConfirm, 0, sizeof(strumConfirm));
+  memset(&popup, 0, sizeof(popup));
+  st.health = HEALTH_MAX / 2;
+  nextNote = nextEvent = 0;
+  lastBeat = -1;
+  lastCountdown = 99;
+  charFocus(1);
+  camX = camTargetX;
+  camY = camTargetY;
+  st.songPos = -60000.0f / chartBpmAt(&chart, 0) * 5;
+  startTick = svcGetSystemTick();
+  lastAudioPos = -1;
+  for (int i = 0; i < 3; i++)
+    if (chars[i].loaded) charDance(&chars[i]);
+}
+
+bool playEnter(int index, int d)
+{
+  u64 t0 = svcGetSystemTick();
+  playExit();
+  songIndex = index;
+  diff = d;
+  song = &songs[index];
+  char path[160];
+  snprintf(path, sizeof(path), DATA "/songs/%s/%s.chart", song->id, diffName(diff));
+  if (!chartLoad(&chart, path)) return false;
+  atlasLoad(&hud, DATA "/gfx", "hud");
+  char name[48];
+  snprintf(name, sizeof(name), "stage-%s", song->stage);
+  atlasLoad(&stageAtlas, DATA "/gfx", name);
+  charLoad(&chars[0], song->player);
+  charLoad(&chars[1], song->opponent);
+  if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
+
+  snprintf(path, sizeof(path), DATA "/gfx/stage-%s.txt", song->stage);
+  FILE *f = fopen(path, "r");
+  char line[128];
+  while (f && fgets(line, sizeof(line), f))
+  {
+    char who[24];
+    float a, b, c, e2;
+    int z, fid, px, py;
+    if (sscanf(line, "prop|%d|%d|%d|%f|%f|%d", &fid, &px, &py, &c, &e2, &z) == 6 && propCount < MAX_PROPS)
+    {
+      Prop *p = &props[propCount++];
+      p->frame = fid;
+      p->x = px;
+      p->y = py;
+      p->scrollX = c;
+      p->scrollY = e2;
+      p->z = z;
+    }
+    else if (sscanf(line, "char|%23[^|]|%f|%f|%f|%f|%d", who, &a, &b, &c, &e2, &z) == 6)
+    {
+      int idx = strcmp(who, "bf") == 0 ? 0 : strcmp(who, "dad") == 0 ? 1 : 2;
+      // Girlfriend as the opponent (Tutorial) stands where she always does.
+      if (idx == 2 && !chars[2].loaded) idx = 1;
+      else if (idx == 1 && !chars[2].loaded) continue;
+      chars[idx].x = a;
+      chars[idx].y = b;
+      chars[idx].camOffX = c;
+      chars[idx].camOffY = e2;
+      chars[idx].z = z;
+    }
+  }
+  if (f) fclose(f);
+  qsort(props, propCount, sizeof(Prop), cmpProp);
+
+  snprintf(path, sizeof(path), DATA "/songs/%s/music.ogg", song->id);
+  if (!audioOpen(0, path)) return false;
+  snprintf(path, sizeof(path), DATA "/songs/%s/voices.ogg", song->id);
+  hasVoices = audioOpen(1, path);
+
+  resetSong();
+  st.loadMs = (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC;
+  st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes) / 1024;
+  logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diffName(diff), st.loadMs,
+          (unsigned long)st.textureKB, (unsigned long)linearFreeKB());
+  return true;
+}
+
+// ------------------------------------------------------------------ scoring (PBOT1)
+
+static int scoreNote(float ms)
+{
+  float a = fabsf(ms);
+  if (a > 160.0f) return -100;
+  if (a < 5.0f) return 500;
+  float factor = 1.0f - 1.0f / (1.0f + expf(-0.080f * (a - 54.99f)));
+  return (int)(500.0f * factor + 9.0f);
+}
+
+static int judgeNote(float ms)
+{
+  float a = fabsf(ms);
+  return a <= 45.0f ? 0 : a <= 90.0f ? 1 : a <= 135.0f ? 2 : 3; // sick, good, bad, shit
+}
+
+static void addHealth(float h)
+{
+  st.health += h;
+  if (st.health > HEALTH_MAX) st.health = HEALTH_MAX;
+  if (st.health <= 0)
+  {
+    st.health = 0;
+    st.dead = true;
+    audioPause(true);
+  }
+}
+
+static void missNote(int dir)
+{
+  st.misses++;
+  st.combo = 0;
+  st.score -= 100;
+  addHealth(HEALTH_MISS);
+  if (hasVoices) audioSetVolume(1, 0.0f);
+  sfxPlay(sfxMiss[rand() % 3], 0.5f);
+  charSing(&chars[0], dir, true);
+}
+
+static void pressLane(int lane)
+{
+  Note *best = NULL;
+  for (u32 i = nextNote; i < chart.noteCount; i++)
+  {
+    Note *n = &chart.notes[i];
+    if (n->time > st.songPos + HIT_WINDOW) break;
+    if (n->lane != lane || n->hit || n->missed) continue;
+    if (fabsf(n->time - st.songPos) <= HIT_WINDOW)
+    {
+      best = n;
+      break;
+    }
+  }
+  if (!best) return; // ghost tapping: no penalty, like the game's default
+  float d = best->time - st.songPos;
+  int j = judgeNote(d);
+  best->hit = 1;
+  st.score += scoreNote(d);
+  st.counts[j]++;
+  st.notesHit++;
+  st.combo++;
+  if (st.combo > st.maxCombo) st.maxCombo = st.combo;
+  addHealth(HEALTH_BONUS[j]);
+  popup.rating = RATINGS[j];
+  popup.combo = st.combo;
+  popup.age = 0;
+  strumConfirm[lane] = best->length > 0 ? best->length + 120 : 150;
+  if (hasVoices) audioSetVolume(1, 1.0f);
+  charSing(&chars[0], lane, false);
+}
+
+// ------------------------------------------------------------------ update
+
+static void fillResult(ResultData *r)
+{
+  memset(r, 0, sizeof(*r));
+  r->score = st.score;
+  r->misses = st.misses;
+  r->sick = st.counts[0];
+  r->good = st.counts[1];
+  r->bad = st.counts[2];
+  r->shit = st.counts[3];
+  r->maxCombo = st.maxCombo;
+  r->totalNotes = st.notesHit + st.misses;
+  r->cleared = st.finished && !st.dead;
+}
+
+static void addResult(ResultData *total, const ResultData *r)
+{
+  total->score += r->score;
+  total->misses += r->misses;
+  total->sick += r->sick;
+  total->good += r->good;
+  total->bad += r->bad;
+  total->shit += r->shit;
+  total->totalNotes += r->totalNotes;
+  if (r->maxCombo > total->maxCombo) total->maxCombo = r->maxCombo;
+  total->cleared = r->cleared;
+}
+
+static Scene finishSong(void)
+{
+  ResultData r;
+  fillResult(&r);
+  if (!botplay) scoreSubmit(song->id, diff, r.score);
+  if (storyWeek >= 0)
+  {
+    addResult(&storyTotal, &r);
+    WeekInfo *w = &weeks[storyWeek];
+    if (++storySong < w->songCount)
+    {
+      int next = findSong(w->songs[storySong]);
+      if (next >= 0 && playEnter(next, diff)) return SCENE_PLAY;
+    }
+    char key[40];
+    snprintf(key, sizeof(key), "week:%s", w->id);
+    if (!botplay) scoreSubmit(key, diff, storyTotal.score);
+    lastResult = storyTotal;
+  }
+  else
+    lastResult = r;
+  return SCENE_RESULTS;
+}
+
+Scene playUpdate(float dt, u32 down, u32 held)
+{
+  if (st.dead)
+  {
+    if (down & KEY_A)
+    {
+      resetSong();
+      audioClose(0);
+      audioClose(1);
+      char path[160];
+      snprintf(path, sizeof(path), DATA "/songs/%s/music.ogg", song->id);
+      audioOpen(0, path);
+      snprintf(path, sizeof(path), DATA "/songs/%s/voices.ogg", song->id);
+      hasVoices = audioOpen(1, path);
+    }
+    if (down & KEY_B) return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
+    return SCENE_PLAY;
+  }
+  if (st.finished) return finishSong();
+  if (down & KEY_START)
+  {
+    st.paused = !st.paused;
+    if (st.started) audioPause(st.paused);
+  }
+  if (st.paused)
+  {
+    if (down & KEY_A)
+    {
+      st.paused = false;
+      if (st.started) audioPause(false);
+    }
+    if (down & KEY_B) return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
+    return SCENE_PLAY;
+  }
+
+  // Song clock: system timer during the countdown, then the audio position (smoothed between NDSP updates).
+  float crochet = 60000.0f / chartBpmAt(&chart, 0);
+  if (!st.started)
+  {
+    st.songPos = -crochet * 5 + (svcGetSystemTick() - startTick) / (double)CPU_TICKS_PER_MSEC;
+    int beatsLeft = (int)ceilf(-st.songPos / crochet);
+    if (beatsLeft != lastCountdown && beatsLeft >= 1 && beatsLeft <= 4)
+    {
+      lastCountdown = beatsLeft;
+      sfxPlay(sfxIntro[4 - beatsLeft], 0.6f);
+    }
+    if (st.songPos >= 0)
+    {
+      audioPlay();
+      st.started = true;
+      st.songPos = 0;
+    }
+  }
+  else
+  {
+    double ap = audioPositionMs();
+    u64 now = svcGetSystemTick();
+    if (ap != lastAudioPos)
+    {
+      lastAudioPos = ap;
+      lastAudioTick = now;
+      st.songPos = ap;
+    }
+    else
+    {
+      double extra = (now - lastAudioTick) / (double)CPU_TICKS_PER_MSEC;
+      st.songPos = ap + (extra < 60 ? extra : 60);
+    }
+    if (audioFinished()) st.finished = true;
+  }
+
+  int beat = (int)floorf(chartBeatAt(&chart, (float)st.songPos));
+  if (beat != lastBeat && st.songPos >= -crochet * 4)
+  {
+    lastBeat = beat;
+    for (int i = 0; i < 3; i++)
+    {
+      int every = chars[i].atlas.danceQuarterBeats / 4;
+      if (every < 1) every = 1;
+      if (beat % every == 0) charDance(&chars[i]);
+    }
+  }
+  while (nextEvent < chart.eventCount && chart.events[nextEvent].time <= st.songPos)
+  {
+    int t = chart.events[nextEvent++].target;
+    charFocus(t == 0 ? 0 : t == 1 ? 1 : 2);
+  }
+
+  for (int l = 0; l < 4; l++)
+  {
+    strumPressed[l] = (held & LANE_KEYS[l]) != 0;
+    if (down & LANE_KEYS[l]) pressLane(l);
+  }
+
+  // Notes: the opponent hits its own, the player's pass the window and miss, holds add score and health.
+  for (u32 i = nextNote; i < chart.noteCount; i++)
+  {
+    Note *n = &chart.notes[i];
+    if (n->time > st.songPos + 2000) break;
+    int lane = n->lane & 3;
+    if (n->lane >= 4)
+    {
+      if (!n->hit && n->time <= st.songPos)
+      {
+        n->hit = 1;
+        strumConfirm[4 + lane] = n->length > 0 ? n->length + 120 : 150;
+        charSing(&chars[1], lane, false);
+      }
+      if (n->hit && n->length > 0 && st.songPos < n->time + n->length) chars[1].singUntil = st.songPos + stepMs() * 2;
+    }
+    else if (botplay && !n->hit && !n->missed && st.songPos >= n->time)
+      pressLane(lane);
+    else if (!n->hit && !n->missed && st.songPos > n->time + HIT_WINDOW)
+    {
+      n->missed = 1;
+      missNote(lane);
+    }
+    else if (n->hit && n->length > 0 && n->held >= 0)
+    {
+      float end = n->time + n->length;
+      if (st.songPos < end)
+      {
+        if ((held & LANE_KEYS[lane]) || botplay)
+        {
+          float d = dt < end - st.songPos ? dt : end - st.songPos;
+          n->held += d;
+          st.score += (int)(SCORE_HOLD_PER_SEC * d / 1000.0f + 0.5f);
+          addHealth(HEALTH_HOLD_PER_SEC * d / 1000.0f);
+          chars[0].singUntil = st.songPos + stepMs() * 2;
+          strumConfirm[lane] = end - st.songPos + 60;
+        }
+        else if (st.songPos > n->time + HIT_WINDOW)
+          n->held = -1; // dropped
+      }
+    }
+  }
+  while (nextNote < chart.noteCount)
+  {
+    Note *n = &chart.notes[nextNote];
+    if (!((n->hit || n->missed) && st.songPos > n->time + n->length + HIT_WINDOW)) break;
+    nextNote++;
+  }
+  if (chart.noteCount && nextNote >= chart.noteCount && st.songPos > chart.notes[chart.noteCount - 1].time + 3000) st.finished = true;
+
+  for (int i = 0; i < 8; i++)
+    strumConfirm[i] = strumConfirm[i] > dt ? strumConfirm[i] - dt : 0;
+  popup.age += dt;
+  for (int i = 0; i < 3; i++)
+    charUpdate(&chars[i], dt);
+  float k = 1.0f - powf(0.04f, dt / 1000.0f);
+  camX += (camTargetX - camX) * k;
+  camY += (camTargetY - camY) * k;
+  if (down & KEY_SELECT) st.finished = true; // skip to the results (testing)
+  return SCENE_PLAY;
+}
+
+// ------------------------------------------------------------------ drawing
+
+static int hudFrame(const char *name, int frameIdx)
+{
+  int a = atlasFind(&hud, name);
+  if (a < 0) return -1;
+  AtlasAnim *an = &hud.anims[a];
+  return an->frames[frameIdx < an->count ? frameIdx : an->count - 1];
+}
+
+static float strumX(int lane8)
+{
+  // Opponent strumline at x 48, the player's at width / 2 + 48 (1280 px wide), lanes 112 px apart.
+  float base = lane8 >= 4 ? 48.0f : 640.0f + 48.0f;
+  return (base + (lane8 & 3) * 112.0f + 52.0f) * (TOP_W / 1280.0f);
+}
+
+static void drawStrums(void)
+{
+  for (int lane8 = 0; lane8 < 8; lane8++)
+  {
+    int l = lane8 & 3;
+    char name[16];
+    int f;
+    if (strumConfirm[lane8] > 0)
+    {
+      snprintf(name, sizeof(name), "confirm%s", DIR_NAMES[l]);
+      f = hudFrame(name, (int)((150 - fminf(strumConfirm[lane8], 150)) / 40));
+    }
+    else
+    {
+      snprintf(name, sizeof(name), "%s%s", lane8 < 4 && strumPressed[l] ? "press" : "static", DIR_NAMES[l]);
+      f = hudFrame(name, 0);
+    }
+    atlasDrawFrame(&hud, f, strumX(lane8), STRUM_Y, 0.5f, 1.0f);
+  }
+}
+
+static void drawNotes(void)
+{
+  float speed = chart.scrollSpeed * PIXELS_PER_MS;
+  for (u32 i = nextNote; i < chart.noteCount; i++)
+  {
+    Note *n = &chart.notes[i];
+    float y = STRUM_Y + (n->time - st.songPos) * speed;
+    if (y > TOP_H + 40) break;
+    int l = n->lane & 3;
+    float x = strumX(n->lane < 4 ? l : l + 4);
+    if (n->length > 0 && n->held >= 0)
+    {
+      // Hold trail from the strum (once hit) or the note down to its end, then the end cap.
+      float topY = n->hit ? STRUM_Y : y;
+      float bottomY = STRUM_Y + (n->time + n->length - st.songPos) * speed;
+      char name[16];
+      snprintf(name, sizeof(name), "end%s", DIR_NAMES[l]);
+      int endF = hudFrame(name, 0);
+      snprintf(name, sizeof(name), "hold%s", DIR_NAMES[l]);
+      int holdF = hudFrame(name, 0);
+      float endH = endF >= 0 ? hud.frames[endF].sub.height : 0;
+      float w = holdF >= 0 ? hud.frames[holdF].sub.width : 0;
+      float bodyEnd = bottomY - endH;
+      if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.45f, 0.6f);
+      if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.45f, 0.6f);
+    }
+    if (n->hit || n->missed || y < -40) continue;
+    char name[16];
+    snprintf(name, sizeof(name), "note%s", DIR_NAMES[l]);
+    atlasDrawFrame(&hud, hudFrame(name, 0), x, y, 0.55f, 1.0f);
+  }
+}
+
+static void drawHealth(void)
+{
+  float cx = TOP_W / 2.0f, cy = 216.0f;
+  int bar = hudFrame("healthBar", 0);
+  atlasDrawFrame(&hud, bar, cx, cy, 0.6f, 1.0f);
+  float w = bar >= 0 ? hud.frames[bar].sub.width - 4 : 196, h = bar >= 0 ? hud.frames[bar].sub.height - 3 : 4;
+  float split = cx - w / 2 + w * (1.0f - st.health / HEALTH_MAX);
+  C2D_DrawRectSolid(cx - w / 2, cy - h / 2, 0.61f, split - (cx - w / 2), h, C2D_Color32(0xFF, 0x00, 0x00, 0xFF));
+  C2D_DrawRectSolid(split, cy - h / 2, 0.61f, cx + w / 2 - split, h, C2D_Color32(0x66, 0xFF, 0x33, 0xFF));
+  char icon[32];
+  bool losing = st.health < 0.4f, winning = st.health > 1.6f;
+  snprintf(icon, sizeof(icon), "icon-%s", song->player);
+  int pi = hudFrame(icon, losing ? 1 : 0);
+  snprintf(icon, sizeof(icon), "icon-%s", song->opponent);
+  int oi = hudFrame(icon, winning ? 1 : 0);
+  atlasDrawFrame(&hud, oi, split - 13, cy, 0.62f, 1.0f);
+  atlasDrawFrame(&hud, pi, split + 13, cy, 0.62f, 1.0f);
+  char line[64];
+  snprintf(line, sizeof(line), "Score: %d", st.score);
+  text(line, cx, 226, 0.42f, C2D_Color32(255, 255, 255, 255), C2D_AlignCenter);
+}
+
+static void drawPopup(void)
+{
+  if (!popup.rating || popup.age > 600) return;
+  float alpha = popup.age < 400 ? 1.0f : 1.0f - (popup.age - 400) / 200.0f;
+  float rise = popup.age * 0.02f;
+  atlasDrawFrame(&hud, hudFrame(popup.rating, 0), 200, 120 - rise, 0.7f, alpha);
+  if (popup.combo >= 10)
+  {
+    char digits[12];
+    int n = snprintf(digits, sizeof(digits), "%03d", popup.combo);
+    for (int i = 0; i < n; i++)
+    {
+      char name[8] = "num0";
+      name[3] = digits[i];
+      atlasDrawFrame(&hud, hudFrame(name, 0), 186 + i * 13, 142 - rise, 0.7f, alpha);
+    }
+  }
+}
+
+void playDraw(void)
+{
+  C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+  C2D_SceneBegin(top);
+  int order[3] = {2, 1, 0};
+  for (int a = 0; a < 3; a++)
+    for (int b = a + 1; b < 3; b++)
+      if (chars[order[b]].z < chars[order[a]].z)
+      {
+        int t = order[a];
+        order[a] = order[b];
+        order[b] = t;
+      }
+  float depth = 0.1f;
+  int ci = 0;
+  for (int p = 0; p <= propCount; p++)
+  {
+    int z = p < propCount ? props[p].z : 1 << 30;
+    while (ci < 3 && chars[order[ci]].z <= z)
+    {
+      charDraw(&chars[order[ci++]], depth);
+      depth += 0.01f;
+    }
+    if (p == propCount) break;
+    Prop *pr = &props[p];
+    atlasDrawFrame(&stageAtlas, pr->frame, pr->x - camX * pr->scrollX + TOP_W / 2, pr->y - camY * pr->scrollY + TOP_H / 2, depth, 1.0f);
+    depth += 0.01f;
+  }
+  drawStrums();
+  drawNotes();
+  drawPopup();
+  drawHealth();
+  u32 white = C2D_Color32(255, 255, 255, 255);
+  if (!st.started && !st.dead)
+  {
+    // Countdown images: ready, set, go on the last three beats, fading like the game's.
+    float crochet = 60000.0f / chartBpmAt(&chart, 0);
+    int beatsLeft = (int)ceilf(-st.songPos / crochet);
+    static const char *img[3] = {"go", "set", "ready"};
+    if (beatsLeft >= 1 && beatsLeft <= 3)
+    {
+      float into = fmodf((float)st.songPos + crochet * 10, crochet) / crochet;
+      atlasDrawFrame(&hud, hudFrame(img[beatsLeft - 1], 0), 200, 110, 0.8f, 1.0f - into);
+    }
+  }
+  if (st.paused)
+  {
+    C2D_DrawRectSolid(0, 0, 0.85f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 150));
+    text("PAUSED\nA: resume   B: exit", 200, 90, 0.8f, white, C2D_AlignCenter);
+  }
+  if (st.dead)
+  {
+    C2D_DrawRectSolid(0, 0, 0.85f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 170));
+    text("GAME OVER\nA: retry   B: exit", 200, 90, 0.8f, C2D_Color32(255, 80, 80, 255), C2D_AlignCenter);
+  }
+}

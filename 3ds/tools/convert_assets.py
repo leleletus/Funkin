@@ -41,6 +41,8 @@ TEX3DS = os.path.join(DEVKITPRO, 'tools', 'bin', 'tex3ds')
 
 SCREEN_SCALE = 400 / 1280  # game world pixels -> 3DS top screen pixels (same horizontal view as the game)
 PAGE_MAX = 1024           # largest texture the 3DS GPU takes
+BPP = {'rgba8': 32, 'rgba4': 16, 'rgb565': 16, 'etc1a4': 8, 'etc1': 4}
+ART_FORMAT = 'etc1a4'     # characters and stages: 8 bits per pixel, a quarter of RGBA8
 DEFAULT_SONGS = ['tutorial', 'bopeebo', 'fresh', 'dadbattle']
 DIFFS = ['easy', 'normal', 'hard']
 DIRS = ['Left', 'Down', 'Up', 'Right']
@@ -81,23 +83,38 @@ class AtlasBuilder:
     def add_anim(self, name, ids, fps=24, loop=False, offset=(0, 0)):
         self.anims.append((name, ids, fps, loop, int(round(offset[0])), int(round(offset[1]))))
 
-    def _pack(self):
-        order = sorted(range(len(self.frames)), key=lambda i: -self.frames[i][0].height)
+    def _pack_width(self, width):
+        order = sorted(range(len(self.frames)), key=lambda i: (-self.frames[i][0].height, -self.frames[i][0].width))
         pages, place = [], {}
         for i in order:
             w, h = self.frames[i][0].size
             w, h = w + 2, h + 2  # 1px padding so linear filtering does not bleed
-            if w > PAGE_MAX or h > PAGE_MAX:
-                raise SystemExit(f'[convert] {self.name}: frame {i} is {w}x{h}, larger than a texture page')
+            if w > width or h > PAGE_MAX:
+                return None, None
             for p, page in enumerate(pages):
                 spot = page.fit(w, h)
                 if spot:
                     place[i] = (p,) + spot
                     break
             else:
-                pages.append(_Shelf())
+                pages.append(_Shelf(width))
                 place[i] = (len(pages) - 1,) + pages[-1].fit(w, h)
         return pages, place
+
+    def _pack(self):
+        # Every page is padded to powers of two on the GPU, so try several page widths and keep the layout that
+        # wastes the least texture memory.
+        best = None
+        for width in (128, 256, 512, 1024):
+            pages, place = self._pack_width(width)
+            if pages is None:
+                continue
+            area = sum(_pot(pg.width) * _pot(pg.height) for pg in pages)
+            if best is None or area < best[0]:
+                best = (area, pages, place)
+        if best is None:
+            raise SystemExit(f'[convert] {self.name}: a frame is larger than a texture page')
+        return best[1], best[2]
 
     def write(self, out_dir):
         pages, place = self._pack()
@@ -134,18 +151,19 @@ class AtlasBuilder:
             f.write(blob)
         px = sum(w * h for w, h in sizes)
         print(f'[convert] {self.name}: {len(self.frames)} frames, {len(self.anims)} anims, {len(pages)} page(s) {sizes}, '
-              f'{px * (4 if self.fmt == "rgba8" else 2) // 1024} KB of texture')
+              f'{px * BPP[self.fmt] // 8 // 1024} KB of texture')
 
 
 class _Shelf:
-    def __init__(self):
+    def __init__(self, limit=PAGE_MAX):
+        self.limit = limit
         self.shelves = []  # [y, height, x]
         self.width = 0
         self.height = 0
 
     def fit(self, w, h):
         for s in self.shelves:
-            if h <= s[1] and s[2] + w <= PAGE_MAX:
+            if h <= s[1] and s[2] + w <= self.limit:
                 x = s[2]
                 s[2] += w
                 self.width = max(self.width, s[2])
@@ -196,7 +214,7 @@ def bake_character(char_id, zoom, out_dir):
     data = json.load(open(path, encoding='utf-8'))
     scale = SCREEN_SCALE * zoom * float(data.get('scale', 1.0))
     flip = bool(data.get('flipX', False))
-    atl = AtlasBuilder('char-' + char_id)
+    atl = AtlasBuilder('char-' + char_id, fmt=ART_FORMAT)
     render = data.get('renderType', 'sparrow')
     main_ref = data.get('assetPath', '')
     sources = {}
@@ -268,7 +286,7 @@ def bake_stage(stage_id, out_dir):
     data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'stages', stage_id + '.json'), encoding='utf-8'))
     zoom = float(data.get('cameraZoom', 1.0))
     s = SCREEN_SCALE * zoom
-    atl = AtlasBuilder('stage-' + stage_id, fmt='rgba4')
+    atl = AtlasBuilder('stage-' + stage_id, fmt=ART_FORMAT)
     lines = []
     for prop in sorted(data.get('props', []), key=lambda p: p.get('zIndex', 0)):
         ref = prop.get('assetPath', '')
@@ -337,6 +355,7 @@ def bake_hud(out_dir):
     for n in range(10):
         img = downscale(Image.open(os.path.join(popup, f'num{n}.png')).convert('RGBA'), 0.45 * SCREEN_SCALE)
         atl.add_anim(f'num{n}', [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
+    bake_countdown(atl)
     bar = Image.open(os.path.join(ASSETS, 'shared', 'images', 'healthBar.png')).convert('RGBA')
     bar = downscale(bar, SCREEN_SCALE)
     atl.add_anim('healthBar', [atl.add_frame(bar, -bar.width // 2, -bar.height // 2)], 1)
@@ -350,6 +369,167 @@ def bake_hud(out_dir):
                              -round(half * SCREEN_SCALE) // 2, -round(img.height * SCREEN_SCALE) // 2) for k in range(2)]
         atl.add_anim(name[:-4], ids, 1)
     atl.write(out_dir)
+
+
+# ------------------------------------------------------------------ menus, sounds and weeks
+
+
+def _sparrow_anim(atl, sp, name, prefix, scale, fps=24, indices=None, half_fps=True, origin='topleft', loop=False):
+    """Adds a Sparrow animation; frames keep their position inside the animation's frame box."""
+    frames = sp.prefix(prefix)
+    if indices:
+        frames = [frames[i] for i in indices if i < len(frames)]
+    if half_fps and len(frames) > 8 and fps >= 24:
+        frames, fps = frames[::2], fps // 2
+    ids = []
+    for _, img, fx, fy in frames:
+        small = downscale(img, scale)
+        left, top = round(fx * scale), round(fy * scale)
+        if origin == 'center':
+            left, top = -small.width // 2, -small.height // 2
+        ids.append(atl.add_frame(small, left, top))
+    atl.add_anim(name, ids, fps, loop)
+    return ids
+
+
+def _image_anim(atl, name, path, scale, origin='center', size=None):
+    img = Image.open(path).convert('RGBA')
+    img = img.resize(size, Image.LANCZOS) if size else downscale(img, scale)
+    left, top = (-img.width // 2, -img.height // 2) if origin == 'center' else (0, 0)
+    atl.add_anim(name, [atl.add_frame(img, left, top)], 1)
+
+
+def bake_title(gfx):
+    s = SCREEN_SCALE
+    img = os.path.join(ASSETS, 'preload', 'images')
+    atl = AtlasBuilder('title', fmt=ART_FORMAT)
+    logo = Sparrow(os.path.join(img, 'logoBumpin.png'), os.path.join(img, 'logoBumpin.xml'))
+    _sparrow_anim(atl, logo, 'logo', 'logo bumpin', s * 0.85)
+    gf = Sparrow(os.path.join(img, 'gfDanceTitle.png'), os.path.join(img, 'gfDanceTitle.xml'))
+    _sparrow_anim(atl, gf, 'danceLeft', 'gfDance', s * 0.85, indices=[30] + list(range(0, 15)))
+    _sparrow_anim(atl, gf, 'danceRight', 'gfDance', s * 0.85, indices=list(range(15, 30)))
+    text = AnimateAtlas(os.path.join(img, 'title-screen-text'))
+    for name, label in (('pressIdle', 'Idle'), ('pressConfirm', 'Confirm')):
+        refs = text.label_frames(label)[::3]  # the "press" text pulses slowly; 8 fps is enough
+        ids = []
+        for r in refs:
+            got = text.render(r, s * 2)
+            if got:
+                im, left, top = got
+                ids.append(atl.add_frame(downscale(im, 0.5), round(left / 2), round(top / 2)))
+        atl.add_anim(name, ids, 8, True)
+    atl.write(gfx)
+
+
+MAIN_ITEMS = [('storymode', 'Story Mode'), ('freeplay', 'Freeplay'), ('credits', 'Credits')]
+
+
+def bake_mainmenu(gfx):
+    img = os.path.join(ASSETS, 'preload', 'images')
+    atl = AtlasBuilder('mainmenu', fmt=ART_FORMAT)
+    # Backgrounds sized to the top screen, slightly larger so they can scroll like the game's.
+    for name in ('menuBG', 'menuBGMagenta', 'menuDesat'):
+        _image_anim(atl, name, os.path.join(img, name + '.png'), 0, size=(440, 264))
+    for item, _ in MAIN_ITEMS:
+        sp = Sparrow(os.path.join(img, 'mainmenu', item + '.png'), os.path.join(img, 'mainmenu', item + '.xml'))
+        _sparrow_anim(atl, sp, item + 'Idle', item + ' idle', SCREEN_SCALE * 0.8, origin='center', loop=True)
+        _sparrow_anim(atl, sp, item + 'Selected', item + ' selected', SCREEN_SCALE * 0.8, origin='center', loop=True)
+    atl.write(gfx)
+
+
+def bake_story(gfx, out):
+    img = os.path.join(ASSETS, 'preload', 'images')
+    levels = os.path.join(ASSETS, 'preload', 'data', 'levels')
+    ui = AtlasBuilder('storyui', fmt='rgba4')
+    for d in DIFFS:
+        _image_anim(ui, 'diff-' + d, os.path.join(img, 'storymenu', 'difficulties', d + '.png'), SCREEN_SCALE * 0.9)
+    arrows = Sparrow(os.path.join(img, 'storymenu', 'ui', 'arrows.png'), os.path.join(img, 'storymenu', 'ui', 'arrows.xml'))
+    for f in sorted({n.rstrip('0123456789') for n, *_ in arrows.frames}):
+        _sparrow_anim(ui, arrows, f.replace(' ', ''), f, SCREEN_SCALE * 0.9, origin='center')
+    ui.write(gfx)
+    lines = []
+    order = ['tutorial', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6', 'week7', 'weekend1']
+    for wid in order:
+        path = os.path.join(levels, wid + '.json')
+        if not os.path.exists(path):
+            continue
+        lv = json.load(open(path, encoding='utf-8'))
+        atl = AtlasBuilder('week-' + wid, fmt=ART_FORMAT)
+        title = os.path.join(img, lv['titleAsset'] + '.png')
+        if os.path.exists(title):
+            _image_anim(atl, 'title', title, SCREEN_SCALE)
+        props = []
+        for k, prop in enumerate(lv.get('props', [])):
+            png = os.path.join(img, prop['assetPath'] + '.png')
+            xml = os.path.join(img, prop['assetPath'] + '.xml')
+            if not (os.path.exists(png) and os.path.exists(xml)):
+                continue
+            sp = Sparrow(png, xml)
+            sc = SCREEN_SCALE * float(prop.get('scale', 1.0))
+            for an in prop.get('animations', []):
+                _sparrow_anim(atl, sp, f'p{k}-{an["name"]}', an['prefix'], sc, int(an.get('frameRate', 24)), an.get('frameIndices'))
+            off = prop.get('offsets', [0, 0])
+            props.append(f'{k}:{round(off[0] * SCREEN_SCALE)}:{round(off[1] * SCREEN_SCALE)}')
+        atl.write(gfx)
+        bg = lv.get('background', '#F9CF51')
+        bg = bg if bg.startswith('#') else '#F9CF51'
+        lines.append('|'.join([wid, lv.get('name', wid), bg, ','.join(lv.get('songs', [])), ';'.join(props)]))
+    with open(os.path.join(out, 'weeks.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    return [song for line in lines for song in line.split('|')[3].split(',') if song]
+
+
+def bake_countdown(atl):
+    base = os.path.join(ASSETS, 'shared', 'images', 'ui', 'countdown', 'funkin')
+    for name in ('ready', 'set', 'go'):
+        p = os.path.join(base, name + '.png')
+        if os.path.exists(p):
+            _image_anim(atl, name, p, SCREEN_SCALE * 0.8)
+
+
+SOUNDS = {
+    'scrollMenu': 'preload/sounds/scrollMenu.ogg', 'confirmMenu': 'preload/sounds/confirmMenu.ogg',
+    'cancelMenu': 'preload/sounds/cancelMenu.ogg', 'missnote1': 'shared/sounds/missnote1.ogg',
+    'missnote2': 'shared/sounds/missnote2.ogg', 'missnote3': 'shared/sounds/missnote3.ogg',
+    'intro3': 'shared/sounds/gameplay/countdown/funkin/introTHREE.ogg',
+    'intro2': 'shared/sounds/gameplay/countdown/funkin/introTWO.ogg',
+    'intro1': 'shared/sounds/gameplay/countdown/funkin/introONE.ogg',
+    'introGo': 'shared/sounds/gameplay/countdown/funkin/introGO.ogg',
+}
+
+
+def bake_sounds(out):
+    """Short sounds as raw 16-bit mono PCM at 22 kHz: no decoding at all when they play."""
+    dst = os.path.join(out, 'sfx')
+    os.makedirs(dst, exist_ok=True)
+    total = 0
+    for name, rel in SOUNDS.items():
+        src = os.path.join(ASSETS, rel)
+        if not os.path.exists(src):
+            continue
+        pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-f', 's16le', '-ac', '1', '-ar', '22050', '-'],
+                             check=True, capture_output=True).stdout
+        with open(os.path.join(dst, name + '.pcm'), 'wb') as f:
+            f.write(b'SFX1' + struct.pack('<II', 22050, len(pcm) // 2) + pcm)
+        total += len(pcm)
+    music = os.path.join(out, 'music')
+    os.makedirs(music, exist_ok=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', os.path.join(ASSETS, 'preload', 'music', 'freakyMenu', 'freakyMenu.ogg'),
+                    '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2', os.path.join(music, 'freakyMenu.ogg')], check=True)
+    print(f'[convert] sounds: {len(SOUNDS)} effects, {total // 1024} KB of PCM; menu music')
+
+
+def bake_credits(out):
+    path = os.path.join(ASSETS, 'exclude', 'data', 'credits.json')
+    if not os.path.exists(path):
+        return
+    lines = []
+    for e in json.load(open(path, encoding='utf-8'))['entries']:
+        lines.append('#' + e.get('header', ''))
+        lines += [b.get('line', '') for b in e.get('body', [])]
+        lines.append('')
+    with open(os.path.join(out, 'credits.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines))
 
 
 # ------------------------------------------------------------------ songs
@@ -418,8 +598,14 @@ def main():
     gfx = os.path.join(out, 'gfx')
     os.makedirs(gfx)
     chars, stages, lines = set(), set(), []
-    for song in [s for s in args.songs.split(',') if s]:
+    week_songs = bake_story(gfx, out)
+    wanted = [x for x in args.songs.split(',') if x] if args.songs != 'weeks' else week_songs
+    for song in wanted:
         lines.append(convert_song(song, out, chars, stages))
+    bake_title(gfx)
+    bake_mainmenu(gfx)
+    bake_sounds(out)
+    bake_credits(out)
     zooms = {st: bake_stage(st, gfx) for st in sorted(stages)}
     zoom = max(zooms.values()) if zooms else 1.0
     for c in sorted(chars):
