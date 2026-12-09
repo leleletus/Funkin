@@ -104,6 +104,7 @@ typedef struct
   bool downscroll, ghostTapping;
   int noteOffset; // ms, positive = notes later
   int character;  // freeplay character: 0 Boyfriend, 1 Pico
+  bool perfInfo;  // bottom screen while playing: performance readout instead of the player view
 } Settings;
 extern Settings settings;
 void settingsLoad(void);

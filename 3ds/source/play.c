@@ -49,6 +49,7 @@ typedef struct
   int anim, animRight;      // animated props: atlas animations (animRight: dances left/right on the beat)
   float danceEvery, animMs;
   bool right;
+  bool phillyLights;        // phillyTrain.hxc: the windows change colour every 4 beats and fade
 } Prop;
 
 static Atlas hud, stageAtlas, icons;
@@ -64,6 +65,15 @@ static float bopMul = 1.0f, hudZoom = 1.0f, bopIntensity = 1.015f;
 static int zoomRate = 4;
 static float camZoom = 1.0f, zoomFrom = 1.0f, zoomTo = 1.0f, zoomStart, zoomLength;
 static float splashMs[4] = {-1, -1, -1, -1};
+// phillyTrain.hxc: lightColors, a new one every 4 beats; the windows fade during the 4 beats.
+static const u32 PHILLY_COLORS[5] = {0x31A2FD, 0x31FD8C, 0xFB33F5, 0xFBA633, 0xFD4531};
+static u32 phillyColor = 0x31A2FD;
+static float phillyMs;
+// spookyMansion.hxc: lightning at beat 4 of Spookeez, then a 10% chance per beat at least 8-24 beats apart.
+static bool spooky;
+static int lightningBeat, lightningOffset = 8;
+static float flashMs = 1000;
+static Sfx *thunder[2];
 // Game over (GameOverSubState): the stage and the other characters are freed, the player's death atlas is loaded.
 static enum { DEATH_NONE, DEATH_FALL, DEATH_LOOP, DEATH_CONFIRM } death;
 static Atlas deathAtlas;
@@ -208,6 +218,11 @@ static void charFocus(int who)
 
 void playExit(void)
 {
+  for (int i = 0; i < 2; i++)
+  {
+    sfxFree(thunder[i]);
+    thunder[i] = NULL;
+  }
   cutsceneStop();
   dialogueStop();
   if (death != DEATH_NONE) leaveDeath();
@@ -247,6 +262,9 @@ static void resetSong(void)
   bopMul = hudZoom = camZoom = zoomFrom = zoomTo = 1.0f;
   bopIntensity = 1.015f;
   zoomRate = 4;
+  lightningBeat = 0;
+  lightningOffset = 8;
+  flashMs = 1000;
   zoomLength = 0;
   for (int i = 0; i < 4; i++)
     splashMs[i] = -1;
@@ -283,6 +301,12 @@ bool playEnter(int index, const char *d)
   charLoad(&chars[1], song->opponent);
   if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
 
+  spooky = strcmp(song->stage, "spookyMansion") == 0;
+  if (spooky)
+  {
+    thunder[0] = sfxLoad(DATA "/sfx/thunder_1.pcm");
+    thunder[1] = sfxLoad(DATA "/sfx/thunder_2.pcm");
+  }
   snprintf(path, sizeof(path), DATA "/gfx/stage-%s.txt", song->stage);
   stageZoom = 1.0f;
   FILE *f = fopen(path, "r");
@@ -335,9 +359,11 @@ bool playEnter(int index, const char *d)
       Prop *p = &props[propCount++];
       memset(p, 0, sizeof(*p));
       p->anim = p->animRight = -1;
-      int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f", &a, &b);
-      p->scaleX = n == 2 ? a : 1.0f;
-      p->scaleY = n == 2 ? b : 1.0f;
+      char propName[32] = "";
+      int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f|%*d|%31[^\n]", &a, &b, propName);
+      p->scaleX = n >= 2 ? a : 1.0f;
+      p->scaleY = n >= 2 ? b : 1.0f;
+      p->phillyLights = strncmp(song->stage, "phillyTrain", 11) == 0 && strcmp(propName, "lights") == 0;
       p->frame = fid;
       p->x = px;
       p->y = py;
@@ -777,6 +803,20 @@ Scene playUpdate(float dt, u32 down, u32 held)
       if (every < 1) every = 1;
       if (beat % every == 0) charDance(&chars[i]);
     }
+    if (beat % 4 == 0)
+    {
+      phillyColor = PHILLY_COLORS[rand() % 5];
+      phillyMs = 0;
+    }
+    if (spooky && st.songPos >= 0 && ((beat == 4 && strcmp(song->base, "spookeez") == 0) || (rand() % 10 == 0 && beat > lightningBeat + lightningOffset)))
+    {
+      sfxPlay(thunder[rand() % 2], 1.0f);
+      flashMs = 0;
+      lightningBeat = beat;
+      lightningOffset = 8 + rand() % 17;
+      charPlayEvent(&chars[0], "scared");
+      charPlayEvent(&chars[2], "scared");
+    }
     if (zoomRate > 0 && beat % zoomRate == 0 && hudZoom < 1.35f && st.songPos >= 0)
     {
       bopMul = bopIntensity;
@@ -886,6 +926,8 @@ Scene playUpdate(float dt, u32 down, u32 held)
     charUpdate(&chars[i], dt);
   for (int i = 0; i < propCount; i++)
     props[i].animMs += dt;
+  phillyMs += dt;
+  flashMs += dt;
   float decay = powf(0.95f, dt * 60.0f / 1000.0f);
   bopMul = 1.0f + (bopMul - 1.0f) * decay;
   hudZoom = 1.0f + (hudZoom - 1.0f) * decay;
@@ -1124,10 +1166,22 @@ void playDraw(void)
     }
     else if (pr->frame < 0)
       C2D_DrawRectSolid(px, py, depth, pr->w, pr->h, pr->color);
+    else if (pr->phillyLights)
+    {
+      // The window lights take the current colour and fade over 4 beats (the game's lightShader).
+      float fade = 1.0f - phillyMs / (4 * 60000.0f / chartBpmAt(&chart, st.songPos));
+      if (fade < 0) fade = 0;
+      const AtlasFrame *fr = &stageAtlas.frames[pr->frame];
+      C2D_ImageTint tint;
+      C2D_PlainImageTint(&tint, C2D_Color32((phillyColor >> 16) & 0xFF, (phillyColor >> 8) & 0xFF, phillyColor & 0xFF, (u8)(255 * fade)), 0.6f);
+      C2D_DrawImageAt(fr->image, px + fr->left * pr->scaleX, py + fr->top * pr->scaleY, depth, &tint, pr->scaleX, pr->scaleY);
+    }
     else
       atlasDrawFrameXY(&stageAtlas, pr->frame, px, py, depth, pr->scaleX, pr->scaleY);
     depth += 0.01f;
   }
+  if (flashMs < 400)
+    C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.79f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(160 * (1 - flashMs / 400))));
   drawPopup(); // the rating popup is part of the game camera, like the game's
   // HUD camera: its own bop.
   C2D_ViewReset();
@@ -1181,4 +1235,28 @@ float playFirstPlayerNote(void)
 bool playInDialogue(void)
 {
   return cutMode == CUT_DIALOGUE;
+}
+
+// Bottom screen player view: the opponent's and the player's icons (the player's mirrored, losing/winning frames).
+void drawPlayIcons(float ox, float oy, float px, float py)
+{
+  char name[32];
+  bool losing = st.health < 0.4f, winning = st.health > 1.6f;
+  snprintf(name, sizeof(name), "icon-%s", song->opponent);
+  int oa = atlasFind(&icons, name);
+  snprintf(name, sizeof(name), "icon-%s", song->player);
+  int pa = atlasFind(&icons, name);
+  if (oa >= 0)
+  {
+    AtlasAnim *an = &icons.anims[oa];
+    atlasDrawFrameScaled(&icons, an->frames[winning && an->count > 1 ? 1 : 0], ox, oy, 0.5f, 1.0f, 1.4f);
+  }
+  if (pa >= 0)
+  {
+    // Mirrored: a negative scale draws the frame to the right of x, so x is moved back to keep it centred on px.
+    AtlasAnim *an = &icons.anims[pa];
+    int f = an->frames[losing && an->count > 1 ? 1 : 0];
+    float w = icons.frames[f].sub.width;
+    atlasDrawFrameXY(&icons, f, px - w * 1.4f, py, 0.5f, -1.4f, 1.4f);
+  }
 }

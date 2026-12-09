@@ -168,7 +168,7 @@ void animDraw(const Anim *a, float x, float y, float depth, float alpha)
 
 // ------------------------------------------------------------------ settings
 
-Settings settings = {false, true, 0, 0};
+Settings settings = {false, true, 0, 0, true};
 
 void settingsLoad(void)
 {
@@ -182,6 +182,7 @@ void settingsLoad(void)
     else if (strcmp(key, "ghostTapping") == 0) settings.ghostTapping = v;
     else if (strcmp(key, "noteOffset") == 0) settings.noteOffset = v;
     else if (strcmp(key, "character") == 0) settings.character = v;
+    else if (strcmp(key, "perfInfo") == 0) settings.perfInfo = v;
   }
   fclose(f);
 }
@@ -190,8 +191,8 @@ void settingsSave(void)
 {
   FILE *f = fopen(DATA "/settings.txt", "w");
   if (!f) return;
-  fprintf(f, "downscroll %d\nghostTapping %d\nnoteOffset %d\ncharacter %d\n", settings.downscroll, settings.ghostTapping, settings.noteOffset,
-          settings.character);
+  fprintf(f, "downscroll %d\nghostTapping %d\nnoteOffset %d\ncharacter %d\nperfInfo %d\n", settings.downscroll, settings.ghostTapping,
+          settings.noteOffset, settings.character, settings.perfInfo);
   fclose(f);
 }
 

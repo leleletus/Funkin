@@ -180,9 +180,24 @@ static void drawPlayBottom(void)
   snprintf(line, sizeof(line), "Score %d   Combo %d (max %d)\nMisses %d   Accuracy %.1f%%\nSick %d  Good %d  Bad %d  Shit %d", s->score, s->combo,
            s->maxCombo, s->misses, acc, s->counts[0], s->counts[1], s->counts[2], s->counts[3]);
   text(line, 10, 32, 0.5f, white, 0);
-  snprintf(line, sizeof(line), "Performance\n%.1f fps   CPU %.1f ms   GPU %.1f ms\nAudio decode %.1f%% of a core\nTextures %lu KB   Linear free %lu KB\nLoad %.0f ms", fps,
-           cpuMs, gpuMs, audioDecodeUsecPerSec() / 10000.0f, (unsigned long)s->textureKB, (unsigned long)linearFreeKB(), s->loadMs);
-  text(line, 10, 100, 0.45f, dim, 0);
+  if (settings.perfInfo)
+  {
+    snprintf(line, sizeof(line), "Performance\n%.1f fps   CPU %.1f ms   GPU %.1f ms\nAudio decode %.1f%% of a core\nTextures %lu KB   Linear free %lu KB\nLoad %.0f ms",
+             fps, cpuMs, gpuMs, audioDecodeUsecPerSec() / 10000.0f, (unsigned long)s->textureKB, (unsigned long)linearFreeKB(), s->loadMs);
+    text(line, 10, 100, 0.45f, dim, 0);
+  }
+  else
+  {
+    // Player view: the two characters' icons and the score, big.
+    drawPlayIcons(70, 150, 250, 150);
+    snprintf(line, sizeof(line), "%d", s->score);
+    text(line, 160, 140, 1.1f, white, C2D_AlignCenter);
+    if (s->combo >= 10)
+    {
+      snprintf(line, sizeof(line), "%d combo", s->combo);
+      text(line, 160, 176, 0.6f, C2D_Color32(255, 230, 120, 255), C2D_AlignCenter);
+    }
+  }
   text("D-pad / ABXY: notes   START: pause   SELECT: skip", 160, 222, 0.4f, dim, C2D_AlignCenter);
 }
 

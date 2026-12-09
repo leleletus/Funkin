@@ -9,7 +9,7 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
 - **Título:** el logo con su pulso y GF bailando.
 - **Menú principal:** Story Mode, Freeplay, Options y Credits, con el destello magenta.
 - **Story Mode:** las 9 semanas, con sus personajes, título, pistas y dificultad.
-- **Freeplay:** el DJ (Boyfriend o Pico) en su tarjeta, el arte de fondo y todas las dificultades de cada canción (Easy, Normal, Hard, Erect, Nightmare).
+- **Freeplay:** el DJ (Boyfriend o Pico) en su tarjeta, el arte de fondo, las cápsulas de canciones en la pantalla de abajo y todas las dificultades de cada canción (Easy, Normal, Hard, Erect, Nightmare).
 - **Selección de personaje:** Boyfriend o Pico.
 - **Opciones:** downscroll, ghost tapping y offset de notas.
 - **Créditos.**
@@ -71,7 +71,8 @@ SONGS=tutorial,bopeebo 3ds/tools/build_all.sh   # solo algunas canciones (rápid
 ```
 
 - **Resultado:** `3ds/funkin3ds.3dsx` (unos 400 KB) y `3ds/build-data/funkin3ds/` (unos 140 MB con todas las variantes).
-- **En la consola:** copiar ambos a `sdmc:/3ds/` y abrir desde el Homebrew Launcher, mejor con *title takeover* (mantener R al abrir un juego).
+- **En la consola:** `3ds/tools/build_all.sh --sd <raíz de la SD>` copia el ejecutable y los datos a `sdmc:/3ds/` (conserva las puntuaciones y las opciones). Se abre desde el Homebrew Launcher con *title takeover* (mantener R al abrir un juego); si no, el juego tiene menos memoria y lo avisa en el título.
+- **Icono:** el convertidor genera el del Homebrew Launcher (`build-data/icon.png`, la cara de Boyfriend), y el Makefile lo usa si existe.
 - **Requisitos del PC:**
   - `sudo pacman -S --needed 3ds-dev 3ds-libvorbisidec 3ds-libogg`;
   - Python 3 con Pillow;

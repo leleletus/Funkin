@@ -285,7 +285,7 @@ def bake_character(char_id, zoom, out_dir):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
         return [(downscale(img, scale, pixel), fx * scale, fy * scale) for _, img, fx, fy in fr]
 
-    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer)$')
+    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared)$')
     origin = None
     for anim in data['animations']:
         if not wanted.match(anim['name']):
@@ -466,7 +466,7 @@ def bake_stage(stage_id, out_dir):
                     continue
                 fid = atl.add_frame(piece, 0, 0)
                 lines.append(f"prop|{fid}|{round(pos[0] * s + x0 * draw[0])}|{round(pos[1] * s + y0 * draw[1])}|{scroll[0]}|{scroll[1]}|{z}"
-                             f"|{draw[0]:.4f}|{draw[1]:.4f}|{1 if pixel else 0}")
+                             f"|{draw[0]:.4f}|{draw[1]:.4f}|{1 if pixel else 0}|{prop.get('name', '')}")
     atl.meta = {'pixel': any(pr.get('isPixel') for pr in data.get('props', []))}
     for role, c in data.get('characters', {}).items():
         pos = c.get('position', [0, 0])
@@ -850,6 +850,7 @@ SOUNDS = {
     'intro2-pixel': 'shared/sounds/gameplay/countdown/pixel/introTWO.ogg',
     'intro1-pixel': 'shared/sounds/gameplay/countdown/pixel/introONE.ogg',
     'introGo-pixel': 'shared/sounds/gameplay/countdown/pixel/introGO.ogg',
+    'thunder_1': 'week2/sounds/thunder_1.ogg', 'thunder_2': 'week2/sounds/thunder_2.ogg',
 }
 
 
