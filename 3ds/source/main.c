@@ -339,6 +339,15 @@ static u32 autotestInput(Scene scene, u32 down)
     autotest = AT_NONE;
     return 0;
   }
+  if (autotest == AT_SONG && scene == SCENE_PLAY && playTrainPassing())
+  {
+    static bool trainShot;
+    if (!trainShot)
+    {
+      trainShot = true;
+      saveScreenshot("train");
+    }
+  }
   if (autotest == AT_NOTES && scene == SCENE_PLAY)
   {
     static int shots;

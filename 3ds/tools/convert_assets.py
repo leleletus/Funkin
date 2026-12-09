@@ -285,7 +285,7 @@ def bake_character(char_id, zoom, out_dir):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
         return [(downscale(img, scale, pixel), fx * scale, fy * scale) for _, img, fx, fy in fr]
 
-    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared)$')
+    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall)$')
     origin = None
     for anim in data['animations']:
         if not wanted.match(anim['name']):
@@ -851,6 +851,7 @@ SOUNDS = {
     'intro1-pixel': 'shared/sounds/gameplay/countdown/pixel/introONE.ogg',
     'introGo-pixel': 'shared/sounds/gameplay/countdown/pixel/introGO.ogg',
     'thunder_1': 'week2/sounds/thunder_1.ogg', 'thunder_2': 'week2/sounds/thunder_2.ogg',
+    'train_passes': 'week3/sounds/train_passes.ogg',
 }
 
 

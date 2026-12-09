@@ -50,6 +50,7 @@ typedef struct
   float danceEvery, animMs;
   bool right;
   bool phillyLights;        // phillyTrain.hxc: the windows change colour every 4 beats and fade
+  bool train;               // phillyTrain.hxc: the train that passes now and then
 } Prop;
 
 static Atlas hud, stageAtlas, icons;
@@ -74,6 +75,12 @@ static bool spooky;
 static int lightningBeat, lightningOffset = 8;
 static float flashMs = 1000;
 static Sfx *thunder[2];
+// phillyTrain.hxc's train, in the game's pixels (the prop is baked at x 2000): it starts on beat % 8 == 4 with a
+// 30% chance after a cooldown, moves once the sound reaches 4.7 s, 400 px per 1/24 s, for 8 cars.
+static bool trainStage, trainMoving, trainStarted, trainFinishing;
+static int trainCooldown, trainCars;
+static float trainX, trainMs, trainStepMs;
+static Sfx *trainSfx;
 // Game over (GameOverSubState): the stage and the other characters are freed, the player's death atlas is loaded.
 static enum { DEATH_NONE, DEATH_FALL, DEATH_LOOP, DEATH_CONFIRM } death;
 static Atlas deathAtlas;
@@ -223,6 +230,8 @@ void playExit(void)
     sfxFree(thunder[i]);
     thunder[i] = NULL;
   }
+  sfxFree(trainSfx);
+  trainSfx = NULL;
   cutsceneStop();
   dialogueStop();
   if (death != DEATH_NONE) leaveDeath();
@@ -264,6 +273,10 @@ static void resetSong(void)
   zoomRate = 4;
   lightningBeat = 0;
   lightningOffset = 8;
+  trainMoving = trainStarted = trainFinishing = false;
+  trainCooldown = 0;
+  trainCars = 8;
+  trainX = 2000;
   flashMs = 1000;
   zoomLength = 0;
   for (int i = 0; i < 4; i++)
@@ -301,6 +314,8 @@ bool playEnter(int index, const char *d)
   charLoad(&chars[1], song->opponent);
   if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
 
+  trainStage = strcmp(song->stage, "phillyTrain") == 0;
+  if (trainStage) trainSfx = sfxLoad(DATA "/sfx/train_passes.pcm");
   spooky = strcmp(song->stage, "spookyMansion") == 0;
   if (spooky)
   {
@@ -364,6 +379,7 @@ bool playEnter(int index, const char *d)
       p->scaleX = n >= 2 ? a : 1.0f;
       p->scaleY = n >= 2 ? b : 1.0f;
       p->phillyLights = strncmp(song->stage, "phillyTrain", 11) == 0 && strcmp(propName, "lights") == 0;
+      p->train = strcmp(song->stage, "phillyTrain") == 0 && strcmp(propName, "train") == 0;
       p->frame = fid;
       p->x = px;
       p->y = py;
@@ -814,6 +830,15 @@ Scene playUpdate(float dt, u32 down, u32 held)
       phillyColor = PHILLY_COLORS[rand() % 5];
       phillyMs = 0;
     }
+    if (trainStage && !trainMoving) trainCooldown++;
+    if (trainStage && beat % 8 == 4 && rand() % 10 < 3 && !trainMoving && trainCooldown > 8)
+    {
+      trainCooldown = -(rand() % 5);
+      trainMoving = true;
+      trainMs = trainStepMs = 0;
+      sfxPlay(trainSfx, 1.0f);
+      logLine("train passes at %.0f ms", st.songPos);
+    }
     if (spooky && st.songPos >= 0 && ((beat == 4 && strcmp(song->base, "spookeez") == 0) || (rand() % 10 == 0 && beat > lightningBeat + lightningOffset)))
     {
       sfxPlay(thunder[rand() % 2], 1.0f);
@@ -933,6 +958,34 @@ Scene playUpdate(float dt, u32 down, u32 held)
   for (int i = 0; i < propCount; i++)
     props[i].animMs += dt;
   phillyMs += dt;
+  if (trainMoving)
+  {
+    trainMs += dt;
+    if (!trainStarted && trainMs >= 4700)
+    {
+      trainStarted = true;
+      trainX = 1280 + 200; // FlxG.width + 200
+      charPlayEvent(&chars[2], "hairBlow");
+    }
+    if (trainStarted) trainStepMs += dt; // steps only once it moves (else the wait would add up to 100 steps at once)
+    for (; trainStarted && trainStepMs >= 1000.0f / 24; trainStepMs -= 1000.0f / 24)
+    {
+      trainX -= 400;
+      if (trainX < -2000 && !trainFinishing)
+      {
+        trainX = -1150;
+        if (--trainCars <= 0) trainFinishing = true;
+      }
+      if (trainX < -4000 && trainFinishing)
+      {
+        charPlayEvent(&chars[2], "hairFall");
+        trainMoving = trainStarted = trainFinishing = false;
+        trainCars = 8;
+        trainX = 2000;
+        break;
+      }
+    }
+  }
   flashMs += dt;
   float decay = powf(0.95f, dt * 60.0f / 1000.0f);
   bopMul = 1.0f + (bopMul - 1.0f) * decay;
@@ -1163,6 +1216,11 @@ void playDraw(void)
     Prop *pr = &props[p];
     // Flixel's parallax: the camera's scroll (its top-left corner) times the prop's scroll factor.
     float px = pr->x - (camX - TOP_W / 2) * pr->scrollX, py = pr->y - (camY - TOP_H / 2) * pr->scrollY;
+    if (pr->train)
+    {
+      if (!trainStarted) continue; // parked off screen until it passes
+      px += (trainX - 2000) * TOP_W / 1280.0f * stageZoom;
+    }
     if (pr->anim >= 0)
     {
       AtlasAnim *an = &stageAtlas.anims[pr->right && pr->animRight >= 0 ? pr->animRight : pr->anim];
@@ -1265,4 +1323,9 @@ void drawPlayIcons(float ox, float oy, float px, float py)
     float w = icons.frames[f].sub.width;
     atlasDrawFrameXY(&icons, f, px - w * 1.4f, py, 0.5f, -1.4f, 1.4f);
   }
+}
+
+bool playTrainPassing(void)
+{
+  return trainStarted && trainX < 900 && trainX > -1000; // on screen (autotest screenshot)
 }

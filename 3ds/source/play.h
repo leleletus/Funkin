@@ -10,6 +10,7 @@ bool playInDeath(void);
 bool playInDialogue(void);
 float playFirstPlayerNote(void); // autotests
 void drawPlayIcons(float ox, float oy, float px, float py);
+bool playTrainPassing(void); // autotests
 
 // Read by the performance screen and the autotest log.
 typedef struct
