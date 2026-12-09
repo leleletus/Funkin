@@ -1148,6 +1148,18 @@ def song_variations(song_id):
     return json.load(open(path, encoding='utf-8'))['playData'].get('songVariations', [])
 
 
+def make_app_icon(out):
+    """48x48 icon for the Homebrew Launcher (3ds/build-data/icon.png, used by the Makefile when present)."""
+    src = os.path.join(ASSETS, 'preload', 'images', 'icons', 'icon-bf.png')
+    if not os.path.exists(src):
+        return
+    img = Image.open(src).convert('RGBA')
+    face = img.crop((0, 0, img.height, img.height)).resize((44, 44), Image.LANCZOS)
+    icon = Image.new('RGBA', (48, 48), (0x2B, 0x12, 0x5A, 255))
+    icon.alpha_composite(face, (2, 2))
+    icon.save(os.path.join(os.path.dirname(out), 'icon.png'))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--songs', default=','.join(DEFAULT_SONGS))
@@ -1182,6 +1194,7 @@ def main():
     bake_sounds(out)
     bake_stickers(gfx, out)
     bake_credits(out)
+    make_app_icon(out)
     copy_intro_text(out)
     bake_videos(out, wanted)
     bake_dialogue(gfx, out, wanted)

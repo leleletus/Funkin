@@ -45,6 +45,11 @@ APP_TITLE		:=	Friday Night Funkin' 3DS
 APP_DESCRIPTION	:=	V-Slice prototype (unofficial)
 APP_AUTHOR		:=	leleletus
 
+# Homebrew Launcher icon made by tools/convert_assets.py from the game's art (not committed).
+ifneq (,$(wildcard $(CURDIR)/build-data/icon.png))
+ICON := build-data/icon.png
+endif
+
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------

@@ -422,6 +422,8 @@ int main(void)
   settingsLoad();
   if (audioOk) loadSounds();
   logLine("start songs=%d weeks=%d audio=%d linearFree=%luKB", songCount, weekCount, audioOk, (unsigned long)linearFreeKB());
+  extern bool lowMemory;
+  lowMemory = linearFreeKB() < 20 * 1024; // a song needs up to ~7 MB of textures plus audio and video buffers
 
   Scene scene = SCENE_TITLE;
   menuEnter(scene);

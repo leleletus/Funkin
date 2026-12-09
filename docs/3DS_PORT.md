@@ -20,11 +20,11 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
   - los "Hey!" y "cheer" de los eventos, las salpicaduras de nota;
   - los estilos de nota (pixel en la semana 6);
   - el menú de pausa.
-- **Diálogos** de la semana 6 y **cinemáticas en vídeo** de Weekend 1.
+- **Diálogos** de la semana 6 y **cinemáticas en vídeo** de la semana 7 (Ugh, Guns, Stress) y de Weekend 1 (Darnell, 2hot, Blazin).
 - **Game Over** como el original (caída, bucle con "RETRY", confirmación) con su música en las 4 versiones.
 - **Resultados** con la animación del rango en vídeo, su música y las cuentas una a una.
 
-**Contenido convertido:** 26 canciones con sus 34 variantes (60 versiones), 22 escenarios (con los Erect y sus capas animadas), 40 personajes con sus muertes, 3 cinemáticas, 10 vídeos de resultados, iconos, sonidos y música. Son unos 210 MB en la SD y 78 MB de textura en total, de los que una pantalla carga solo lo suyo.
+**Contenido convertido:** 26 canciones con sus 34 variantes (60 versiones), 22 escenarios (con los Erect y sus capas animadas), 40 personajes con sus muertes, 6 cinemáticas, 10 vídeos de resultados, iconos, sonidos y música. Son unos 210 MB en la SD y 78 MB de textura en total, de los que una pantalla carga solo lo suyo.
 
 | | Medida en Azahar (modelo New 3DS) |
 | :--- | :--- |
@@ -91,7 +91,7 @@ Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3d
 | `gfx/char-<id>` | `data/characters/<id>.json` + Animate, Sparrow o packer | Horneado a fotogramas (`animate_atlas.py`), escala 400/1280, animaciones largas a 12 fps, fotogramas repetidos eliminados, ETC1A4 |
 | `gfx/stage-<id>` | `data/stages/<id>.json` | Capas con posición, escala, parallax y orden; colores sólidos; primer fotograma de las capas animadas; trozos de 1024 px; ETC1A4 |
 | `gfx/title`, `mainmenu`, `week-<id>`, `storyui`, `charselect`, `icons`, `hud` | Imágenes de cada pantalla, `data/levels/*.json` | Un atlas por pantalla |
-| `videos/*.mpg` + `.ogg` | `videos/videos/*.mp4` (Weekend 1) | MPEG-1 512x288 24 fps (2,5-10 MB por cinemática) |
+| `videos/*.mpg` + `.ogg` | `videos/videos/*.mp4` y `*.mkv` (semana 7 y Weekend 1) | MPEG-1 512x288 24 fps (1,3-10 MB por cinemática) |
 | `sfx/*.pcm`, `music/freakyMenu.ogg` | Sonidos del menú, fallos, cuenta atrás | PCM 22 kHz mono (0 CPU al sonar) |
 | `gfx/hud-<estilo>` | `data/notestyles/<estilo>.json` (funkin, pixel) | Notas, flechas, sostenidas, salpicaduras, calificaciones, combo y cuenta atrás de cada estilo |
 | `gfx/death-<personaje>` | Animaciones de muerte del personaje | Atlas aparte: solo se carga en el Game Over |
@@ -118,6 +118,8 @@ Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3d
   - cámara por eventos `FocusCamera`, cuenta atrás con imágenes y sonidos;
   - menú de pausa, cinemáticas de Story Mode, rangos de resultados.
 - `cutscene.c`: vídeo con pl_mpeg (MIT, en `source/vendor/`) y el conversor YUV→RGB por hardware de la consola (Y2R), que deja cada cuadro directamente como textura. El audio es el reloj, y si el decodificador se atrasa, salta cuadros.
+  - **Regla importante:** Y2R convierte cada cuadro **mientras se arma el cuadro siguiente**, después de que `C3D_FrameBegin` espere a la GPU. Si escribe la textura mientras la GPU todavía dibuja el cuadro anterior con ella, el juego se congela dentro de `C3D_FrameEnd`; pasó en Azahar el 2026-12-09.
+  - **La misma regla para liberar texturas:** solo con la GPU quieta (`gpuIdle()` antes de que una pantalla libere su arte).
 - `dialogue.c`: conversaciones de Story Mode (cuadro, retratos, texto letra por letra, música).
 - `stickers.c`: la transición de stickers mientras carga una canción.
 - `audio.c`: flujos Vorbis en un hilo, efectos en PCM y música en bucle.
@@ -150,7 +152,6 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 | Personajes de Adobe Animate | Fotogramas horneados, animaciones largas a 12 fps |
 | Shaders (lluvia, oscuridad, efectos de Erect) | Sin shaders: la PICA200 no tiene shaders de fragmentos |
 | Capas animadas de los escenarios (público, tren, limusina…) | Su primer fotograma (estáticas) |
-| Cinemáticas de la semana 7 (animadas en el motor) | Fuera por ahora; las de Weekend 1 en vídeo sí |
 | Resultados animados (varios atlas de Animate) | Un vídeo por rango, compuesto en el PC |
 | Freeplay (cápsulas, álbumes, rangos animados) | DJ, tarjeta y fondo; la lista en la pantalla de abajo |
 | Selección de personaje animada | Retratos de Boyfriend y Pico |
@@ -160,7 +161,6 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 ## Siguientes pasos
 
 1. **Prueba en la New 3DS real**, con el registro de una canción, una semana y una cinemática, para medir la CPU y el vídeo de verdad.
-2. **Cinemáticas de la semana 7** (Ugh, Guns, Stress): en el juego están animadas en el motor; se pueden componer en el PC como vídeo, igual que los resultados.
-3. **Freeplay más fiel:** cápsulas con los álbumes y los rangos.
-4. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
-5. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.
+2. **Freeplay más fiel:** cápsulas con los álbumes y los rangos.
+3. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
+4. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.
