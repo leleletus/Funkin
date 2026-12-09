@@ -325,6 +325,12 @@ class DropShadowShader extends FlxShader
     return val;
   }
 
+  #if switch
+  // GLSL ES 1.00 (the Switch's Mesa): fwidth() only exists once GL_OES_standard_derivatives is enabled, while its macro
+  // is defined as soon as it is supported, so HAS_DERIVATIVES below was set without the function ("no function with
+  // name 'fwidth'": the stages with rim light crashed while loading).
+  @:glFragmentExtensions([{name: "GL_OES_standard_derivatives", behavior: "enable"}])
+  #end
   @:glFragmentSource('
       #pragma header
 
