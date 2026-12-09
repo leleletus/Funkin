@@ -285,10 +285,15 @@ def bake_character(char_id, zoom, out_dir):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
         return [(downscale(img, scale, pixel), fx * scale, fy * scale) for _, img, fx, fy in fr]
 
-    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall)$')
+    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall|shoot[1-4])$')
     origin = None
+    # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
+    # defines singUP twice: first as its death loop, then as the real one).
+    latest = {}
     for anim in data['animations']:
-        if not wanted.match(anim['name']):
+        latest[anim['name']] = anim
+    for anim in data['animations']:
+        if not wanted.match(anim['name']) or latest[anim['name']] is not anim:
             continue
         frames = frames_for(anim)
         if not frames:
@@ -1113,10 +1118,19 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     os.makedirs(dst, exist_ok=True)
     tc = meta.get('timeChanges') or [{'t': 0, 'bpm': 100}]
     order = ['easy', 'normal', 'hard', 'erect', 'nightmare']
-    diffs = [d for d in order if d in chart['notes']] + [d for d in chart['notes'] if d not in order]
+    # 'picospeaker' is not a difficulty: pico-speaker.hxc reads it to time Pico's shots (Stress).
+    diffs = [d for d in order if d in chart['notes']] + [d for d in chart['notes'] if d not in order and d != 'picospeaker']
+    shots = []
+    if 'picospeaker' in chart['notes']:
+        import random
+        rnd = random.Random(7)  # the script adds a random 0 or 1 to each direction; fixed here so builds match
+        for n in sorted(chart['notes']['picospeaker'], key=lambda n: n['t']):
+            d = int(n['d']) % 4
+            d = d - rnd.randint(0, 1) if d == 3 else d + rnd.randint(0, 1)
+            shots.append({'t': n['t'], 'e': 'PlayAnimation', 'v': {'anim': f'shoot{d + 1}', 'target': 'gf'}})
     for d in diffs:
         notes = sorted(chart['notes'][d], key=lambda n: (n['t'], n['d']))
-        events = [e for e in chart.get('events', []) if e.get('e') in EVENT_TYPES]
+        events = sorted([e for e in chart.get('events', []) if e.get('e') in EVENT_TYPES] + shots, key=lambda e: e['t'])
         speed = chart['scrollSpeed'].get(d, chart['scrollSpeed'].get('default', 1.0)) if isinstance(chart['scrollSpeed'], dict) else chart['scrollSpeed']
         blob = bytearray(b'FCH2')
         blob += struct.pack('<fHII', float(speed), len(tc), len(notes), len(events))
