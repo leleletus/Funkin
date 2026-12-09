@@ -10,3 +10,4 @@ build-data/
 tools/__pycache__/
 *.cia
 funkin3ds-cia-qr.png
+build-full/
