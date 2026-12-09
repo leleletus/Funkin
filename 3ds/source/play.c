@@ -57,6 +57,12 @@ static int propCount;
 static Character chars[3]; // 0 player, 1 opponent, 2 girlfriend
 static float camX, camY, camTargetX, camTargetY;
 static float stageZoom = 1.0f; // characters are baked at zoom 1
+// Camera bop (PlayState: every `zoomRate` beats the game camera zooms in by `bopIntensity`, the HUD by twice that,
+// and both decay at 0.95 per 60 fps frame) and ZoomCamera events (a zoom on top of the stage's, tweened).
+static float bopMul = 1.0f, hudZoom = 1.0f, bopIntensity = 1.015f;
+static int zoomRate = 4;
+static float camZoom = 1.0f, zoomFrom = 1.0f, zoomTo = 1.0f, zoomStart, zoomLength;
+static float splashMs[4] = {-1, -1, -1, -1};
 static PlayStats st;
 static bool hasVoices;
 static float strumConfirm[8];
@@ -144,6 +150,17 @@ static void charSing(Character *c, int dir, bool miss)
   c->singUntil = st.songPos + stepMs() * (c->atlas.singQuarterSteps / 4.0f);
 }
 
+// PlayAnimation events ("hey", "cheer"): played over the dance until the animation ends.
+static void charPlayEvent(Character *c, const char *name)
+{
+  if (!c->loaded) return;
+  int a = atlasFind(&c->atlas, name);
+  if (a < 0) return;
+  charPlay(c, a);
+  c->singing = true;
+  c->singUntil = st.songPos + c->atlas.anims[a].count * 1000.0f / c->atlas.anims[a].fps;
+}
+
 static void charUpdate(Character *c, float dt)
 {
   if (!c->loaded || c->anim < 0) return;
@@ -216,6 +233,12 @@ static void resetSong(void)
   memset(strumConfirm, 0, sizeof(strumConfirm));
   memset(&popup, 0, sizeof(popup));
   st.health = HEALTH_MAX / 2;
+  bopMul = hudZoom = camZoom = zoomFrom = zoomTo = 1.0f;
+  bopIntensity = 1.015f;
+  zoomRate = 4;
+  zoomLength = 0;
+  for (int i = 0; i < 4; i++)
+    splashMs[i] = -1;
   nextNote = nextEvent = 0;
   lastBeat = -1;
   lastCountdown = 99;
@@ -418,6 +441,7 @@ static void pressLane(int lane)
   st.combo++;
   if (st.combo > st.maxCombo) st.maxCombo = st.combo;
   addHealth(HEALTH_BONUS[j]);
+  if (j == 0) splashMs[lane] = 0; // note splash on a sick
   popup.rating = RATINGS[j];
   popup.combo = st.combo;
   popup.age = 0;
@@ -629,6 +653,11 @@ Scene playUpdate(float dt, u32 down, u32 held)
       if (every < 1) every = 1;
       if (beat % every == 0) charDance(&chars[i]);
     }
+    if (zoomRate > 0 && beat % zoomRate == 0 && hudZoom < 1.35f && st.songPos >= 0)
+    {
+      bopMul = bopIntensity;
+      hudZoom += (bopIntensity - 1.0f) * 2.0f;
+    }
     for (int i = 0; i < propCount; i++)
     {
       Prop *p = &props[i];
@@ -640,8 +669,33 @@ Scene playUpdate(float dt, u32 down, u32 held)
   }
   while (nextEvent < chart.eventCount && chart.events[nextEvent].time <= st.songPos)
   {
-    int t = chart.events[nextEvent++].target;
-    charFocus(t == 0 ? 0 : t == 1 ? 1 : 2);
+    CameraEvent *ev = &chart.events[nextEvent++];
+    switch (ev->type)
+    {
+      case EV_FOCUS_CAMERA: charFocus(ev->target <= 2 ? ev->target : 1); break;
+      case EV_PLAY_ANIMATION: charPlayEvent(&chars[ev->target <= 2 ? ev->target : 0], ev->name); break;
+      case EV_ZOOM_CAMERA:
+      {
+        float target = ev->target ? ev->a : ev->a / stageZoom; // relative to the stage zoom the art is baked at
+        zoomFrom = camZoom;
+        zoomTo = target;
+        zoomStart = st.songPos;
+        zoomLength = strcmp(ev->name, "INSTANT") == 0 ? 0 : ev->b * stepMs();
+        if (zoomLength <= 0) camZoom = zoomTo;
+        break;
+      }
+      case EV_CAMERA_BOP:
+        bopIntensity = (1.015f - 1.0f) * ev->a + 1.0f;
+        zoomRate = (int)ev->b;
+        break;
+    }
+  }
+  if (zoomLength > 0)
+  {
+    float t = (st.songPos - zoomStart) / zoomLength;
+    if (t >= 1) t = 1, zoomLength = 0;
+    float e = t < 0.5f ? 2 * t * t : 1 - powf(-2 * t + 2, 2) / 2; // quad in-out
+    camZoom = zoomFrom + (zoomTo - zoomFrom) * e;
   }
 
   for (int l = 0; l < 4; l++)
@@ -707,6 +761,11 @@ Scene playUpdate(float dt, u32 down, u32 held)
     charUpdate(&chars[i], dt);
   for (int i = 0; i < propCount; i++)
     props[i].animMs += dt;
+  float decay = powf(0.95f, dt * 60.0f / 1000.0f);
+  bopMul = 1.0f + (bopMul - 1.0f) * decay;
+  hudZoom = 1.0f + (hudZoom - 1.0f) * decay;
+  for (int i = 0; i < 4; i++)
+    if (splashMs[i] >= 0 && (splashMs[i] += dt) > 300) splashMs[i] = -1;
   float k = 1.0f - powf(0.04f, dt / 1000.0f);
   camX += (camTargetX - camX) * k;
   camY += (camTargetY - camY) * k;
@@ -749,6 +808,22 @@ static void drawStrums(void)
       f = hudFrame(name, 0);
     }
     atlasDrawFrame(&hud, f, strumX(lane8), STRUM_Y, 0.5f, 1.0f);
+  }
+}
+
+static void drawSplashes(void)
+{
+  for (int l = 0; l < 4; l++)
+  {
+    if (splashMs[l] < 0) continue;
+    char name[16];
+    snprintf(name, sizeof(name), "splash%s", DIR_NAMES[l]);
+    int a = atlasFind(&hud, name);
+    if (a < 0) continue;
+    AtlasAnim *an = &hud.anims[a];
+    int f = (int)(splashMs[l] * an->fps / 1000.0f);
+    if (f >= an->count) continue;
+    atlasDrawFrame(&hud, an->frames[f], strumX(l), STRUM_Y, 0.56f, 0.8f);
   }
 }
 
@@ -870,6 +945,12 @@ void playDraw(void)
         order[a] = order[b];
         order[b] = t;
       }
+  // Game camera: stage zoom events and the beat bop, around the screen centre.
+  float z = camZoom * bopMul;
+  C2D_ViewReset();
+  C2D_ViewTranslate(TOP_W / 2, TOP_H / 2);
+  C2D_ViewScale(z, z);
+  C2D_ViewTranslate(-TOP_W / 2, -TOP_H / 2);
   float depth = 0.1f;
   int ci = 0;
   for (int p = 0; p <= propCount; p++)
@@ -897,10 +978,17 @@ void playDraw(void)
       atlasDrawFrameXY(&stageAtlas, pr->frame, px, py, depth, pr->scaleX, pr->scaleY);
     depth += 0.01f;
   }
+  drawPopup(); // the rating popup is part of the game camera, like the game's
+  // HUD camera: its own bop.
+  C2D_ViewReset();
+  C2D_ViewTranslate(TOP_W / 2, TOP_H / 2);
+  C2D_ViewScale(hudZoom, hudZoom);
+  C2D_ViewTranslate(-TOP_W / 2, -TOP_H / 2);
   drawStrums();
+  drawSplashes();
   drawNotes();
-  drawPopup();
   drawHealth();
+  C2D_ViewReset();
   u32 white = C2D_Color32(255, 255, 255, 255);
   if (!st.started && !st.dead)
   {

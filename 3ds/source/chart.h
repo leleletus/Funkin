@@ -13,10 +13,20 @@ typedef struct
   float held; // ms of the hold already played
 } Note;
 
+enum
+{
+  EV_FOCUS_CAMERA,   // target: 0 player, 1 opponent, 2 girlfriend
+  EV_PLAY_ANIMATION, // target character plays `name`
+  EV_ZOOM_CAMERA,    // a: zoom, b: duration in steps, target 1: relative to the stage zoom, name "INSTANT" or "tween"
+  EV_CAMERA_BOP,     // a: intensity, b: rate in beats
+};
+
 typedef struct
 {
   float time;
-  u8 target; // 0 player, 1 opponent, 2 girlfriend
+  u8 type, target;
+  float a, b;
+  char name[16];
 } CameraEvent;
 
 typedef struct

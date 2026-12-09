@@ -470,6 +470,9 @@ def bake_hud(out_dir):
         put('static' + d, strum.prefix('static' + d), note_s)
         put('press' + d, strum.prefix('press' + d), note_s)
         put('confirm' + d, strum.prefix('confirm' + d)[:4], note_s)
+    splashes = Sparrow(asset_path('shared:noteSplashes', '.png'), asset_path('shared:noteSplashes', '.xml'))
+    for d, color in zip(DIRS, ('purple', 'blue', 'green', 'red')):
+        put('splash' + d, splashes.prefix(f'note impact 1 {color}'), note_s)
     hold = Image.open(asset_path('NOTE_hold_assets', '.png')).convert('RGBA')
     cw = hold.width // 8
     for i, d in enumerate(DIRS):
@@ -730,6 +733,29 @@ def bake_videos(out, songs):
 # ------------------------------------------------------------------ songs
 
 
+EVENT_TYPES = {'FocusCamera': 0, 'PlayAnimation': 1, 'ZoomCamera': 2, 'SetCameraBop': 3}
+TARGETS = {'bf': 0, 'boyfriend': 0, 'player': 0, 'dad': 1, 'opponent': 1, 'gf': 2, 'girlfriend': 2}
+
+
+def pack_event(e):
+    """Chart event: time, type, target, two numbers and a name (see source/chart.c)."""
+    kind = EVENT_TYPES[e['e']]
+    v = e.get('v', 0)
+    target, a, b, name = 0, 0.0, 0.0, ''
+    if kind == 0:  # FocusCamera: 0 player, 1 opponent, 2 girlfriend
+        target = int(v.get('char', 0) if isinstance(v, dict) else v)
+    elif kind == 1:  # PlayAnimation
+        target = TARGETS.get(str(v.get('target', 'bf')).lower(), 0)
+        name = v.get('anim', '')
+    elif kind == 2:  # ZoomCamera: zoom, duration in steps; target 1 = relative to the stage's zoom
+        a, b = float(v.get('zoom', 1.0)), float(v.get('duration', 4.0))
+        target = 1 if v.get('mode', 'direct') == 'stage' else 0
+        name = 'INSTANT' if str(v.get('ease', '')).upper() == 'INSTANT' else 'tween'
+    elif kind == 3:  # SetCameraBop
+        a, b = float(v.get('intensity', 1.0)), float(v.get('rate', 4))
+    return struct.pack('<fBBxxff16s', float(e['t']), kind, target & 0xFF, a, b, name.encode()[:15])
+
+
 def convert_song(song_id, out_dir, chars, stages, variation=None):
     """One song variation (None: the default one) -> songs/<id>[-<variation>]/: charts per difficulty + audio."""
     sdir = os.path.join(ASSETS, 'preload', 'data', 'songs', song_id)
@@ -751,18 +777,16 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     diffs = [d for d in order if d in chart['notes']] + [d for d in chart['notes'] if d not in order]
     for d in diffs:
         notes = sorted(chart['notes'][d], key=lambda n: (n['t'], n['d']))
-        events = [e for e in chart.get('events', []) if e.get('e') == 'FocusCamera']
+        events = [e for e in chart.get('events', []) if e.get('e') in EVENT_TYPES]
         speed = chart['scrollSpeed'].get(d, chart['scrollSpeed'].get('default', 1.0)) if isinstance(chart['scrollSpeed'], dict) else chart['scrollSpeed']
-        blob = bytearray(b'FCH1')
+        blob = bytearray(b'FCH2')
         blob += struct.pack('<fHII', float(speed), len(tc), len(notes), len(events))
         for t in tc:
             blob += struct.pack('<ff', float(t.get('t', 0)), float(t['bpm']))
         for n in notes:
             blob += struct.pack('<ffBBxx', float(n['t']), float(n.get('l', 0) or 0), int(n['d']) % 8, 1 if n.get('k') else 0)
         for e in events:
-            v = e.get('v', 0)
-            target = v.get('char', 0) if isinstance(v, dict) else v
-            blob += struct.pack('<fBxxx', float(e['t']), int(target) & 0xFF)
+            blob += pack_event(e)
         with open(os.path.join(dst, f'{d}.chart'), 'wb') as f:
             f.write(blob)
     audio = os.path.join(ASSETS, 'songs', song_id)

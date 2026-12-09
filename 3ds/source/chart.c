@@ -16,7 +16,7 @@ bool chartLoad(Chart *c, const char *path)
     u16 tempo;
     u32 notes, events;
   } h;
-  bool ok = fread(magic, 1, 4, f) == 4 && memcmp(magic, "FCH1", 4) == 0 && fread(&h, sizeof(h), 1, f) == 1;
+  bool ok = fread(magic, 1, 4, f) == 4 && memcmp(magic, "FCH2", 4) == 0 && fread(&h, sizeof(h), 1, f) == 1;
   if (ok)
   {
     c->scrollSpeed = h.speed;
@@ -45,11 +45,19 @@ bool chartLoad(Chart *c, const char *path)
       struct __attribute__((packed))
       {
         float t;
-        u8 v, pad[3];
+        u8 type, target, pad[2];
+        float a, b;
+        char name[16];
       } e;
       ok = fread(&e, sizeof(e), 1, f) == 1;
-      c->events[i].time = e.t;
-      c->events[i].target = e.v;
+      CameraEvent *ev = &c->events[i];
+      ev->time = e.t;
+      ev->type = e.type;
+      ev->target = e.target;
+      ev->a = e.a;
+      ev->b = e.b;
+      memcpy(ev->name, e.name, 16);
+      ev->name[15] = 0;
     }
   }
   fclose(f);
