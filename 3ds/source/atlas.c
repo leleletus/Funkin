@@ -20,9 +20,9 @@ bool atlasLoad(Atlas *a, const char *dir, const char *name)
   char magic[4];
   u16 counts[3];
   s16 meta[4];
-  u16 timing[2];
-  bool ok = readAll(f, magic, 4) && memcmp(magic, "FAT1", 4) == 0 && readAll(f, counts, sizeof(counts)) && readAll(f, meta, sizeof(meta))
-            && readAll(f, timing, sizeof(timing));
+  u16 timing[2], extra[2];
+  bool ok = readAll(f, magic, 4) && memcmp(magic, "FAT2", 4) == 0 && readAll(f, counts, sizeof(counts)) && readAll(f, meta, sizeof(meta))
+            && readAll(f, timing, sizeof(timing)) && readAll(f, extra, sizeof(extra));
   if (!ok)
   {
     fclose(f);
@@ -37,6 +37,8 @@ bool atlasLoad(Atlas *a, const char *dir, const char *name)
   a->camY = meta[3];
   a->singQuarterSteps = timing[0];
   a->danceQuarterBeats = timing[1];
+  a->drawScale = extra[0] ? extra[0] / 1000.0f : 1.0f;
+  a->pixel = extra[1] & 1;
 
   u16 (*sizes)[2] = malloc(sizeof(u16[2]) * a->pageCount);
   ok = readAll(f, sizes, sizeof(u16[2]) * a->pageCount);
@@ -54,7 +56,7 @@ bool atlasLoad(Atlas *a, const char *dir, const char *name)
       break;
     }
     Tex3DS_TextureFree(t3x);
-    C3D_TexSetFilter(&a->pages[p], GPU_LINEAR, GPU_LINEAR);
+    C3D_TexSetFilter(&a->pages[p], a->pixel ? GPU_NEAREST : GPU_LINEAR, a->pixel ? GPU_NEAREST : GPU_LINEAR);
     a->textureBytes += a->pages[p].size;
   }
 
@@ -176,4 +178,11 @@ bool atlasAnimBounds(const Atlas *a, int anim, float *left, float *top, float *w
   *w = fr->sub.width;
   *h = fr->sub.height;
   return true;
+}
+
+void atlasDrawFrameXY(const Atlas *a, int frame, float x, float y, float depth, float sx, float sy)
+{
+  if (frame < 0 || frame >= a->frameCount) return;
+  const AtlasFrame *fr = &a->frames[frame];
+  C2D_DrawImageAt(fr->image, x + fr->left * sx, y + fr->top * sy, depth, NULL, sx, sy);
 }

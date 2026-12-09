@@ -28,6 +28,8 @@ typedef struct
   AtlasAnim *anims;
   s16 originX, originY, camX, camY; // character atlases: feet position and camera offset
   u16 singQuarterSteps, danceQuarterBeats;
+  float drawScale; // art stored smaller than it is drawn (pixel art)
+  bool pixel;      // nearest-neighbour filtering
   u32 textureBytes;
 } Atlas;
 
@@ -40,3 +42,4 @@ void atlasDrawStretched(const Atlas *a, int frame, float x, float y, float w, fl
 void atlasDrawFrameScaled(const Atlas *a, int frame, float x, float y, float depth, float alpha, float scale);
 // Position and size of an animation's first frame (relative to its origin).
 bool atlasAnimBounds(const Atlas *a, int anim, float *left, float *top, float *w, float *h);
+void atlasDrawFrameXY(const Atlas *a, int frame, float x, float y, float depth, float sx, float sy);

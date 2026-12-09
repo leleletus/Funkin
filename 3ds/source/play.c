@@ -7,8 +7,9 @@
 #include <string.h>
 
 #include "chart.h"
+#include "cutscene.h"
 
-#define MAX_PROPS 16
+#define MAX_PROPS 48
 
 // Gameplay constants from the game (funkin.util.Constants, funkin.play.scoring.Scoring).
 #define HIT_WINDOW 160.0f
@@ -38,8 +39,9 @@ typedef struct
 
 typedef struct
 {
-  int frame, x, y, z;
-  float scrollX, scrollY;
+  int frame, x, y, z, w, h; // frame < 0: a solid rectangle of size w x h
+  u32 color;
+  float scrollX, scrollY, scaleX, scaleY;
 } Prop;
 
 static Atlas hud, stageAtlas;
@@ -48,6 +50,7 @@ static Prop props[MAX_PROPS];
 static int propCount;
 static Character chars[3]; // 0 player, 1 opponent, 2 girlfriend
 static float camX, camY, camTargetX, camTargetY;
+static float stageZoom = 1.0f; // characters are baked at zoom 1
 static PlayStats st;
 static bool hasVoices;
 static float strumConfirm[8];
@@ -63,6 +66,9 @@ static int lastBeat, lastCountdown;
 static double lastAudioPos;
 static u64 lastAudioTick, startTick;
 static SongInfo *song;
+static enum { CUT_NONE, CUT_START, CUT_END } cutMode;
+static bool endCutsceneDone;
+static bool startCutscene(const char *when);
 static int songIndex, diff;
 
 const PlayStats *playStats(void)
@@ -148,9 +154,10 @@ static void charDraw(Character *c, float depth)
 {
   if (!c->loaded || c->anim < 0) return;
   AtlasAnim *an = &c->atlas.anims[c->anim];
-  float x = c->x - camX + TOP_W / 2 - c->atlas.originX - an->offX;
-  float y = c->y - camY + TOP_H / 2 - c->atlas.originY - an->offY;
-  atlasDrawFrame(&c->atlas, an->frames[c->frame], x, y, depth, 1.0f);
+  float k = stageZoom * c->atlas.drawScale;
+  float x = c->x - camX + TOP_W / 2 - (c->atlas.originX + an->offX) * k;
+  float y = c->y - camY + TOP_H / 2 - (c->atlas.originY + an->offY) * k;
+  atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, 1.0f, k);
 }
 
 static void charFocus(int who)
@@ -158,14 +165,17 @@ static void charFocus(int who)
   Character *c = &chars[who];
   if (!c->loaded) c = &chars[1];
   if (!c->loaded) return;
-  camTargetX = c->x + c->atlas.camX + c->camOffX;
-  camTargetY = c->y - c->idleHeight / 2.0f + c->atlas.camY + c->camOffY;
+  float k = stageZoom * c->atlas.drawScale;
+  camTargetX = c->x + c->atlas.camX * k + c->camOffX;
+  camTargetY = c->y - (c->idleHeight / 2.0f - c->atlas.camY) * k + c->camOffY;
 }
 
 // ------------------------------------------------------------------ loading
 
 void playExit(void)
 {
+  cutsceneStop();
+  cutMode = CUT_NONE;
   audioClose(0);
   audioClose(1);
   chartFree(&chart);
@@ -229,6 +239,7 @@ bool playEnter(int index, int d)
   if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
 
   snprintf(path, sizeof(path), DATA "/gfx/stage-%s.txt", song->stage);
+  stageZoom = 1.0f;
   FILE *f = fopen(path, "r");
   char line[128];
   while (f && fgets(line, sizeof(line), f))
@@ -236,9 +247,29 @@ bool playEnter(int index, int d)
     char who[24];
     float a, b, c, e2;
     int z, fid, px, py;
-    if (sscanf(line, "prop|%d|%d|%d|%f|%f|%d", &fid, &px, &py, &c, &e2, &z) == 6 && propCount < MAX_PROPS)
+    unsigned rgb;
+    int rw, rh;
+    if (sscanf(line, "zoom|%f", &a) == 1) stageZoom = a;
+    else if (sscanf(line, "rect|%x|%d|%d|%d|%d|%f|%f|%d", &rgb, &px, &py, &rw, &rh, &c, &e2, &z) == 8 && propCount < MAX_PROPS)
     {
       Prop *p = &props[propCount++];
+      memset(p, 0, sizeof(*p));
+      p->frame = -1;
+      p->color = C2D_Color32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0xFF);
+      p->x = px;
+      p->y = py;
+      p->w = rw;
+      p->h = rh;
+      p->scrollX = c;
+      p->scrollY = e2;
+      p->z = z;
+    }
+    else if (sscanf(line, "prop|%d|%d|%d|%f|%f|%d|%f|%f", &fid, &px, &py, &c, &e2, &z, &a, &b) >= 6 && propCount < MAX_PROPS)
+    {
+      Prop *p = &props[propCount++];
+      int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f", &a, &b);
+      p->scaleX = n == 2 ? a : 1.0f;
+      p->scaleY = n == 2 ? b : 1.0f;
       p->frame = fid;
       p->x = px;
       p->y = py;
@@ -268,6 +299,9 @@ bool playEnter(int index, int d)
   hasVoices = audioOpen(1, path);
 
   resetSong();
+  cutMode = CUT_NONE;
+  endCutsceneDone = false;
+  if (startCutscene("start")) logLine("story cutscene before %s", song->id);
   st.loadMs = (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC;
   st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes) / 1024;
   logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diffName(diff), st.loadMs,
@@ -347,6 +381,46 @@ static void pressLane(int lane)
   charSing(&chars[0], lane, false);
 }
 
+
+// Story cutscenes listed by the converter (cutscenes.txt: song|video|start or end).
+static bool findCutscene(const char *when, char *video, int size)
+{
+  FILE *f = fopen(DATA "/cutscenes.txt", "r");
+  char line[128];
+  bool found = false;
+  while (!found && f && fgets(line, sizeof(line), f))
+  {
+    char s1[32], v[64], w[8];
+    if (sscanf(line, "%31[^|]|%63[^|]|%7s", s1, v, w) == 3 && strcmp(s1, song->id) == 0 && strcmp(w, when) == 0)
+    {
+      snprintf(video, size, "%s", v);
+      found = true;
+    }
+  }
+  if (f) fclose(f);
+  return found;
+}
+
+static void openSongAudio(void)
+{
+  char path[160];
+  snprintf(path, sizeof(path), DATA "/songs/%s/music.ogg", song->id);
+  audioOpen(0, path);
+  snprintf(path, sizeof(path), DATA "/songs/%s/voices.ogg", song->id);
+  hasVoices = audioOpen(1, path);
+}
+
+static bool startCutscene(const char *when)
+{
+  char video[64];
+  if (storyWeek < 0 || !findCutscene(when, video, sizeof(video))) return false;
+  audioClose(0);
+  audioClose(1);
+  if (!cutsceneStart(video)) return false;
+  cutMode = strcmp(when, "start") == 0 ? CUT_START : CUT_END;
+  return true;
+}
+
 // ------------------------------------------------------------------ update
 
 static void fillResult(ResultData *r)
@@ -378,6 +452,11 @@ static void addResult(ResultData *total, const ResultData *r)
 
 static Scene finishSong(void)
 {
+  if (!endCutsceneDone && !st.dead)
+  {
+    endCutsceneDone = true;
+    if (startCutscene("end")) return SCENE_PLAY;
+  }
   ResultData r;
   fillResult(&r);
   if (!botplay) scoreSubmit(song->id, diff, r.score);
@@ -402,6 +481,16 @@ static Scene finishSong(void)
 
 Scene playUpdate(float dt, u32 down, u32 held)
 {
+  if (cutMode != CUT_NONE)
+  {
+    if (cutsceneUpdate(dt, down)) return SCENE_PLAY;
+    bool wasStart = cutMode == CUT_START;
+    cutMode = CUT_NONE;
+    if (!wasStart) return finishSong();
+    openSongAudio();
+    resetSong(); // the countdown starts after the video
+    return SCENE_PLAY;
+  }
   if (st.dead)
   {
     if (down & KEY_A)
@@ -409,11 +498,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
       resetSong();
       audioClose(0);
       audioClose(1);
-      char path[160];
-      snprintf(path, sizeof(path), DATA "/songs/%s/music.ogg", song->id);
-      audioOpen(0, path);
-      snprintf(path, sizeof(path), DATA "/songs/%s/voices.ogg", song->id);
-      hasVoices = audioOpen(1, path);
+      openSongAudio();
     }
     if (down & KEY_B) return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
     return SCENE_PLAY;
@@ -668,8 +753,18 @@ static void drawPopup(void)
   }
 }
 
+bool playInCutscene(void)
+{
+  return cutMode != CUT_NONE;
+}
+
 void playDraw(void)
 {
+  if (cutMode != CUT_NONE)
+  {
+    cutsceneDraw();
+    return;
+  }
   C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
   C2D_SceneBegin(top);
   int order[3] = {2, 1, 0};
@@ -693,7 +788,11 @@ void playDraw(void)
     }
     if (p == propCount) break;
     Prop *pr = &props[p];
-    atlasDrawFrame(&stageAtlas, pr->frame, pr->x - camX * pr->scrollX + TOP_W / 2, pr->y - camY * pr->scrollY + TOP_H / 2, depth, 1.0f);
+    float px = pr->x - camX * pr->scrollX + TOP_W / 2, py = pr->y - camY * pr->scrollY + TOP_H / 2;
+    if (pr->frame < 0)
+      C2D_DrawRectSolid(px, py, depth, pr->w, pr->h, pr->color);
+    else
+      atlasDrawFrameXY(&stageAtlas, pr->frame, px, py, depth, pr->scaleX, pr->scaleY);
     depth += 0.01f;
   }
   drawStrums();

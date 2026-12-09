@@ -48,10 +48,11 @@ DIFFS = ['easy', 'normal', 'hard']
 DIRS = ['Left', 'Down', 'Up', 'Right']
 
 
-def asset_path(ref, ext):
-    """'shared:characters/bf' -> assets/shared/images/characters/bf<ext>; plain paths default to shared."""
+def asset_path(ref, ext, libraries=None):
+    """'shared:characters/bf' -> assets/shared/images/characters/bf<ext>; plain paths look in `libraries`, shared and
+    preload."""
     lib, _, path = ref.rpartition(':')
-    for library in ([lib] if lib else ['shared', 'preload']):
+    for library in ([lib] if lib else (libraries or []) + ['shared', 'preload']):
         p = os.path.join(ASSETS, library, 'images', path + ext)
         if os.path.exists(p):
             return p
@@ -132,11 +133,13 @@ class AtlasBuilder:
                            check=True, capture_output=True)
             os.remove(png)
             sizes.append((w, h))
-        blob = bytearray(b'FAT1')
+        blob = bytearray(b'FAT2')
         meta = self.meta
         blob += struct.pack('<HHH', len(pages), len(self.frames), len(self.anims))
         blob += struct.pack('<hhhh', meta.get('originX', 0), meta.get('originY', 0), meta.get('camX', 0), meta.get('camY', 0))
         blob += struct.pack('<HH', meta.get('singSteps', 32), meta.get('danceEvery', 4))  # sing steps in 1/4 step units
+        # Scale the engine draws at (art the game enlarges is stored at its own size) and flags (1: pixel art).
+        blob += struct.pack('<HH', round(meta.get('drawScale', 1.0) * 1000), 1 if meta.get('pixel') else 0)
         for w, h in sizes:
             blob += struct.pack('<HH', w, h)
         for i, (img, left, top) in enumerate(self.frames):
@@ -184,9 +187,9 @@ def _pot(n):
     return p
 
 
-def downscale(img, factor):
+def downscale(img, factor, pixel=False):
     w, h = max(1, round(img.width * factor)), max(1, round(img.height * factor))
-    return img.resize((w, h), Image.LANCZOS)
+    return img.resize((w, h), Image.NEAREST if pixel else Image.LANCZOS)
 
 
 class Sparrow:
@@ -206,14 +209,32 @@ class Sparrow:
         return sorted(out, key=lambda f: f[0])
 
 
+class Packer(Sparrow):
+    """Sprite-sheet packer atlas: png + txt lines 'name = x y w h' (the game's spirit)."""
+
+    def __init__(self, png, txt):
+        self.image = Image.open(png).convert('RGBA')
+        self.frames = []
+        for line in open(txt, encoding='utf-8'):
+            if '=' not in line:
+                continue
+            name, rect = line.split('=', 1)
+            x, y, w, h = (int(v) for v in rect.split())
+            self.frames.append((name.strip(), self.image.crop((x, y, x + w, y + h)), 0, 0))
+
+
 # ------------------------------------------------------------------ characters
 
 
 def bake_character(char_id, zoom, out_dir):
     path = os.path.join(ASSETS, 'preload', 'data', 'characters', char_id + '.json')
     data = json.load(open(path, encoding='utf-8'))
-    scale = SCREEN_SCALE * zoom * float(data.get('scale', 1.0))
+    full = SCREEN_SCALE * zoom * float(data.get('scale', 1.0))
     flip = bool(data.get('flipX', False))
+    pixel = bool(data.get('isPixel', False))
+    # Art the game enlarges (pixel characters at 6x) is stored at its own size and scaled by the GPU when drawn.
+    scale = min(full, 1.0)
+    draw_scale = full / scale
     atl = AtlasBuilder('char-' + char_id, fmt=ART_FORMAT)
     render = data.get('renderType', 'sparrow')
     main_ref = data.get('assetPath', '')
@@ -236,14 +257,17 @@ def bake_character(char_id, zoom, out_dir):
                     img, left, top = got
                     out.append((downscale(img, 0.5), left / 2, top / 2))
             return out
-        png, xml = asset_path(ref, '.png'), asset_path(ref, '.xml')
+        png = asset_path(ref, '.png')
+        xml = asset_path(ref, '.txt' if render == 'packer' else '.xml')
         if not png or not xml:
             return []
-        sp = sources.setdefault(png, Sparrow(png, xml))
+        if png not in sources:
+            sources[png] = Packer(png, xml) if render == 'packer' else Sparrow(png, xml)
+        sp = sources[png]
         fr = sp.prefix(anim['prefix'])
         if anim.get('frameIndices'):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
-        return [(downscale(img, scale), fx * scale, fy * scale) for _, img, fx, fy in fr]
+        return [(downscale(img, scale, pixel), fx * scale, fy * scale) for _, img, fx, fy in fr]
 
     wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer)$')
     origin = None
@@ -269,14 +293,17 @@ def bake_character(char_id, zoom, out_dir):
             img, left, top = atl.frames[ids[0]]
             origin = (left + img.width / 2, top + img.height)
     if origin is None:
-        raise SystemExit(f'[convert] {char_id}: no idle animation could be baked')
+        print(f'[convert] WARNING {char_id}: no idle animation could be baked, character skipped')
+        return False
     goff = data.get('offsets') or [0, 0]
     cam = data.get('cameraOffsets') or [0, 0]
     # The game puts a character's feet (centre bottom of its idle frame) on the stage position, plus its offsets.
     atl.meta = {'originX': int(round(origin[0] - goff[0] * scale)), 'originY': int(round(origin[1] - goff[1] * scale)),
-                'camX': int(round(cam[0] * scale)), 'camY': int(round(cam[1] * scale)),
-                'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4)}
+                'camX': int(round(cam[0] * scale)), 'camY': int(round(cam[1] * scale)),  # baked units, times drawScale
+                'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4),
+                'drawScale': draw_scale, 'pixel': pixel}
     atl.write(out_dir)
+    return True
 
 
 # ------------------------------------------------------------------ stages
@@ -286,36 +313,72 @@ def bake_stage(stage_id, out_dir):
     data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'stages', stage_id + '.json'), encoding='utf-8'))
     zoom = float(data.get('cameraZoom', 1.0))
     s = SCREEN_SCALE * zoom
+    libs = [data['directory']] if data.get('directory') else []
     atl = AtlasBuilder('stage-' + stage_id, fmt=ART_FORMAT)
     lines = []
     for prop in sorted(data.get('props', []), key=lambda p: p.get('zIndex', 0)):
         ref = prop.get('assetPath', '')
-        if prop.get('animType', 'sparrow') != 'sparrow' or ref.startswith('#'):
-            continue
-        png = asset_path(ref, '.png')
-        if not png:
-            continue
         sc = prop.get('scale', [1, 1])
         sc = sc if isinstance(sc, list) else [sc, sc]
-        img = Image.open(png).convert('RGBA')
-        if prop.get('animations'):
-            xml = asset_path(ref, '.xml')
-            if xml:
-                img = Sparrow(png, xml).frames[0][1]
-        img = img.resize((max(1, round(img.width * s * sc[0])), max(1, round(img.height * s * sc[1]))), Image.LANCZOS)
         pos = prop.get('position', [0, 0])
         scroll = prop.get('scroll', [1, 1])
+        z = prop.get('zIndex', 0)
+        pixel = bool(prop.get('isPixel', False))
+        if ref.startswith('#'):
+            # A solid colour: a 1x1 graphic scaled up by the game.
+            lines.append(f"rect|{ref[1:]}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(sc[0] * s)}|{round(sc[1] * s)}|{scroll[0]}|{scroll[1]}|{z}")
+            continue
+        img = None
+        draw = (1.0, 1.0)
+        if prop.get('animType') == 'animateatlas':
+            folder = asset_path(ref, '', libs)
+            if folder and os.path.isdir(folder):
+                aa = AnimateAtlas(folder)
+                start = prop.get('startingAnimation')
+                prefix = next((an['prefix'] for an in prop.get('animations', []) if an['name'] == start), None)
+                refs = aa.label_frames(prefix) if prefix else []
+                refs = refs or aa.label_frames(next(iter(aa.labels), '')) or [('main', 0)]
+                got = aa.render(refs[0], s * max(sc))
+                if got:
+                    img, left, top = got
+                    pos = [pos[0] + left / s, pos[1] + top / s]
+        else:
+            png = asset_path(ref, '.png', libs)
+            if not png:
+                print(f'[convert] stage {stage_id}: {ref} not found, skipped')
+                continue
+            img = Image.open(png).convert('RGBA')
+            if prop.get('animations') or prop.get('animType') in ('sparrow', 'packer'):
+                # Animated props keep their first frame (Sparrow .xml or packer .txt sheet).
+                xml, txt = asset_path(ref, '.xml', libs), asset_path(ref, '.txt', libs)
+                sp = Sparrow(png, xml) if xml else Packer(png, txt) if txt else None
+                if sp and sp.frames:
+                    first = prop['animations'][0].get('prefix', '') if prop.get('animations') else ''
+                    frames = sp.prefix(first) or sp.frames
+                    img = frames[0][1]
+            fx, fy = s * sc[0], s * sc[1]
+            bx, by = min(fx, 1.0), min(fy, 1.0)  # never enlarge in the file: the GPU scales by (fx / bx, fy / by)
+            img = img.resize((max(1, round(img.width * bx)), max(1, round(img.height * by))), Image.NEAREST if pixel else Image.LANCZOS)
+            draw = (fx / bx, fy / by)
+        if img is None:
+            continue
         tile = PAGE_MAX - 8  # wider props are cut into tiles that each fit a texture page
         for x0 in range(0, img.width, tile):
-            fid = atl.add_frame(img.crop((x0, 0, min(img.width, x0 + tile), img.height)), 0, 0)
-            lines.append(f"prop|{fid}|{round(pos[0] * s) + x0}|{round(pos[1] * s)}|{scroll[0]}|{scroll[1]}|{prop.get('zIndex', 0)}")
+            for y0 in range(0, img.height, tile):
+                piece = img.crop((x0, y0, min(img.width, x0 + tile), min(img.height, y0 + tile)))
+                if not piece.getbbox():
+                    continue
+                fid = atl.add_frame(piece, 0, 0)
+                lines.append(f"prop|{fid}|{round(pos[0] * s + x0 * draw[0])}|{round(pos[1] * s + y0 * draw[1])}|{scroll[0]}|{scroll[1]}|{z}"
+                             f"|{draw[0]:.4f}|{draw[1]:.4f}|{1 if pixel else 0}")
+    atl.meta = {'pixel': any(pr.get('isPixel') for pr in data.get('props', []))}
     for role, c in data.get('characters', {}).items():
         pos = c.get('position', [0, 0])
         cam = c.get('cameraOffsets', [0, 0])
         lines.append(f"char|{role}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(cam[0] * s)}|{round(cam[1] * s)}|{c.get('zIndex', 0)}")
     atl.write(out_dir)
     with open(os.path.join(out_dir, f'stage-{stage_id}.txt'), 'w') as f:
-        f.write('\n'.join(lines) + '\n')
+        f.write(f'zoom|{zoom}\n' + '\n'.join(lines) + '\n')
     return zoom
 
 
@@ -532,6 +595,33 @@ def bake_credits(out):
         f.write('\n'.join(lines))
 
 
+# Story-mode cutscenes (from the songs' scripts: darnell.hxc, 2hot.hxc, blazin.hxc): song, video, when.
+CUTSCENES = [('darnell', 'darnellCutscene', 'start'), ('2hot', '2hotCutscene', 'end'), ('blazin', 'blazinCutscene', 'end')]
+VIDEO_SIZE = (512, 288)  # 16:9, multiples of 16 (MPEG macroblocks) and of 8 (the console's YUV converter)
+
+
+def bake_videos(out, songs):
+    """Cutscenes as MPEG-1 video (decoded by pl_mpeg, converted to a texture by the Y2R hardware) + Vorbis sound."""
+    dst = os.path.join(out, 'videos')
+    lines = []
+    for song, video, when in CUTSCENES:
+        src = os.path.join(ASSETS, 'videos', 'videos', video + '.mp4')
+        if song not in songs or not os.path.exists(src):
+            continue
+        os.makedirs(dst, exist_ok=True)
+        w, h = VIDEO_SIZE
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-an', '-vf', f'scale={w}:{h}:flags=lanczos,fps=24',
+                        '-c:v', 'mpeg1video', '-b:v', '900k', '-maxrate', '1400k', '-bufsize', '1000k', '-g', '24', '-f', 'mpeg',
+                        os.path.join(dst, video + '.mpg')], check=True)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-vn', '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2',
+                        os.path.join(dst, video + '.ogg')], check=True)
+        lines.append(f'{song}|{video}|{when}')
+        size = sum(os.path.getsize(os.path.join(dst, video + e)) for e in ('.mpg', '.ogg'))
+        print(f'[convert] cutscene {video}: {size // 1024} KB')
+    with open(os.path.join(out, 'cutscenes.txt'), 'w') as f:
+        f.write('\n'.join(lines) + ('\n' if lines else ''))
+
+
 # ------------------------------------------------------------------ songs
 
 
@@ -606,10 +696,12 @@ def main():
     bake_mainmenu(gfx)
     bake_sounds(out)
     bake_credits(out)
-    zooms = {st: bake_stage(st, gfx) for st in sorted(stages)}
-    zoom = max(zooms.values()) if zooms else 1.0
+    bake_videos(out, wanted)
+    for st in sorted(stages):
+        bake_stage(st, gfx)
+    # Characters are baked at zoom 1; the engine applies each stage's camera zoom when it draws them.
     for c in sorted(chars):
-        bake_character(c, zoom, gfx)
+        bake_character(c, 1.0, gfx)
     bake_hud(gfx)
     with open(os.path.join(out, 'songs.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')

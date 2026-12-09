@@ -319,7 +319,7 @@ int main(void)
     if (scene == SCENE_PLAY)
     {
       playDraw();
-      drawPlayBottom();
+      if (!playInCutscene()) drawPlayBottom();
     }
     else
       menuDraw(scene);
