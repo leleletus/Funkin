@@ -438,6 +438,18 @@ static u32 autotestInput(Scene scene, u32 down)
       saveScreenshot("train");
     }
   }
+  if (autotest == AT_SONG && scene == SCENE_PLAY && playDopMs() >= 0)
+  {
+    // Pico (Pico Mix)'s doppelganger cutscene: one picture each time the camera moves.
+    static const float at[4] = {2000, 5000, 7500, 11800};
+    static int dopShot;
+    if (dopShot < 4 && playDopMs() >= at[dopShot])
+    {
+      char name[16];
+      snprintf(name, sizeof(name), "dop-%d", dopShot++);
+      saveScreenshot(name);
+    }
+  }
   if (autotest == AT_NOTES && scene == SCENE_PLAY)
   {
     static int shots;
@@ -636,7 +648,9 @@ int main(void)
     if (autotest == AT_SONG && scene == SCENE_PLAY && shotNext < shotCount && playStats()->songPos >= shotAt[shotNext] * 1000)
     {
       char name[64];
-      snprintf(name, sizeof(name), "ref-%s-%d", songs[playSong].id, (int)shotAt[shotNext]);
+      // ref-<song>-<seconds>, or ref-<song>-<milliseconds>ms for a time between seconds
+      if (shotAt[shotNext] == (int)shotAt[shotNext]) snprintf(name, sizeof(name), "ref-%s-%d", songs[playSong].id, (int)shotAt[shotNext]);
+      else snprintf(name, sizeof(name), "ref-%s-%dms", songs[playSong].id, (int)(shotAt[shotNext] * 1000 + 0.5f));
       saveScreenshot(name);
       shotNext++;
     }

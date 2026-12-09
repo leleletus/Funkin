@@ -503,6 +503,69 @@ def bake_doppelganger(gfx, out):
         remember(dst, *[p for p, _ in parts])
 
 
+def bake_spraycan(gfx):
+    """2hot's cans (2hot.hxc, SpraycanAtlasSprite.hxc): the can at the pile - (10, 550) from its timeline's bounds
+    corner, "Can Start" (kicked up), "Hit Pico" (not shot) or "Can Shot"; the shot's explosion at the can + (150, -250)
+    from frame 3, the one on Pico at + (750, -100). One atlas (spraycan), frames placed from the can's corner at zoom 1
+    (the engine scales them by the stage's zoom)."""
+    folder = asset_path('spraycanAtlas', '', ['weekend1'])
+    if not folder or not os.path.isdir(folder):
+        return
+    aa = AnimateAtlas(folder)
+    b0 = aa.bounds()
+    s = SCREEN_SCALE
+    atl = AtlasBuilder('spraycan', fmt=ART_FORMAT)
+    for name, label in (('start', 'Can Start'), ('hit', 'Hit Pico'), ('shot', 'Can Shot')):
+        ids = []
+        for r in aa.label_frames(label):
+            got = aa.render(r, s * 2)
+            if got:
+                img, left, top = got
+                ids.append(atl.add_frame(downscale(img, 0.5), round(left / 2 - b0[0] * s), round(top / 2 - b0[1] * s)))
+            else:
+                ids.append(atl.add_frame(EMPTY))
+        atl.add_anim(name, ids, 24, False)
+    images = os.path.join(ASSETS, 'weekend1', 'images')
+    for name, sheet, prefix, ox, oy in (('boom', 'SpraypaintExplosion', 'Explosion 1 movie0', 150, -250),
+                                        ('boomEZ', 'spraypaintExplosionEZ', 'explosion round 1 short0', 750, -100)):
+        png, xml = os.path.join(images, sheet + '.png'), os.path.join(images, sheet + '.xml')
+        if not (os.path.exists(png) and os.path.exists(xml)):
+            continue
+        frames = Sparrow(png, xml).prefix(prefix)
+        fps = 24
+        if len(frames) > 8:
+            frames, fps = frames[::2], 12
+        ids = [atl.add_frame(downscale(img, s), round((ox + fx) * s), round((oy + fy) * s)) for _, img, fx, fy in frames]
+        atl.add_anim(name, ids, fps, False)
+    atl.write(gfx)
+
+
+def bake_tankmen(gfx):
+    """TankmanSprite.hxc: tankmanKilled1's "tankman running" (looping) and "John Shot 1" / "2", at their own size
+    (the group's scale 1), frames placed in their frame box from the sprite's position; the "F" copies are flipped
+    (flipX = !goingRight) inside the box. 12 fps."""
+    png = os.path.join(ASSETS, 'week7', 'images', 'tankmanKilled1.png')
+    xml = png[:-4] + '.xml'
+    if not (os.path.exists(png) and os.path.exists(xml)):
+        return
+    sp = Sparrow(png, xml)
+    s = SCREEN_SCALE
+    atl = AtlasBuilder('tankmen', fmt=ART_FORMAT)
+    for name, prefix in (('run', 'tankman running'), ('shot1', 'John Shot 1'), ('shot2', 'John Shot 2')):
+        frames = sp.prefix(prefix)[::2]
+        for flip in (False, True):
+            ids = []
+            for fname, img, fx, fy in frames:
+                fw = sp.sizes.get(fname, img.size)[0]
+                small = downscale(img, s)
+                if flip:
+                    small = small.transpose(Image.FLIP_LEFT_RIGHT)
+                    fx = fw - (fx + img.width)
+                ids.append(atl.add_frame(small, round(fx * s), round(fy * s)))
+            atl.add_anim(name + ('F' if flip else ''), ids, 12, name == 'run')
+    atl.write(gfx)
+
+
 def adjust_color(img, brightness=0.0, hue=0.0, contrast=0.0, saturation=0.0):
     """AdjustColorShader (adjustColor.frag) on an RGBA picture: ((brightness / 255 + rgb) * hue matrix - 0.25) *
     contrast + 0.25, then * saturation matrix, on the straight (not premultiplied) colour; the same parameter
@@ -2110,6 +2173,12 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
             d = int(n['d']) % 4
             d = d - rnd.randint(0, 1) if d == 3 else d + rnd.randint(0, 1)
             shots.append({'t': n['t'], 'e': 'PlayAnimation', 'v': {'anim': f'shoot{d + 1}', 'target': 'gf'}})
+        # TankmanSpriteGroup.hxc: each picospeaker note may send a tankman running (the engine picks 1 in 16);
+        # songs/<id>/tankmen.txt: "<time ms> <direction 0-3>" per note.
+        if stage.startswith('tankmanBattlefield'):
+            with open(os.path.join(dst, 'tankmen.txt'), 'w') as f:
+                for n in sorted(chart['notes']['picospeaker'], key=lambda n: n['t']):
+                    f.write(f"{n['t']:.1f} {int(n['d']) % 4}\n")
     for d in diffs:
         notes = sorted(chart['notes'][d], key=lambda n: (n['t'], n['d']))
         events = sorted([e for e in chart.get('events', []) if e.get('e') in EVENT_TYPES] + shots, key=lambda e: e['t'])
@@ -2247,6 +2316,10 @@ def main():
         bake_character(c, 1.0, gfx, stage=st, shade=shade)
     if any(l.split('|')[0] == 'pico-pico' for l in lines):
         bake_doppelganger(gfx, out)
+    if any(l.split('|')[0] == '2hot' for l in lines):
+        bake_spraycan(gfx)
+    if any(l.split('|')[6].startswith('tankmanBattlefield') for l in lines):
+        bake_tankmen(gfx)
     bake_icons(gfx, chars)
     for style in sorted(STYLES):
         bake_hud(gfx, style)

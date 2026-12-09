@@ -37,8 +37,9 @@ echo "[cia] $HERE/$NAME.cia ($(du -h "$HERE/$NAME.cia" | cut -f1))"
 if [ $QR = 1 ]; then
   ip=$(ip -4 -o addr show scope global | awk '$2 !~ /^(wg|tun|docker|virbr)/ {sub(/\/.*/, "", $4); print $4; exit}')
   port=${PORT:-8080}
+  # Only the .cia is reachable: a folder holding a link to it (always the current build, no 300 MB copy).
   serve=$(mktemp -d)
-  cp "$HERE/$NAME.cia" "$serve/"
+  ln -s "$HERE/$NAME.cia" "$serve/$NAME.cia"
   url="http://$ip:$port/$NAME.cia"
   qrencode -s 8 -o "$HERE/$NAME-cia-qr.png" "$url"
   echo "[cia] QR for $url: $HERE/$NAME-cia-qr.png (FBI > Remote Install > Scan QR Code)"

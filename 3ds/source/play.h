@@ -8,6 +8,7 @@ void playExit(void);
 bool playInCutscene(void);
 bool playInDeath(void);
 bool playInDialogue(void);
+float playDopMs(void);
 float playFirstPlayerNote(void); // autotests
 void drawPlayIcons(float ox, float oy, float px, float py);
 bool playTrainPassing(void); // autotests

@@ -502,6 +502,231 @@ static bool blazinReact(int kind, bool miss)
   return true;
 }
 
+// 2hot.hxc's cans (SpraycanAtlasSprite.hxc, convert_assets.py bake_spraycan): Darnell's kickCan note sends one up
+// from the pile ("Can Start"); if Pico's shot hits it, "Can Shot" with an explosion from its 3rd frame and the stage
+// (not the characters nor the cans) goes 0x111111, then 0x222222 back to white over 1.4 s; otherwise it hits Pico
+// ("Hit Pico") and explodes on him.
+enum { CAN_UP, CAN_HIT, CAN_SHOT, CAN_BOOM_PICO };
+typedef struct
+{
+  bool on;
+  u8 state;
+  float ms;
+} Can;
+#define MAX_CANS 4
+static Can cans[MAX_CANS];
+static Atlas canAtlas;
+static int canAnim[5] = {-1, -1, -1, -1, -1}; // start, hit, shot, boom, boomEZ
+static float canDarkMs = -1;
+static int pileProp = -1;
+
+static float canAnimMs(int which)
+{
+  if (which < 0 || canAnim[which] < 0) return 0;
+  const AtlasAnim *an = &canAtlas.anims[canAnim[which]];
+  return an->count * 1000.0f / (an->fps ? an->fps : 24);
+}
+
+static void canSpawn(void)
+{
+  logLine("can kicked at %.0f ms (atlas %d frames, pile %d)", st.songPos, canAtlas.frameCount, pileProp);
+  if (!canAtlas.frameCount) return;
+  for (int i = 0; i < MAX_CANS; i++)
+    if (!cans[i].on)
+    {
+      cans[i] = (Can){true, CAN_UP, 0};
+      return;
+    }
+}
+
+static void canShoot(void)
+{
+  for (int i = 0; i < MAX_CANS; i++)
+    if (cans[i].on && cans[i].state == CAN_UP)
+    {
+      cans[i].state = CAN_SHOT;
+      cans[i].ms = 0;
+      canDarkMs = 0;
+      logLine("can shot at %.0f ms", st.songPos);
+      return;
+    }
+}
+
+static void canUpdate(float dt)
+{
+  if (canDarkMs >= 0 && (canDarkMs += dt) > 1450) canDarkMs = -1;
+  for (int i = 0; i < MAX_CANS; i++)
+  {
+    Can *c = &cans[i];
+    if (!c->on) continue;
+    c->ms += dt;
+    if (c->state == CAN_UP && c->ms >= canAnimMs(0)) c->state = CAN_HIT, c->ms = 0;
+    else if (c->state == CAN_HIT && c->ms >= canAnimMs(1)) c->state = CAN_BOOM_PICO, c->ms = 0;
+    else if (c->state == CAN_SHOT && c->ms >= fmaxf(canAnimMs(2), 125 + canAnimMs(3))) c->on = false;
+    else if (c->state == CAN_BOOM_PICO && c->ms >= canAnimMs(4)) c->on = false;
+  }
+}
+
+static void canDrawAnim(int which, float ms, float x, float y, float depth)
+{
+  if (which < 0 || canAnim[which] < 0 || ms < 0) return;
+  const AtlasAnim *an = &canAtlas.anims[canAnim[which]];
+  int f = (int)(ms * an->fps / 1000.0f);
+  if (f >= an->count) return;
+  atlasDrawFrameScaled(&canAtlas, an->frames[f], x, y, depth, 1.0f, stageZoom);
+}
+
+// The cans (explosions = false) or their explosions, from the can's corner: the pile - (10, 550).
+static void canDraw(bool explosions, float depth)
+{
+  if (pileProp < 0) return;
+  const Prop *pr = &props[pileProp];
+  float k = TOP_W / 1280.0f * stageZoom;
+  float x = pr->x - 10 * k - (camX - TOP_W / 2), y = pr->y - 550 * k - (camY - TOP_H / 2);
+  for (int i = 0; i < MAX_CANS; i++)
+  {
+    const Can *c = &cans[i];
+    if (!c->on) continue;
+    if (!explosions)
+      canDrawAnim(c->state == CAN_UP ? 0 : c->state == CAN_HIT ? 1 : c->state == CAN_SHOT ? 2 : -1, c->ms, x, y, depth);
+    else if (c->state == CAN_SHOT)
+      canDrawAnim(3, c->ms - 125, x, y, depth);
+    else if (c->state == CAN_BOOM_PICO)
+      canDrawAnim(4, c->ms, x, y, depth);
+  }
+}
+
+// Stress's running tankmen (TankmanSpriteGroup.hxc, TankmanSprite.hxc): 1 in 16 of the picospeaker notes
+// (songs/<id>/tankmen.txt) sends one running 3 s ahead, at most 4 at once, at zIndex 30. Notes 2-3 come from
+// the left (flipped), 0-1 from the right; x = 1280 * 0.02 - end + (song - time) * speed, or 1280 * 0.74 + end - ...,
+// y 250-300. At its time it is shot ("John Shot 1/2", moved by -(300, 200)), flickers from its 10th frame for
+// 0.3 s (every 0.1 s) and 0.3 s (every 0.05 s), then is gone.
+typedef struct
+{
+  bool on, right;
+  u8 shotAnim;
+  float time, end, speed, y, runStart;
+} Tankman;
+static Tankman tankmen[4];
+static float *tmTimes;
+static u8 *tmDirs;
+static int tmCount, tmNext;
+static Atlas tmAtlas;
+static int tmAnim[6] = {-1, -1, -1, -1, -1, -1}; // run, shot1, shot2, then the flipped ones
+
+static float frand(float a, float b)
+{
+  return a + (b - a) * (rand() / (float)RAND_MAX);
+}
+
+static void tankmenLoad(void)
+{
+  tmCount = tmNext = 0;
+  memset(tankmen, 0, sizeof(tankmen));
+  char path[96];
+  snprintf(path, sizeof(path), DATA "/songs/%s/tankmen.txt", song->id);
+  FILE *f = fopen(path, "r");
+  if (!f) return;
+  if (!atlasLoad(&tmAtlas, DATA "/gfx", "tankmen"))
+  {
+    fclose(f);
+    return;
+  }
+  static const char *names[6] = {"run", "shot1", "shot2", "runF", "shot1F", "shot2F"};
+  for (int i = 0; i < 6; i++)
+    tmAnim[i] = atlasFind(&tmAtlas, names[i]);
+  int cap = 0;
+  float t;
+  int d;
+  while (fscanf(f, "%f %d", &t, &d) == 2)
+  {
+    if (rand() % 16) continue; // FlxG.random.bool(1 / 16 * 100)
+    if (tmCount == cap)
+    {
+      cap = cap ? cap * 2 : 64;
+      tmTimes = realloc(tmTimes, cap * sizeof(float));
+      tmDirs = realloc(tmDirs, cap);
+    }
+    tmTimes[tmCount] = t;
+    tmDirs[tmCount++] = d;
+  }
+  fclose(f);
+  logLine("tankmen: %d of the picospeaker notes", tmCount);
+}
+
+static void tankmenFree(void)
+{
+  atlasFree(&tmAtlas);
+  free(tmTimes);
+  free(tmDirs);
+  tmTimes = NULL;
+  tmDirs = NULL;
+  tmCount = tmNext = 0;
+}
+
+static void tankmenUpdate(void)
+{
+  if (!tmAtlas.frameCount) return;
+  float pos = (float)st.songPos;
+  while (tmNext < tmCount && tmTimes[tmNext] <= pos + 3000)
+  {
+    // FlxTypedGroup.recycle with 4 at most: a free one, else the oldest is reused.
+    int slot = 0;
+    for (int i = 0; i < 4; i++)
+      if (!tankmen[i].on)
+      {
+        slot = i;
+        break;
+      }
+      else if (tankmen[i].time < tankmen[slot].time) slot = i;
+    Tankman *m = &tankmen[slot];
+    m->on = true;
+    m->time = tmTimes[tmNext];
+    m->right = !(tmDirs[tmNext] == 2 || tmDirs[tmNext] == 3);
+    m->end = frand(50, 200);
+    m->speed = frand(0.6f, 1.0f);
+    m->y = 200 + 50 + rand() % 51;
+    m->shotAnim = 1 + rand() % 2;
+    m->runStart = frand(0, 1000);
+    tmNext++;
+  }
+}
+
+static void tankmenDraw(float depth)
+{
+  if (!tmAtlas.frameCount) return;
+  float pos = (float)st.songPos, k = TOP_W / 1280.0f * stageZoom;
+  for (int i = 0; i < 4; i++)
+  {
+    Tankman *m = &tankmen[i];
+    if (!m->on) continue;
+    float since = pos - m->time;
+    bool shot = since >= 0;
+    float x = m->right ? 1280 * 0.74f + m->end - (shot ? 0 : since) * m->speed : 1280 * 0.02f - m->end + (shot ? 0 : since) * m->speed;
+    float y = m->y;
+    int which = (shot ? m->shotAnim : 0) + (m->right ? 0 : 3); // flipX = !goingRight
+    if (tmAnim[which] < 0) continue;
+    const AtlasAnim *an = &tmAtlas.anims[tmAnim[which]];
+    int f;
+    if (!shot) f = (int)((m->runStart + pos) * an->fps / 1000.0f) % an->count;
+    else
+    {
+      x -= 300;
+      y -= 200;
+      float flick = since - 10 * 1000.0f / 24; // FlxFlicker from the shot's 10th frame
+      if (flick >= 600)
+      {
+        m->on = false;
+        continue;
+      }
+      if (flick >= 0 && (int)(flick < 300 ? flick / 100 : (flick - 300) / 50) % 2 == 0) continue;
+      f = (int)(since * an->fps / 1000.0f);
+      if (f >= an->count) f = an->count - 1;
+    }
+    atlasDrawFrameScaled(&tmAtlas, an->frames[f], x * k - (camX - TOP_W / 2), y * k - (camY - TOP_H / 2), depth, 1.0f, stageZoom);
+  }
+}
+
 // Every character that sings on `side`'s notes (sserafimSing switches them between the player and the opponent).
 static void singAll(int side, int dir, bool miss, int kind)
 {
@@ -510,6 +735,8 @@ static void singAll(int side, int dir, bool miss, int kind)
   // shot, shootMISS when the shot is missed).
   if (kind >= 40 && kind <= 44)
   {
+    if (kind == 41) canSpawn();
+    if (kind == 44 && !miss) canShoot();
     static const char *CAN_ANIM[5] = {"lightCan", "kickCan", "kneeCan", "cock", "shoot"};
     Character *c = &chars[kind <= 42 ? 1 : 0];
     charPlayEvent(c, miss && kind >= 43 ? "shootMISS" : CAN_ANIM[kind - 40]);
@@ -693,6 +920,13 @@ static void charFocus(int who)
   camTargetY = c->y + c->atlas.camY * k0 - c->atlas.frameH * k / 2 + c->camOffY;
 }
 
+// FlxCamera's follow: each frame the camera moves 1 - (1 - followLerp)^(elapsed * 60) of the way to its target;
+// PlayState's followLerp is Constants.DEFAULT_CAMERA_FOLLOW_RATE (0.04).
+static float camFollow(float lerp, float dt)
+{
+  return 1.0f - powf(1.0f - lerp, dt * 60.0f / 1000.0f);
+}
+
 // phillyTrainErect.hxc's cutscene before Pico (Pico Mix): two Picos (char-dop-*, see convert_assets.py
 // bake_doppelganger) stand in for Pico and his double, one shoots (50/50) and the other spits his cigarette, over 13 s
 // of music; the camera goes to their middle, the spitter at 4 s, the shooter at 6.3 s and the spitter again at 8.75 s.
@@ -797,6 +1031,9 @@ void playExit(void)
   audioClose(1);
   chartFree(&chart);
   atlasFree(&stageAtlas);
+  atlasFree(&canAtlas);
+  pileProp = -1;
+  tankmenFree();
   atlasFree(&hud);
   atlasFree(&icons);
   for (int i = 0; i < NCHARS; i++)
@@ -1046,6 +1283,10 @@ static void sserafimBeat(int beat)
 
 static void resetSong(void)
 {
+  tmNext = 0; // the tankmen and cans start over with the song
+  memset(tankmen, 0, sizeof(tankmen));
+  memset(cans, 0, sizeof(cans));
+  canDarkMs = -1;
   for (u32 i = 0; i < chart.noteCount; i++)
   {
     chart.notes[i].hit = chart.notes[i].missed = 0;
@@ -1197,6 +1438,15 @@ bool playEnter(int index, const char *d)
   }
   blazinStage = strcmp(song->stage, "phillyBlazin") == 0;
   rainy = blazinStage || strncmp(song->stage, "phillyStreets", 13) == 0;
+  memset(cans, 0, sizeof(cans));
+  canDarkMs = -1;
+  tankmenLoad();
+  if (strcmp(song->id, "2hot") == 0 && atlasLoad(&canAtlas, DATA "/gfx", "spraycan"))
+  {
+    static const char *names[5] = {"start", "hit", "shot", "boom", "boomEZ"};
+    for (int i = 0; i < 5; i++)
+      canAnim[i] = atlasFind(&canAtlas, names[i]);
+  }
   for (int i = 0; blazinStage && i < 3; i++)
   {
     snprintf(path, sizeof(path), DATA "/sfx/Lightning%d.pcm", i + 1);
@@ -1347,6 +1597,9 @@ bool playEnter(int index, const char *d)
   }
   if (f) fclose(f);
   qsort(props, propCount, sizeof(Prop), cmpProp);
+  pileProp = -1;
+  for (int i = 0; canAtlas.frameCount && i < propCount; i++)
+    if (strcmp(props[i].name, "spraycanPile") == 0) pileProp = i;
   // The "-dark" characters' lit copies (char-<id>.twin, from their scripts): in the free slots, behind their owner.
   for (int i = 0; i < 3; i++)
   {
@@ -1645,7 +1898,7 @@ static Scene deathUpdate(float dt, u32 down)
   }
   else
   {
-    float k = 1.0f - powf(0.04f, dt / 1000.0f);
+    float k = camFollow(0.02f, dt); // GameOverSubState follows at half the rate
     camX += (camTargetX - camX) * k;
     camY += (camTargetY - camY) * k;
   }
@@ -1765,7 +2018,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
     int at = dopMs < 4000 ? 0 : dopMs < 6300 ? 1 : dopMs < 8750 ? 2 : 1;
     camTargetX = dopFocus[at][0];
     camTargetY = dopFocus[at][1];
-    float k = 1.0f - powf(0.04f, dt / 1000.0f);
+    float k = camFollow(0.04f, dt);
     camX += (camTargetX - camX) * k;
     camY += (camTargetY - camY) * k;
     if (dopMs < 13000 && !(down & KEY_A)) return SCENE_PLAY;
@@ -2084,6 +2337,8 @@ Scene playUpdate(float dt, u32 down, u32 held)
     strumConfirm[i] = strumConfirm[i] > dt ? strumConfirm[i] - dt : 0;
   popup.age += dt;
   iconBopMs += dt;
+  canUpdate(dt);
+  tankmenUpdate();
   for (int i = 0; i < NCHARS; i++)
     charUpdate(&chars[i], dt);
   if (sserafim || blazinStage || spooky || rainy) sserafimUpdate(dt); // stage script clock and prop fades
@@ -2154,7 +2409,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
   hudZoom = 1.0f + (hudZoom - 1.0f) * decay;
   for (int i = 0; i < 4; i++)
     if (splashMs[i] >= 0 && (splashMs[i] += dt) > 300) splashMs[i] = -1;
-  float k = 1.0f - powf(0.04f, dt / 1000.0f);
+  float k = camFollow(0.04f, dt);
   camX += (camTargetX - camX) * k;
   camY += (camTargetY - camY) * k;
   if (down & KEY_SELECT) st.finished = true; // skip to the results (testing)
@@ -2418,15 +2673,41 @@ void playDraw(void)
   // The scene's darkness (sserafim.hxc's shaders) is a black layer over the stage and the characters, drawn before
   // the dust: colour tints (C2D_PlainImageTint with a blend) do not show in Azahar, only their transparency.
   float dark = sserafim ? sceneDarkness() : 0.0f;
+  int firstCharZ = 1 << 30; // the lowest character drawn (unused slots have z 0)
+  for (int i = 0; i < NCHARS; i++)
+    if (chars[i].loaded && !chars[i].isTwin && chars[i].z < firstCharZ) firstCharZ = chars[i].z;
+  bool canLayerDone = !canAtlas.frameCount, tankmenDone = !tmAtlas.frameCount;
   for (int p = 0; p <= propCount; p++)
   {
     int z = p < propCount ? props[p].z : 1 << 30;
+    if (!tankmenDone && z > 30) // the tankmen group's zIndex
+    {
+      tankmenDone = true;
+      tankmenDraw(depth);
+      depth += 0.005f;
+    }
+    if (!canLayerDone && firstCharZ <= z)
+    {
+      canLayerDone = true;
+      // 2hot: the stage behind the characters darkens when a can is shot; the cans are not darkened.
+      if (canDarkMs >= 0)
+      {
+        float g = canDarkMs < 1000.0f / 24 ? 0x11 : 0x22 + (0xFF - 0x22) * fminf(1, (canDarkMs - 1000.0f / 24) / 1400);
+        C2D_DrawRectSolid(-TOP_W, -TOP_H, depth, TOP_W * 3, TOP_H * 3, C2D_Color32(0, 0, 0, (u8)(255 - g)));
+        depth += 0.005f;
+      }
+    }
     while (ci < NCHARS && chars[order[ci]].z <= z)
     {
       charDraw(&chars[order[ci++]], depth);
       depth += 0.005f;
     }
     if (p == propCount) break;
+    if (p == pileProp)
+    {
+      canDraw(false, depth); // the cans: zIndex the pile's - 1 (in front of the characters)
+      depth += 0.005f;
+    }
     Prop *pr = &props[p];
     if (pr->alpha <= 0.004f) continue;
     atlasShade = 0.0f;
@@ -2502,6 +2783,8 @@ void playDraw(void)
   }
   if (dark > 0.004f)
     C2D_DrawRectSolid(-TOP_W, -TOP_H, depth, TOP_W * 3, TOP_H * 3, C2D_Color32(0, 0, 0, (u8)(255 * dark)));
+  depth += 0.005f;
+  canDraw(true, depth); // the explosions, over the stage
   depth += 0.005f;
   for (int i = 0; i < backdropCount; i++)
   {
@@ -2590,6 +2873,12 @@ float playFirstPlayerNote(void)
   for (u32 i = 0; i < chart.noteCount; i++)
     if (chart.notes[i].lane < 4) return chart.notes[i].time;
   return 0;
+}
+
+// The doppelganger cutscene's clock (ms), or -1 when it is not playing (autotest screenshots).
+float playDopMs(void)
+{
+  return cutMode == CUT_DOP ? dopMs : -1;
 }
 
 bool playInDialogue(void)
