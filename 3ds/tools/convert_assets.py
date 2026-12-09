@@ -245,6 +245,92 @@ class Packer(Sparrow):
 SPEAKERS = 'speakers'  # the symbol of Girlfriend's speakers in her Animate atlases (gf, gfCar, gf-christmas, ...)
 
 
+class LipSyncRig:
+    """Spaghetti's lip sync (SserafimLipSyncSprite): a mouth atlas played at 24 fps from the song position, pinned on
+    the "mouth ..." symbol of each frame with an offset and angle per animation (the character's script). The mouths
+    are baked once (mouth-<variant>: the distinct mouths, plus a track of which one shows on each 1/24 s), and each
+    character frame gets the affine matrix from lip sync space to the frame (char-<id>.mth)."""
+    baked = set()
+
+    def __init__(self, script, char_id):
+        self.keyword = re.search(r'getFramesWithKeyword\("([^"]+)"\)', script).group(1)
+        m = re.search(r"new SserafimLipSyncSprite\(0, 0(?:, '([^']+)')?\)", script)
+        self.variant = 'sserafim-lipsync' + ('-' + m.group(1) if m and m.group(1) else '')
+        self.flip = 'lipSyncSprite.flipX = true' in script
+        self.offsets = {k: (float(x), float(y), float(a)) for k, x, y, a in re.findall(
+            r"'([\w-]+)' => \{\s*offset: \[(-?[\d.]+), (-?[\d.]+)\],\s*angle: (-?[\d.]+)", script)}
+        self.lips = AnimateAtlas(asset_path('sserafim:' + self.variant, ''))
+        b = self.lips.bounds()
+        self.b0 = (b[0], b[1])
+        self.origin = ((b[2] - b[0]) / 2, (b[3] - b[1]) / 2)
+
+    @staticmethod
+    def for_character(char_id):
+        path = os.path.join(ASSETS, 'preload', 'scripts', 'characters', char_id + '.hxc')
+        if not os.path.exists(path):
+            return None
+        script = open(path, encoding='utf-8').read()
+        if 'SserafimLipSyncSprite' not in script or 'getFramesWithKeyword' not in script:
+            return None
+        return LipSyncRig(script, char_id)
+
+    def anchor(self, src, anim_name, scale, flip):
+        """Matrix from lip sync space to the baked frame (None: no mouth in this frame). flixel-animate's
+        FlxSpriteElement takes only the position of the symbol it sits in and adds that symbol's rotation to the
+        sprite's angle (no scale, no mirror); the sprite then draws its timeline from its bounds corner, flipped inside
+        that box, rotated around its centre, at that position minus its offset (FlxAnimate.prepareDrawMatrix)."""
+        atlas, ref = src
+        found = atlas.instances(ref, 1.0, self.keyword)
+        if not found:
+            return None
+        a, b, c, d, px, py = found[0]
+        if flip:  # the character is mirrored (baked frames: x -> -x), and so is the parent matrix
+            a, c, px = -a, -c, -px
+        ox, oy, ang = self.offsets.get(anim_name, self.offsets.get('idle', (0, 0, 0)))
+        t = math.radians(ang) + math.atan2(b, a)
+        cs, sn = math.cos(t), math.sin(t)
+        bw, bh = self.origin[0] * 2, self.origin[1] * 2
+        ux, uy = self.origin
+        # p -> q = p - B0 -> flipX: (bw - q.x, q.y) -> R(t) about the origin -> + position + origin - offset.
+        fx = -1.0 if self.flip else 1.0
+        lin = (cs * fx, sn * fx, -sn, cs)  # (a, b, c, d) of R * F
+        qx0 = (bw if self.flip else 0.0) - fx * self.b0[0]  # F(-B0) x part (constant)
+        qy0 = -self.b0[1]
+        # R * ((qx0, qy0) - origin) + position + origin - offset
+        rx, ry = qx0 - ux, qy0 - uy
+        tx = cs * rx - sn * ry + px + ux - ox
+        ty = sn * rx + cs * ry + py + uy - oy
+        g = (lin[0], lin[1], lin[2], lin[3], tx, ty)
+        return tuple(v * scale for v in g)
+
+    def bake(self, out_dir, scale):
+        key = (self.variant, round(scale, 4))
+        if key in LipSyncRig.baked:
+            return
+        LipSyncRig.baked.add(key)
+        atl = AtlasBuilder(f'mouth-{self.variant}', fmt='rgba4')
+        track = []
+        for i in range(self.lips._length(self.lips.main)):
+            got = self.lips.render(('main', i), scale * 2)
+            if not got:
+                track.append(0xFFFF)
+                continue
+            img, left, top = got
+            track.append(atl.add_frame(downscale(img, 0.5), round(left / 2), round(top / 2)))
+        atl.meta = {'drawScale': 1.0 / scale}  # lip sync units per baked pixel
+        atl.write(out_dir)
+        with open(os.path.join(out_dir, f'mouth-{self.variant}.trk'), 'wb') as f:
+            f.write(struct.pack(f'<{len(track)}H', *track))  # u16 per 1/24 s
+        print(f'[convert] {self.variant}: {len(atl.frames)} mouths for {len(track)} lip sync frames')
+
+
+def _mul_affine(p, c):
+    a1, b1, c1, d1, x1, y1 = p
+    a2, b2, c2, d2, x2, y2 = c
+    return (a1 * a2 + c1 * b2, b1 * a2 + d1 * b2, a1 * c2 + c1 * d2, b1 * c2 + d1 * d2,
+            a1 * x2 + c1 * y2 + x1, b1 * x2 + d1 * y2 + y1)
+
+
 def split_speakers(atlas, ref, scale, full):
     """The parts of a frame drawn in order: [back, speakers, front], each (image, left, top) or None (Girlfriend's
     hair goes behind her speakers, the rest of her in front). None when drawing the parts in that order would not
@@ -332,9 +418,9 @@ def bake_character(char_id, zoom, out_dir):
                 layers = split_speakers(atlas, r, scale * 2, got) if split and SPEAKERS in atlas.symbols else None
                 if layers and layers[2]:
                     half = [(downscale(p[0], 0.5), p[1] / 2, p[2] / 2) if p else None for p in layers]
-                    out.append(half[2] + ((half[0], half[1]),))
+                    out.append(half[2] + ((half[0], half[1]), (atlas, r)))
                 else:
-                    out.append((downscale(img, 0.5), left / 2, top / 2, None))
+                    out.append((downscale(img, 0.5), left / 2, top / 2, None, (atlas, r)))
             return out
         png = asset_path(ref, '.png')
         xml = asset_path(ref, '.txt' if render == 'packer' else '.xml')
@@ -346,9 +432,14 @@ def bake_character(char_id, zoom, out_dir):
         fr = sp.prefix(anim['prefix'])
         if anim.get('frameIndices'):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
-        return [(downscale(img, scale, pixel), fx * scale, fy * scale, None) for _, img, fx, fy in fr]
+        return [(downscale(img, scale, pixel), fx * scale, fy * scale, None, None) for _, img, fx, fy in fr]
 
-    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall|shoot[1-4]|combo\d+|drop\d+)$')
+    # Sing variants: "-<suffix>" poses chosen by note kinds or events (Spaghetti: Sakura's -joint / -bf1 / -bf2, GF's
+    # -beautiful); doorclosed / kick1 / kick2: Yunjin's door kick in Spaghetti.
+    rig = LipSyncRig.for_character(char_id)
+    rig_lines = []
+    wanted = re.compile(r'^((idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?)(-[a-z0-9]+)?|hey|cheer|scared|hairBlow|hairFall'
+                        r'|shoot[1-4]|combo\d+|drop\d+|doorclosed|kick[12])$')
     origin = None
     # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
     # defines singUP twice: first as its death loop, then as the real one).
@@ -365,7 +456,7 @@ def bake_character(char_id, zoom, out_dir):
         if len(frames) > 8 and fps >= 24:  # long animations at 12 fps: half the texture memory, hardly visible at 240p
             frames, fps = frames[::2], fps // 2
         # Reactions (scared, hair, combo, drop, hey, cheer) play now and then: at most 8 frames, spread evenly.
-        if not re.match(r'^(idle|danceLeft|danceRight|sing)', anim['name']) and len(frames) > 8:
+        if not re.match(r'^(idle|danceLeft|danceRight|sing|kick|doorclosed)', anim['name']) and len(frames) > 8:
             step = len(frames) / 8
             fps = max(1, round(fps / step))
             frames = [frames[int(i * step)] for i in range(8)]
@@ -374,7 +465,10 @@ def bake_character(char_id, zoom, out_dir):
         # once instead of inside every frame of hers. All or none of an animation's frames are split.
         split = all(f[3] for f in frames)
         ids, spk_ids, back_ids = [], [], []
-        for img, left, top, under in frames:
+        mouth = []
+        for img, left, top, under, src in frames:
+            if rig and src:
+                mouth.append(rig.anchor(src, anim['name'], scale, flip))
             if under and not split:
                 img, left, top = merge_layers([under[0], under[1], (img, left, top)])
             ids.append(add_flipped(atl, img, left, top, flip))
@@ -384,6 +478,9 @@ def bake_character(char_id, zoom, out_dir):
         off = anim.get('offsets') or [0, 0]
         loop = bool(anim.get('looped', False))
         atl.add_anim(anim['name'], ids, fps, loop, (off[0] * scale, off[1] * scale))
+        if rig and mouth:
+            rig_lines.append(f"anim|{anim['name']}|{len(mouth)}")
+            rig_lines += ['|'.join(f'{v:.4f}' for v in g) if g else '-' for g in mouth]
         if split:
             atl.add_anim('~' + anim['name'], spk_ids, fps, loop, (off[0] * scale, off[1] * scale))
             if any(f[3][0] for f in frames):
@@ -409,7 +506,7 @@ def bake_character(char_id, zoom, out_dir):
         fps = int(anim.get('frameRate', 24))
         if len(frames) > 8 and fps >= 24:
             frames, fps = frames[::2], fps // 2
-        ids = [add_flipped(death, img, left, top, flip) for img, left, top, _ in frames[:40]]
+        ids = [add_flipped(death, img, left, top, flip) for img, left, top, _, _ in frames[:40]]
         off = anim.get('offsets') or [0, 0]
         death.add_anim(anim['name'], ids, fps, anim['name'] == 'deathLoop', (off[0] * scale, off[1] * scale))
     goff = data.get('offsets') or [0, 0]
@@ -420,6 +517,10 @@ def bake_character(char_id, zoom, out_dir):
                 'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4),
                 'drawScale': draw_scale, 'pixel': pixel}
     atl.write(out_dir)
+    if rig and rig_lines:
+        with open(os.path.join(out_dir, f'char-{char_id}.mth'), 'w') as f:
+            f.write(f'mouth|{rig.variant}\n' + '\n'.join(rig_lines) + '\n')
+        rig.bake(out_dir, scale)
     if death.anims:
         death.meta = dict(atl.meta)
         death.write(out_dir)
@@ -482,6 +583,35 @@ def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel):
 
 
 
+# What a stage's script (data/stages/<id>.hxc) changes in its props, for stages the engine knows:
+#  hide: props the script hides during the song; alpha: props the script starts invisible (it shows them later);
+#  add: props the script creates; overlay: screen-space pictures (400x240, centre x, centre y, scale);
+#  extra: characters the script adds (id, feet x, feet y, scroll x, scroll y, zIndex).
+STAGE_SCRIPTS = {
+    'sserafim': {
+        # sserafim.hxc: cutscene-only props, the placeholder floor; the door appears when Yunjin kicks it open.
+        'hide': {'backTablesCutscene', 'burgerCutscene', 'fucker'},
+        'alpha': {'truckDoor': 0.0},
+        # PerspectiveSprite 'floor': bottom centre at (760, 1375), scroll 1.05 there and 0.93 at the top.
+        'add': [{'name': 'floor', 'assetPath': 'floor', 'position': [760 - 2681, 1375 - 754], 'scroll': [0.99, 0.99],
+                 'zIndex': 11}],
+        # SEEYOU1 centred, SEEYOU2 40 px from the bottom right corner, both at 0.67 on the cutscene camera.
+        'overlay': [('end1', 'end/end1', 0.5, 0.5), ('end2', 'end/end2', -40, -40)],
+        # The dust (FlxBackdrop, repeated sideways) as resetClear() leaves it: image, x, y, scroll, scale, velocity,
+        # colour; startClear() then moves it down by dy and fades it out over the given seconds.
+        'backdrop': [('dust/dustMid', -650, -400, 1.1, 1.5, 350, 0x98847d, 100, 20),
+                     ('dust/dustBack', -650, -450, 1.15, 1.5, -300, 0x8b6c63, 200, 16),
+                     ('dust/dustMid', -650, -600, 1.2, 2.0, -200, 0x6e645c, 150, 24),
+                     ('dust/dustBack', -650, -1500, 1.25, 3.5, -150, 0x886a60, 100, 16)],
+        # Yunjin: (-621, 154) in the script, plus (+28, -60) measured so that her kicked door (kick2, frame 22) lands
+        # exactly on the static truckDoor prop the script shows next (99.8 % overlap); the game's origin for Animate
+        # characters (its hitbox) differs from the engine's (the idle frame's bottom centre) by that much for her.
+        'extra': [('sserafim-yunjin', -621 + 28, 154 - 60, 0.95, 0.95, 1000), ('sserafim-chaewon', 687, 98, 0.95, 0.95, 1000),
+                  ('sserafim-eunchae', 770, 675, 0.97, 0.97, 1000)],
+    },
+}
+
+
 def bake_stage(stage_id, out_dir):
     data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'stages', stage_id + '.json'), encoding='utf-8'))
     zoom = float(data.get('cameraZoom', 1.0))
@@ -489,7 +619,10 @@ def bake_stage(stage_id, out_dir):
     libs = [data['directory']] if data.get('directory') else []
     atl = AtlasBuilder('stage-' + stage_id, fmt=ART_FORMAT)
     lines = []
-    for prop in sorted(data.get('props', []), key=lambda p: p.get('zIndex', 0)):
+    script = STAGE_SCRIPTS.get(stage_id, {})
+    props = [p for p in data.get('props', []) if p.get('name') not in script.get('hide', ())] + script.get('add', [])
+    for prop in sorted(props, key=lambda p: p.get('zIndex', 0)):
+        alpha = float(script.get('alpha', {}).get(prop.get('name'), prop.get('alpha', 1.0)))
         ref = prop.get('assetPath', '')
         sc = prop.get('scale', [1, 1])
         sc = sc if isinstance(sc, list) else [sc, sc]
@@ -499,7 +632,8 @@ def bake_stage(stage_id, out_dir):
         pixel = bool(prop.get('isPixel', False))
         if ref.startswith('#'):
             # A solid colour: a 1x1 graphic scaled up by the game.
-            lines.append(f"rect|{ref[1:]}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(sc[0] * s)}|{round(sc[1] * s)}|{scroll[0]}|{scroll[1]}|{z}")
+            lines.append(f"rect|{ref[1:]}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(sc[0] * s)}|{round(sc[1] * s)}|{scroll[0]}|{scroll[1]}|{z}"
+                         f"|{prop.get('name', '')}|{alpha:g}")
             continue
         img = None
         draw = (1.0, 1.0)
@@ -548,12 +682,40 @@ def bake_stage(stage_id, out_dir):
                     continue
                 fid = atl.add_frame(piece, 0, 0)
                 lines.append(f"prop|{fid}|{round(pos[0] * s + x0 * draw[0])}|{round(pos[1] * s + y0 * draw[1])}|{scroll[0]}|{scroll[1]}|{z}"
-                             f"|{draw[0]:.4f}|{draw[1]:.4f}|{1 if pixel else 0}|{prop.get('name', '')}")
+                             f"|{draw[0]:.4f}|{draw[1]:.4f}|{1 if pixel else 0}|{prop.get('name', '')}|{alpha:g}")
     atl.meta = {'pixel': any(pr.get('isPixel') for pr in data.get('props', []))}
     for role, c in data.get('characters', {}).items():
         pos = c.get('position', [0, 0])
         cam = c.get('cameraOffsets', [0, 0])
-        lines.append(f"char|{role}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(cam[0] * s)}|{round(cam[1] * s)}|{c.get('zIndex', 0)}")
+        scroll = c.get('scroll', [1, 1])
+        lines.append(f"char|{role}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(cam[0] * s)}|{round(cam[1] * s)}|{c.get('zIndex', 0)}"
+                     f"|{scroll[0]}|{scroll[1]}")
+    for cid, x, y, sx, sy, z in script.get('extra', []):
+        lines.append(f"extra|{cid}|{round(x * s)}|{round(y * s)}|{sx}|{sy}|{z}")
+    dust = {}
+    for ref, x, y, scroll, scale, vel, rgb, dy, secs in script.get('backdrop', []):
+        png = asset_path(ref, '.png', libs)
+        if not png:
+            continue
+        key = (ref, rgb)
+        if key not in dust:  # at the smallest scale it is drawn at, coloured (FlxBackdrop.color) here
+            img = downscale(Image.open(png).convert('RGBA'), s * 1.5)
+            r, g, b = (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF
+            lum = img.convert('L')
+            tinted = Image.merge('RGB', [lum.point(lambda v, c=c: v * c // 255) for c in (r, g, b)])
+            tinted.putalpha(img.getchannel('A'))
+            dust[key] = (atl.add_frame(tinted, 0, 0), img.width)
+        fid, w = dust[key]
+        lines.append(f"backdrop|{fid}|{round(x * s)}|{round(y * s)}|{scroll}|{scale / 1.5:.4f}|{vel * s:.2f}|{rgb:06x}|{dy * s:.1f}|{secs}|{w}")
+    for name, ref, ox, oy in script.get('overlay', []):
+        png = asset_path(ref, '.png', libs)
+        if not png:
+            continue
+        img = downscale(Image.open(png).convert('RGBA'), SCREEN_SCALE * 0.67)
+        # ox, oy: a fraction of the free space (0.5 centres it), or a negative margin (game pixels) from the far side.
+        x = round((400 - img.width) * ox) if ox >= 0 else round(400 + ox * SCREEN_SCALE - img.width)
+        y = round((240 - img.height) * oy) if oy >= 0 else round(240 + oy * SCREEN_SCALE - img.height)
+        lines.append(f"overlay|{atl.add_frame(img, 0, 0)}|{x}|{y}|{name}")
     atl.write(out_dir)
     with open(os.path.join(out_dir, f'stage-{stage_id}.txt'), 'w') as f:
         f.write(f'zoom|{zoom}\n' + '\n'.join(lines) + '\n')
@@ -863,7 +1025,7 @@ def bake_story(gfx, out):
         _sparrow_anim(ui, arrows, f.replace(' ', ''), f, SCREEN_SCALE * 0.9, origin='center')
     ui.write(gfx)
     lines = []
-    order = ['tutorial', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6', 'week7', 'weekend1']
+    order = ['tutorial', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6', 'week7', 'weekend1', 'sserafim']
     for wid in order:
         path = os.path.join(levels, wid + '.json')
         if not os.path.exists(path):
@@ -918,9 +1080,22 @@ def bake_icons(gfx, chars):
             piece = downscale(img.crop((k * size, 0, (k + 1) * size, size)), scale, pixel)
             ids.append(atl.add_frame(piece, -piece.width // 2, -piece.height // 2))
         atl.add_anim('icon-' + c, ids, 1)
+    for icon in sorted(ICON_IDS):  # "i:<id>": icons set by SetHealthIcon events
+        png = os.path.join(folder, f'icon-{icon}.png')
+        if not os.path.exists(png):
+            continue
+        img = Image.open(png).convert('RGBA')
+        size = img.height
+        ids = []
+        for k in range(min(max(1, img.width // size), 2)):
+            piece = downscale(img.crop((k * size, 0, (k + 1) * size, size)), 50 / size)
+            ids.append(atl.add_frame(piece, -piece.width // 2, -piece.height // 2))
+        atl.add_anim('i:' + icon, ids, 1)
     atl.write(gfx)
 
 SOUNDS = {
+    'doorKick1': 'sserafim/sounds/doorKick1.ogg', 'doorKick2': 'sserafim/sounds/doorKick2.ogg',
+    'sserafimEnd1': 'sserafim/sounds/cutscene/end1.ogg', 'sserafimEnd2': 'sserafim/sounds/cutscene/end2.ogg',
     'scrollMenu': 'preload/sounds/scrollMenu.ogg', 'confirmMenu': 'preload/sounds/confirmMenu.ogg',
     'cancelMenu': 'preload/sounds/cancelMenu.ogg', 'missnote1': 'shared/sounds/missnote1.ogg',
     'missnote2': 'shared/sounds/missnote2.ogg', 'missnote3': 'shared/sounds/missnote3.ogg',
@@ -1023,8 +1198,116 @@ def bake_videos(out, songs):
         lines.append(f'{song}|{video}|{when}')
         size = sum(os.path.getsize(os.path.join(dst, video + e)) for e in ('.mpg', '.ogg'))
         print(f'[convert] cutscene {video}: {size // 1024} KB')
+    # Spaghetti's intro is part of its stage script: it plays in Freeplay too ("always").
+    if 'spaghetti' in songs and bake_sserafim_intro(dst):
+        lines.append('spaghetti|spaghettiIntro|start|always')
     with open(os.path.join(out, 'cutscenes.txt'), 'w') as f:
         f.write('\n'.join(lines) + ('\n' if lines else ''))
+
+
+def bake_sserafim_intro(dst):
+    """Spaghetti's intro (sserafim.hxc introCutscene) composed as a video: the stage in its cutscene look, the
+    cutsceneMain animation, the camera moves and fades, until the screen goes black before the song (650 / 24 s)."""
+    video = 'spaghettiIntro'
+    lib = os.path.join(ASSETS, 'sserafim', 'images')
+    main_dir = os.path.join(lib, 'cutscene', 'cutsceneMain')
+    sound = os.path.join(ASSETS, 'sserafim', 'sounds', 'cutscene', 'startCutscene.ogg')
+    target = os.path.join(dst, video + '.mpg')
+    if not os.path.isdir(main_dir) or not os.path.exists(sound):
+        return None
+    if up_to_date(target, os.path.join(main_dir, 'Animation.json')) and up_to_date(os.path.join(dst, video + '.ogg'), sound):
+        return video
+    os.makedirs(dst, exist_ok=True)
+    W, H = VIDEO_SIZE
+    k = W / 1280.0  # game pixels -> video pixels
+    pre = 0.3  # sources kept at this scale (the camera never zooms past 0.7 * k = 0.28)
+    stage = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'stages', 'sserafim.json'), encoding='utf-8'))
+    shown = {'bg', 'backTablesCutscene', 'burgerCutscene'}  # setCutsceneVisibility(true)
+    layers = []
+    for prop in sorted(stage['props'], key=lambda p: p.get('zIndex', 0)):
+        if prop.get('name') not in shown:
+            continue
+        img = Image.open(os.path.join(lib, prop['assetPath'] + '.png')).convert('RGBA')
+        sc = prop.get('scale', [1, 1])
+        img = img.resize((max(1, round(img.width * sc[0] * pre)), max(1, round(img.height * sc[1] * pre))), Image.LANCZOS)
+        layers.append((prop.get('zIndex', 0), img, prop['position'], prop['scroll']))
+    floor = Image.open(os.path.join(lib, 'cutscene', 'floor-cutscene.png')).convert('RGBA')
+    floor = floor.resize((round(floor.width * pre), round(floor.height * pre)), Image.LANCZOS)
+    layers.append((11, floor, [760 - floor.width / pre / 2, 1375 - floor.height / pre], [0.99, 0.99]))
+    layers.sort(key=lambda l: l[0])
+    main = AnimateAtlas(main_dir)
+    b = main.bounds()
+
+    def circ_out(t):
+        return math.sqrt(1 - (min(t, 1) - 1) ** 2)
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        frames = 650
+        for f in range(frames):
+            t = f / 24
+            e = circ_out(t / 3)  # zoom 0.5 -> 0.7 and (660, -200) -> (660, 300) over 3 s, circOut
+            zoom = 0.5 + 0.2 * e
+            cx, cy = 660, -200 + 500 * e
+            canvas = Image.new('RGBA', (W, H), (255, 255, 255, 255))  # the white "solid" behind everything
+
+            def place(img, x, y, sf, scale):
+                # Flixel: screen = (world - (camera centre - half screen) * scroll - half screen) * zoom + half screen.
+                sx = ((x - (cx - 640) * sf[0]) - 640) * zoom + 640
+                sy = ((y - (cy - 360) * sf[1]) - 360) * zoom + 360
+                factor = zoom * k / scale
+                im = img.resize((max(1, round(img.width * factor)), max(1, round(img.height * factor))), Image.BILINEAR)
+                canvas.alpha_composite(im, (round(sx * k), round(sy * k))) if -im.width < sx * k < W and -im.height < sy * k < H else None
+            drawn_main = False
+            for z, img, pos, sf in layers:
+                if z > 25 and not drawn_main:
+                    drawn_main = True
+                if z <= 25:
+                    place(img, pos[0], pos[1], sf, pre)
+            if f < main._length(main.main):
+                got = main.render(('main', f), zoom * k)
+                if got:
+                    img, left, top = got
+                    # flixel-animate: the timeline's bounds corner at the sprite position (-395, 10), scroll 0.94.
+                    x = -395 + left / (zoom * k) - b[0]
+                    y = 10 + top / (zoom * k) - b[1]
+                    sx = ((x - (cx - 640) * 0.94) - 640) * zoom + 640
+                    sy = ((y - (cy - 360) * 0.94) - 360) * zoom + 360
+                    canvas.alpha_composite(img, (round(sx * k), round(sy * k)))
+            for z, img, pos, sf in layers:
+                if z > 25:
+                    place(img, pos[0], pos[1], sf, pre)
+            # The shaders' brightness while the truck comes (499 / 24: +55 over 49 frames, 548: +66 over 15) and Girlfriend's
+            # taps (245, 406: darker for a moment); the camera fades in from black over 3 s.
+            light = 0.0
+            if f >= 548:
+                light = 55 + 11 * (2 ** (10 * (min((f - 548) / 15, 1) - 1)))
+            elif f >= 499:
+                light = 55 * math.sin(min((f - 499) / 49, 1) * math.pi / 2)
+            if light > 0:
+                canvas.alpha_composite(Image.new('RGBA', (W, H), (255, 255, 255, round(light / 255 * 255 * 0.8))))
+            for tap in (245, 406):
+                if tap <= f < tap + 6:
+                    canvas.alpha_composite(Image.new('RGBA', (W, H), (0, 0, 0, round(0.2 * 255))))
+                elif tap + 6 <= f < tap + 6 + 19:
+                    canvas.alpha_composite(Image.new('RGBA', (W, H), (0, 0, 0, round(0.2 * 255 * (1 - (f - tap - 6) / 19)))))
+            if t < 3:
+                canvas.alpha_composite(Image.new('RGBA', (W, H), (0, 0, 0, round(255 * (1 - t / 3)))))
+            if f >= 563:  # the crash: black cover, the camera flashes white and fades to it over 30 frames
+                canvas = Image.new('RGBA', (W, H), (0, 0, 0, 255))
+                white = 1 - (f - 563) / 30
+                if white > 0:
+                    canvas.alpha_composite(Image.new('RGBA', (W, H), (255, 255, 255, round(255 * white))))
+            canvas.convert('RGB').save(os.path.join(tmp, f'{f:04d}.png'))
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-framerate', '24', '-i', os.path.join(tmp, '%04d.png'),
+                        '-c:v', 'mpeg1video', '-b:v', '900k', '-maxrate', '1400k', '-bufsize', '1000k', '-g', '24', '-f', 'mpeg',
+                        target], check=True)
+    # The sound starts 20 frames in.
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', sound, '-af', 'adelay=833|833,apad', '-t', f'{650 / 24:.3f}',
+                    '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2', os.path.join(dst, video + '.ogg')], check=True)
+    size = sum(os.path.getsize(os.path.join(dst, video + e)) for e in ('.mpg', '.ogg'))
+    print(f'[convert] cutscene {video} (composed): {size // 1024} KB')
+    return video
 
 
 # Results screens as short looping videos: the game's animated results (data/players/<player>.json "results",
@@ -1152,7 +1435,13 @@ def bake_results(out):
 # ------------------------------------------------------------------ songs
 
 
-EVENT_TYPES = {'FocusCamera': 0, 'PlayAnimation': 1, 'ZoomCamera': 2, 'SetCameraBop': 3}
+EVENT_TYPES = {'FocusCamera': 0, 'PlayAnimation': 1, 'ZoomCamera': 2, 'SetCameraBop': 3, 'SetHealthIcon': 4,
+               # sserafim.hxc (Spaghetti)
+               'sserafimShow': 5, 'sserafimSing': 6, 'sserafimDark': 7, 'sserafimLights': 8, 'sserafimCover': 9,
+               'sserafimFlash': 10, 'sserafimPulseLights': 11, 'sserafimKick': 12, 'sserafimEnd': 13, 'sserafimBeautiful': 14}
+# Note kinds the engine knows (source/chart.h); any other kind is 1.
+NOTE_KINDS = {'sakura-joint': 2, 'sakura-bf1': 3, 'sakura-bf2': 4}
+ICON_IDS = set()  # health icons named by SetHealthIcon events
 STYLES = {'funkin'}  # note styles used by the converted songs
 PLAYERS = set()  # characters that play as the player: Stage.hx flips them the other way (flipX = !data.flipX)
 TARGETS = {'bf': 0, 'boyfriend': 0, 'player': 0, 'dad': 1, 'opponent': 1, 'gf': 2, 'girlfriend': 2}
@@ -1163,8 +1452,13 @@ def pack_event(e):
     kind = EVENT_TYPES[e['e']]
     v = e.get('v', 0)
     target, a, b, name = 0, 0.0, 0.0, ''
-    if kind == 0:  # FocusCamera: 0 player, 1 opponent, 2 girlfriend
+    if kind == 0:  # FocusCamera: target 0 player, 1 opponent, 2 girlfriend, 255 a fixed point; a, b: x, y (an offset
+        # from the character); name: "<ease><dir>|<duration in steps>", "INSTANT" or "CLASSIC" (a plain follow)
         target = int(v.get('char', 0) if isinstance(v, dict) else v)
+        if isinstance(v, dict):
+            a, b = float(v.get('x', 0) or 0), float(v.get('y', 0) or 0)
+            ease = str(v.get('ease', 'CLASSIC'))
+            name = ease if ease in ('CLASSIC', 'INSTANT') else f"{ease}{v.get('easeDir', 'In')}|{float(v.get('duration', 4)):g}"
     elif kind == 1:  # PlayAnimation
         target = TARGETS.get(str(v.get('target', 'bf')).lower(), 0)
         name = v.get('anim', '')
@@ -1174,6 +1468,27 @@ def pack_event(e):
         name = 'INSTANT' if str(v.get('ease', '')).upper() == 'INSTANT' else 'tween'
     elif kind == 3:  # SetCameraBop
         a, b = float(v.get('intensity', 1.0)), float(v.get('rate', 4))
+    elif kind == 4:  # SetHealthIcon: target 0 player, 1 opponent; name: icon id
+        target, name = int(v.get('char', 0)), str(v.get('id', 'face'))
+        ICON_IDS.add(name)
+    elif kind in (5, 6):  # sserafimShow / sserafimSing: target = bit mask (Yunjin, Kazuha, Chaewon, Eunchae, Sakura, GF)
+        flags = v.get('visible' if kind == 5 else 'singing', [])
+        target = sum(1 << i for i, f in enumerate(flags) if f) | (0x80 if len(flags) < 6 else 0)
+    elif kind in (7, 8):  # sserafimDark / sserafimLights: amount, duration in seconds
+        a, b = float(v.get('amount', 0)), float(v.get('duration', 0))
+    elif kind in (9, 12, 14):  # sserafimCover visible / sserafimKick final / sserafimBeautiful
+        target = 1 if v.get({9: 'visible', 12: 'final', 14: 'beautiful'}[kind]) else 0
+    elif kind == 10:  # sserafimFlash: duration in seconds
+        a = float(v.get('duration', 1))
+    elif kind == 11:  # sserafimPulseLights: up to 4 colours (RGB) with their intensity (top byte), one duration
+        cols = v.get('colors', []) if v.get('enabled') else []
+        ints = v.get('intensities', [1.0])
+        durs = v.get('durations', [0.5])
+        target = len(cols[:4])
+        a = float(durs[0]) if durs else 0.5
+        packed = b''.join(struct.pack('<I', (int(str(c), 16) & 0xFFFFFF) | (round(float(ints[i % len(ints)]) * 255) << 24))
+                          for i, c in enumerate(cols[:4]))
+        return struct.pack('<fBBxxff16s', float(e['t']), kind, target, a, b, packed)
     return struct.pack('<fBBxxff16s', float(e['t']), kind, target & 0xFF, a, b, name.encode()[:15])
 
 
@@ -1214,7 +1529,7 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
         for t in tc:
             blob += struct.pack('<ff', float(t.get('t', 0)), float(t['bpm']))
         for n in notes:
-            blob += struct.pack('<ffBBxx', float(n['t']), float(n.get('l', 0) or 0), int(n['d']) % 8, 1 if n.get('k') else 0)
+            blob += struct.pack('<ffBBxx', float(n['t']), float(n.get('l', 0) or 0), int(n['d']) % 8, NOTE_KINDS.get(n.get('k') or '', 1 if n.get('k') else 0))
         for e in events:
             blob += pack_event(e)
         with open(os.path.join(dst, f'{d}.chart'), 'wb') as f:
@@ -1237,6 +1552,7 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0]):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
+    chars.update(c[0] for c in STAGE_SCRIPTS.get(stage, {}).get('extra', []))
     PLAYERS.add(ch['player'])
     stages.add(stage)
     size = sum(os.path.getsize(os.path.join(dst, f)) for f in os.listdir(dst))

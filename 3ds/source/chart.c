@@ -57,7 +57,7 @@ bool chartLoad(Chart *c, const char *path)
       ev->a = e.a;
       ev->b = e.b;
       memcpy(ev->name, e.name, 16);
-      ev->name[15] = 0;
+      if (ev->type != EV_SSERAFIM_PULSE) ev->name[15] = 0; // the pulse's name holds 4 colours, not text
     }
   }
   fclose(f);

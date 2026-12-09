@@ -42,7 +42,24 @@ typedef struct
   float animMs, singUntil;
   bool danceRight, singing;
   int idle, danceL, danceR, sing[4], miss[4];
+  float scrollX, scrollY; // parallax, like props (1: moves with the camera)
+  bool hidden;            // stage scripts hide and show characters
+  bool noDance;           // danceEvery 0: holds its animation (Yunjin before she kicks the door open)
+  s8 sings;               // sings on the notes of 0 the player, 1 the opponent, -1 neither (Girlfriend)
+  char variant[12];       // animation suffix tried first ("-beautiful": Girlfriend in Spaghetti)
+  // Lip sync (char-<id>.mth): per atlas animation and frame, the matrix from lip sync space to the frame (NAN: none).
+  float (**mouthG)[6];
+  u16 *mouthCount;
+  int mouthSlot; // which mouth atlas (-1: no lip sync)
 } Character;
+
+// Spaghetti's lip sync mouths: an atlas of the distinct mouths and the mouth shown on each 1/24 s of the song.
+static Atlas mouthAtlas[2];
+static u16 *mouthTrack[2];
+static u32 mouthTrackLen[2];
+static char mouthName[2][40];
+
+#define NCHARS 6 // player, opponent, girlfriend, then characters a stage script adds
 
 typedef struct
 {
@@ -55,14 +72,44 @@ typedef struct
   bool phillyLights;        // phillyTrain.hxc: the windows change colour every 4 beats and fade
   bool train;               // phillyTrain.hxc: the train that passes now and then
   bool fastCar;             // limoRide.hxc: the car that speeds past
+  char name[20];
+  float alpha;              // stage scripts fade props in and out (0: not drawn)
+  float fadeFrom, fadeStart, fadeLen; // a fade to 0 (cubeInOut) from fadeFrom, over fadeLen ms of stageMs
+  u32 tint;                 // non-zero: the prop is tinted this colour (RGB)
+  bool additive;            // blend 12 (ADD): lights
+  bool unshaded;            // not darkened by the scene's darkness (lights, the black cover)
 } Prop;
+
+// Screen-space pictures of a stage script (Spaghetti's "SEE YOU" ending), drawn over everything.
+typedef struct
+{
+  int frame, x, y;
+  char name[12];
+  bool shown;
+} Overlay;
+static Overlay overlays[4];
+static int overlayCount;
+
+// FlxBackdrop layers repeated sideways (Spaghetti's dust): drawn over the characters, cleared after the door kick.
+typedef struct
+{
+  int frame, x, y, width; // width: the repeat period in baked pixels
+  float scroll, scale, vel, dy, clearSecs;
+  u32 color;
+} Backdrop;
+static Backdrop backdrops[4];
+static int backdropCount;
+static float clearAt = -1; // stageMs when startClear() began (-1: not yet)
 
 static Atlas hud, stageAtlas, icons;
 static Chart chart;
 static Prop props[MAX_PROPS];
 static int propCount;
-static Character chars[3]; // 0 player, 1 opponent, 2 girlfriend
+static Character chars[NCHARS]; // 0 player, 1 opponent, 2 girlfriend, 3-5 added by the stage
 static float camX, camY, camTargetX, camTargetY;
+// FocusCamera tweens (tweenCameraToPosition): from (camFromX, camFromY) to the target over camTweenLen ms of song time.
+static float camFromX, camFromY, camTweenStart, camTweenLen;
+static char camEase[12];
 static float stageZoom = 1.0f; // characters are baked at zoom 1
 // Camera bop (PlayState: every `zoomRate` beats the game camera zooms in by `bopIntensity`, the HUD by twice that,
 // and both decay at 0.95 per 60 fps frame) and ZoomCamera events (a zoom on top of the stage's, tweened).
@@ -90,6 +137,16 @@ static Sfx *trainSfx;
 static bool carStage, carDriving, carCanDrive;
 static float carX, carY, carSpeed, carMs;
 static Sfx *carSfx[2];
+// sserafim.hxc (Spaghetti): six singers shown and set to sing by events, Yunjin kicks the truck door open, lights
+// pulse on the beat, the scene darkens, and "SEE YOU" pictures end the song. stageMs runs while the song plays.
+static bool sserafim, hudHidden, oppIconHidden, pulseOn;
+static float stageMs, darkFrom, darkTo, darkStart, darkLen, whiteMs = -1, whiteLen, doorAt = -1, endAt = -1;
+static int pulseCount, endStep;
+static u32 pulseColor[4];
+static float pulseLen;
+static char iconOverride[2][20];
+static Sfx *sserafimSfx[4]; // doorKick1, doorKick2, end1, end2
+static const int SSERAFIM_CHAR[6] = {3, 1, 4, 5, 0, 2}; // event order: Yunjin, Kazuha, Chaewon, Eunchae, Sakura, GF
 // Game over (GameOverSubState): the stage and the other characters are freed, the player's death atlas is loaded.
 static enum { DEATH_NONE, DEATH_FALL, DEATH_LOOP, DEATH_CONFIRM } death;
 static Atlas deathAtlas;
@@ -130,6 +187,13 @@ const PlayStats *playStats(void)
 static void charPlay(Character *c, int anim)
 {
   if (anim < 0) return;
+  if (c->variant[0])
+  {
+    char want[40];
+    snprintf(want, sizeof(want), "%s%s", c->atlas.anims[anim].name, c->variant);
+    int v = atlasFind(&c->atlas, want);
+    if (v >= 0) anim = v;
+  }
   c->anim = anim;
   c->animMs = 0;
   char name[32];
@@ -140,9 +204,11 @@ static void charPlay(Character *c, int anim)
 
 static bool charLoad(Character *c, const char *id)
 {
-  char name[48];
+  char name[112];
   snprintf(name, sizeof(name), "char-%s", id);
   memset(c, 0, sizeof(*c));
+  c->scrollX = c->scrollY = 1.0f;
+  c->sings = -1;
   if (!atlasLoad(&c->atlas, DATA "/gfx", name)) return false;
   c->loaded = true;
   c->idle = atlasFind(&c->atlas, "idle");
@@ -154,6 +220,66 @@ static bool charLoad(Character *c, const char *id)
     c->sing[i] = atlasFind(&c->atlas, SING[i]);
     snprintf(miss, sizeof(miss), "%smiss", SING[i]);
     c->miss[i] = atlasFind(&c->atlas, miss);
+  }
+  c->mouthSlot = -1;
+  snprintf(name, sizeof(name), DATA "/gfx/char-%s.mth", id);
+  FILE *mf = fopen(name, "r");
+  if (mf)
+  {
+    char line[160], variant[40] = "";
+    int cur = -1, left = 0;
+    c->mouthG = calloc(c->atlas.animCount, sizeof(*c->mouthG));
+    c->mouthCount = calloc(c->atlas.animCount, sizeof(u16));
+    while (fgets(line, sizeof(line), mf))
+    {
+      char an[32];
+      int n;
+      float g[6];
+      if (sscanf(line, "mouth|%39[^\n]", variant) == 1) continue;
+      if (sscanf(line, "anim|%31[^|]|%d", an, &n) == 2)
+      {
+        cur = atlasFind(&c->atlas, an);
+        left = 0;
+        if (cur >= 0)
+        {
+          c->mouthG[cur] = calloc(n, sizeof(float[6]));
+          c->mouthCount[cur] = n;
+        }
+        continue;
+      }
+      if (cur < 0 || left >= c->mouthCount[cur]) continue;
+      if (sscanf(line, "%f|%f|%f|%f|%f|%f", &g[0], &g[1], &g[2], &g[3], &g[4], &g[5]) == 6) memcpy(c->mouthG[cur][left], g, sizeof(g));
+      else c->mouthG[cur][left][0] = NAN;
+      left++;
+    }
+    fclose(mf);
+    // The mouth atlas is shared by the characters that use the same one.
+    for (int i = 0; i < 2 && variant[0]; i++)
+    {
+      if (!mouthName[i][0])
+      {
+        char path[96];
+        snprintf(path, sizeof(path), "mouth-%s", variant);
+        if (!atlasLoad(&mouthAtlas[i], DATA "/gfx", path)) break;
+        snprintf(path, sizeof(path), DATA "/gfx/mouth-%s.trk", variant);
+        FILE *tf = fopen(path, "rb");
+        if (tf)
+        {
+          fseek(tf, 0, SEEK_END);
+          mouthTrackLen[i] = ftell(tf) / 2;
+          fseek(tf, 0, SEEK_SET);
+          mouthTrack[i] = malloc(mouthTrackLen[i] * 2);
+          if (fread(mouthTrack[i], 2, mouthTrackLen[i], tf) != mouthTrackLen[i]) mouthTrackLen[i] = 0;
+          fclose(tf);
+        }
+        snprintf(mouthName[i], sizeof(mouthName[i]), "%s", variant);
+      }
+      if (strcmp(mouthName[i], variant) == 0)
+      {
+        c->mouthSlot = i;
+        break;
+      }
+    }
   }
   int first = c->idle >= 0 ? c->idle : c->danceL;
   c->anim = -1;
@@ -174,9 +300,22 @@ static bool charLoad(Character *c, const char *id)
   return true;
 }
 
+static void charFree(Character *c)
+{
+  for (int a = 0; c->mouthG && a < c->atlas.animCount; a++)
+    free(c->mouthG[a]);
+  free(c->mouthG);
+  free(c->mouthCount);
+  c->mouthG = NULL;
+  c->mouthCount = NULL;
+  c->mouthSlot = -1;
+  if (c->loaded) atlasFree(&c->atlas);
+  c->loaded = false;
+}
+
 static void charDance(Character *c)
 {
-  if (!c->loaded || c->singing) return;
+  if (!c->loaded || c->singing || c->noDance) return;
   if (c->danceL >= 0 && c->danceR >= 0)
   {
     c->danceRight = !c->danceRight;
@@ -186,15 +325,50 @@ static void charDance(Character *c)
     charPlay(c, c->idle);
 }
 
+// FlxEase by name ("expoOut", "quadInOut", "sineIn", ...); unknown names are linear.
+static float easeValue(const char *name, float t)
+{
+  float (*f)(float) = NULL;
+  float p = 2;
+  if (strncmp(name, "expo", 4) == 0) p = 0;
+  else if (strncmp(name, "quad", 4) == 0) p = 2;
+  else if (strncmp(name, "cube", 4) == 0) p = 3;
+  else if (strncmp(name, "quart", 5) == 0) p = 4;
+  else if (strncmp(name, "quint", 5) == 0) p = 5;
+  else if (strncmp(name, "sine", 4) == 0) p = -1;
+  else if (strncmp(name, "linear", 6) == 0) return t;
+  (void)f;
+  bool in = strstr(name, "InOut") != NULL ? false : strstr(name, "In") != NULL;
+  bool inOut = strstr(name, "InOut") != NULL;
+  #define EASE_IN(x) (p == 0 ? ((x) <= 0 ? 0 : powf(2, 10 * ((x) - 1))) : p < 0 ? 1 - cosf((x) * (float)M_PI / 2) : powf((x), p))
+  float r;
+  if (inOut) r = t < 0.5f ? EASE_IN(t * 2) / 2 : 1 - EASE_IN((1 - t) * 2) / 2;
+  else if (in) r = EASE_IN(t);
+  else r = 1 - EASE_IN(1 - t);
+  #undef EASE_IN
+  return t >= 1 ? 1 : r;
+}
+
 static float stepMs(void)
 {
   return 15000.0f / chartBpmAt(&chart, st.songPos);
 }
 
-static void charSing(Character *c, int dir, bool miss)
+// Note kinds with their own poses (chart.h): Spaghetti's Sakura sings "-joint", "-bf1" or "-bf2" poses; her misses on
+// -bf1 notes use the -bf2 ones (sserafim-sakura.hxc).
+static const char *KIND_SUFFIX[5][2] = {{"", ""}, {"", ""}, {"-joint", "-joint"}, {"-bf1", "-bf2"}, {"-bf2", "-bf2"}};
+
+static void charSing(Character *c, int dir, bool miss, int kind)
 {
   if (!c->loaded) return;
-  int a = miss ? c->miss[dir] : c->sing[dir];
+  int a = -1;
+  if (kind >= 2 && kind <= 4)
+  {
+    char name[32];
+    snprintf(name, sizeof(name), "%s%s%s", SING[dir], miss ? "miss" : "", KIND_SUFFIX[kind][miss]);
+    a = atlasFind(&c->atlas, name);
+  }
+  if (a < 0) a = miss ? c->miss[dir] : c->sing[dir];
   if (a < 0) a = c->sing[dir];
   charPlay(c, a);
   c->singing = true;
@@ -226,13 +400,32 @@ static void charUpdate(Character *c, float dt)
   }
 }
 
+// Every character that sings on `side`'s notes (sserafimSing switches them between the player and the opponent).
+static void singAll(int side, int dir, bool miss, int kind)
+{
+  for (int i = 0; i < NCHARS; i++)
+  {
+    // sserafim-sakura.hxc: her note kinds (Boyfriend's poses and the joint ones) play whoever is set to sing.
+    bool own = side == 0 && i == 0 && kind >= 2 && kind <= 4;
+    if (chars[i].loaded && (chars[i].sings == side || own)) charSing(&chars[i], dir, miss, kind);
+  }
+}
+
+static void holdAll(int side)
+{
+  for (int i = 0; i < NCHARS; i++)
+    if (chars[i].loaded && (chars[i].sings == side || (side == 0 && i == 0 && chars[i].singing)))
+      chars[i].singUntil = st.songPos + stepMs() * 2;
+}
+
 static void charDraw(Character *c, float depth)
 {
-  if (!c->loaded || c->anim < 0) return;
+  if (!c->loaded || c->anim < 0 || c->hidden) return;
   AtlasAnim *an = &c->atlas.anims[c->anim];
   float k = stageZoom * c->atlas.drawScale;
-  float x = c->x - camX + TOP_W / 2 - (c->atlas.originX + an->offX) * k;
-  float y = c->y - camY + TOP_H / 2 - (c->atlas.originY + an->offY) * k;
+  // Flixel's parallax, like the props'.
+  float x = c->x - (camX - TOP_W / 2) * c->scrollX - (c->atlas.originX + an->offX) * k;
+  float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k;
   for (int i = 0; i < 2; i++)
   {
     int layer = i == 0 ? c->back : c->under;
@@ -241,6 +434,42 @@ static void charDraw(Character *c, float depth)
     atlasDrawFrameScaled(&c->atlas, u->frames[c->frame < u->count ? c->frame : u->count - 1], x, y, depth, 1.0f, k);
   }
   atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, 1.0f, k);
+  if (c->mouthSlot >= 0 && c->mouthG && c->mouthG[c->anim] && c->frame < c->mouthCount[c->anim])
+  {
+    // SserafimLipSyncSprite: frame (song position * 24) - 1 while the character sings, else its first frame.
+    const float *g = c->mouthG[c->anim][c->frame];
+    int slot = c->mouthSlot;
+    int t = c->sings == 0 ? (int)floorf(st.songPos / 1000.0f * 24) - 1 : 0;
+    if (t < 0) t = 0;
+    if (!isnan(g[0]) && mouthTrackLen[slot])
+    {
+      if ((u32)t >= mouthTrackLen[slot]) t = mouthTrackLen[slot] - 1;
+      int f = mouthTrack[slot][t];
+      const Atlas *ma = &mouthAtlas[slot];
+      if (f < ma->frameCount)
+      {
+        const AtlasFrame *fr = &ma->frames[f];
+        float ms = 1.0f / ma->drawScale; // baked pixels per lip sync unit
+        float cx = (fr->left + fr->sub.width / 2.0f) / ms, cy = (fr->top + fr->sub.height / 2.0f) / ms;
+        float px = g[0] * cx + g[2] * cy + g[4], py = g[1] * cx + g[3] * cy + g[5];
+        float sx = sqrtf(g[0] * g[0] + g[1] * g[1]) / ms, sy = sqrtf(g[2] * g[2] + g[3] * g[3]) / ms;
+        float det = g[0] * g[3] - g[1] * g[2];
+        float ang = atan2f(g[1], g[0]);
+        if (det < 0) // mirrored: flip x, the rotation comes from the y axis
+        {
+          ang = atan2f(-g[2], g[3]);
+          sx = -sx;
+        }
+        C2D_ImageTint tint;
+        C2D_PlainImageTint(&tint, C2D_Color32(0, 0, 0, 255), atlasShade);
+        // citro2d flips the texture for a negative width but builds the quad from |width| and the given centre, so the
+        // centre is passed as half the absolute size: the mouth stays centred on (px, py) and turns around it.
+        float qw = fr->sub.width * sx * k, qh = fr->sub.height * sy * k;
+        C2D_DrawParams dp = {{x + px * k, y + py * k, qw, qh}, {fabsf(qw) / 2, fabsf(qh) / 2}, depth + 0.001f, ang};
+        C2D_DrawImage(fr->image, &dp, atlasShade > 0 ? &tint : NULL);
+      }
+    }
+  }
 }
 
 static void charFocus(int who)
@@ -279,15 +508,240 @@ void playExit(void)
   atlasFree(&stageAtlas);
   atlasFree(&hud);
   atlasFree(&icons);
-  for (int i = 0; i < 3; i++)
-    if (chars[i].loaded) atlasFree(&chars[i].atlas);
+  for (int i = 0; i < NCHARS; i++)
+    charFree(&chars[i]);
   memset(chars, 0, sizeof(chars));
-  propCount = 0;
+  for (int i = 0; i < 2; i++)
+  {
+    if (mouthName[i][0]) atlasFree(&mouthAtlas[i]);
+    free(mouthTrack[i]);
+    mouthTrack[i] = NULL;
+    mouthTrackLen[i] = 0;
+    mouthName[i][0] = 0;
+  }
+  propCount = overlayCount = backdropCount = 0;
+  for (int i = 0; i < 4; i++)
+  {
+    sfxFree(sserafimSfx[i]);
+    sserafimSfx[i] = NULL;
+  }
+  sserafim = false;
 }
 
 static int cmpProp(const void *a, const void *b)
 {
   return ((const Prop *)a)->z - ((const Prop *)b)->z;
+}
+
+static void setPropAlpha(const char *name, float alpha)
+{
+  for (int i = 0; i < propCount; i++)
+    if (strcmp(props[i].name, name) == 0)
+    {
+      props[i].alpha = alpha;
+      props[i].fadeLen = 0;
+    }
+}
+
+// The prop shows at `amount` and fades out over `seconds` (cubeInOut).
+static void flashProp(const char *name, float amount, float seconds, u32 tint)
+{
+  for (int i = 0; i < propCount; i++)
+    if (strcmp(props[i].name, name) == 0)
+    {
+      props[i].alpha = props[i].fadeFrom = amount;
+      props[i].fadeStart = stageMs;
+      props[i].fadeLen = seconds * 1000.0f;
+      if (tint) props[i].tint = tint;
+    }
+}
+
+static float cubeInOut(float t)
+{
+  return t < 0.5f ? 4 * t * t * t : 1 - powf(-2 * t + 2, 3) / 2;
+}
+
+// sineOut progress (0-1) of the dust clearing over `secs`.
+static float clearProgress(float secs)
+{
+  if (clearAt < 0) return 0;
+  float t = (stageMs - clearAt) / (secs * 1000.0f);
+  return t >= 1 ? 1 : sinf(t * (float)M_PI / 2);
+}
+
+static float eventDarkness(void)
+{
+  if (darkLen <= 0) return darkTo;
+  float t = (stageMs - darkStart) / darkLen;
+  if (t >= 1) return darkTo;
+  float e = -(cosf((float)M_PI * t) - 1) / 2; // sineInOut
+  return darkFrom + (darkTo - darkFrom) * e;
+}
+
+// The events' darkness and the dusty start (the shaders' brightness -74, back to 0 over 24 s once the door is open).
+static float sceneDarkness(void)
+{
+  float dust = 0.29f * (1 - clearProgress(24));
+  return 1 - (1 - eventDarkness()) * (1 - dust);
+}
+
+static Overlay *findOverlay(const char *name)
+{
+  for (int i = 0; i < overlayCount; i++)
+    if (strcmp(overlays[i].name, name) == 0) return &overlays[i];
+  return NULL;
+}
+
+// sserafim.hxc after a (re)start: only Yunjin, behind the closed door; nobody sings on the player's notes yet; the
+// opponent's icon shows once the door is kicked open.
+static void sserafimReset(void)
+{
+  for (int k = 0; k < 6; k++)
+  {
+    Character *c = &chars[SSERAFIM_CHAR[k]];
+    c->hidden = k != 0;
+    c->sings = 1;
+    c->variant[0] = 0;
+  }
+  chars[3].noDance = true;
+  chars[3].singing = false;
+  charPlay(&chars[3], atlasFind(&chars[3].atlas, "doorclosed"));
+  static const char *dark[] = {"solidCover", "truckLight1", "truckLight2", "backLightColor", "backLightWhite", "truckDoor"};
+  for (int i = 0; i < 6; i++)
+    setPropAlpha(dark[i], 0.0f);
+  darkFrom = darkTo = darkLen = 0;
+  clearAt = -1;
+  whiteMs = doorAt = endAt = -1;
+  endStep = 0;
+  hudHidden = pulseOn = false;
+  oppIconHidden = true;
+  iconOverride[0][0] = iconOverride[1][0] = 0;
+  for (int i = 0; i < overlayCount; i++)
+    overlays[i].shown = false;
+}
+
+static void sserafimUpdate(float dt)
+{
+  stageMs += dt;
+  for (int i = 0; i < propCount; i++)
+  {
+    Prop *p = &props[i];
+    if (p->fadeLen <= 0) continue;
+    float t = (stageMs - p->fadeStart) / p->fadeLen;
+    if (t >= 1)
+    {
+      p->alpha = 0;
+      p->fadeLen = 0;
+    }
+    else
+      p->alpha = p->fadeFrom * (1 - cubeInOut(t));
+  }
+  if (whiteMs >= 0 && (whiteMs += dt) > whiteLen) whiteMs = -1;
+  if (doorAt >= 0 && stageMs >= doorAt)
+  {
+    setPropAlpha("truckDoor", 1.0f); // from frame 23 of the kick the door is no longer part of her animation
+    doorAt = -1;
+  }
+  if (endAt < 0) return;
+  // The script ends the song itself (endSong at 9 s): neither the last note nor the end of the audio does.
+  st.finished = false;
+  // endStuff(): "SEE YOU" 1 after 0.05 s (black cover, no HUD), "SEE YOU" 2 at 4 s, nothing at 8 s, the end at 9 s.
+  float t = stageMs - endAt;
+  Overlay *o1 = findOverlay("end1"), *o2 = findOverlay("end2");
+  if (endStep == 0 && t >= 50)
+  {
+    endStep = 1;
+    if (o1) o1->shown = true;
+    setPropAlpha("solidCover", 1.0f);
+    hudHidden = true;
+  }
+  if (endStep == 1 && t >= 4000)
+  {
+    endStep = 2;
+    if (o1) o1->shown = false;
+    if (o2) o2->shown = true;
+    sfxPlay(sserafimSfx[3], 1.0f);
+  }
+  if (endStep == 2 && t >= 8000)
+  {
+    endStep = 3;
+    if (o2) o2->shown = false;
+  }
+  if (endStep == 3 && t >= 9000)
+  {
+    endStep = 4;
+    endAt = -1;
+    st.finished = true;
+  }
+}
+
+static void sserafimEvent(const CameraEvent *ev)
+{
+  switch (ev->type)
+  {
+    case EV_SSERAFIM_SHOW:
+      for (int k = 0; k < 5; k++) // Girlfriend's visibility is not part of this event
+        chars[SSERAFIM_CHAR[k]].hidden = !(ev->target & (1 << k));
+      break;
+    case EV_SSERAFIM_SING:
+      for (int k = 0; k < 6; k++)
+        chars[SSERAFIM_CHAR[k]].sings = (ev->target & (1 << k)) ? 0 : 1;
+      break;
+    case EV_SSERAFIM_DARK:
+      darkFrom = eventDarkness();
+      darkTo = ev->a;
+      darkStart = stageMs;
+      darkLen = ev->b * 1000.0f;
+      break;
+    case EV_SSERAFIM_LIGHTS:
+      flashProp("truckLight1", ev->a, ev->b, 0);
+      flashProp("truckLight2", ev->a, ev->b, 0);
+      break;
+    case EV_SSERAFIM_COVER: setPropAlpha("solidCover", ev->target ? 1.0f : 0.0f); break;
+    case EV_SSERAFIM_FLASH:
+      whiteMs = 0;
+      whiteLen = ev->a * 1000.0f;
+      break;
+    case EV_SSERAFIM_PULSE:
+      pulseOn = ev->target > 0;
+      pulseCount = ev->target > 4 ? 4 : ev->target;
+      memcpy(pulseColor, ev->name, sizeof(u32) * pulseCount);
+      pulseLen = ev->a;
+      break;
+    case EV_SSERAFIM_KICK:
+      if (ev->target)
+      {
+        charPlayEvent(&chars[3], "kick2");
+        chars[3].noDance = false;
+        sfxPlay(sserafimSfx[1], 1.0f);
+        oppIconHidden = false;
+        chars[2].hidden = false; // the real Girlfriend shows up
+        doorAt = stageMs + 23 * 1000.0f / 24;
+        clearAt = stageMs; // startClear()
+      }
+      else
+      {
+        charPlayEvent(&chars[3], "kick1");
+        sfxPlay(sserafimSfx[0], 1.0f);
+      }
+      break;
+    case EV_SSERAFIM_END:
+      endAt = stageMs;
+      endStep = 0;
+      sfxPlay(sserafimSfx[2], 1.0f);
+      break;
+    case EV_SSERAFIM_BEAUTIFUL: snprintf(chars[2].variant, sizeof(chars[2].variant), "%s", ev->target ? "-beautiful" : ""); break;
+  }
+}
+
+// The lights behind the truck flash on every beat in the event's colours (flashBackLight).
+static void sserafimBeat(int beat)
+{
+  if (!pulseOn || pulseCount <= 0) return;
+  u32 c = pulseColor[beat % pulseCount];
+  float amount = (c >> 24) / 255.0f;
+  flashProp("backLightColor", amount * 0.8f, pulseLen, c & 0xFFFFFF);
+  flashProp("backLightWhite", amount * 0.7f, pulseLen, 0);
 }
 
 static void resetSong(void)
@@ -326,13 +780,43 @@ static void resetSong(void)
   lastBeat = -1;
   lastCountdown = 99;
   charFocus(1);
+  camTweenLen = 0;
+  if (sserafim)
+  {
+    // playCutsceneFromRestart(): the camera at (1070, 470), zoom 0.55.
+    camTargetX = 1070 * TOP_W / 1280.0f * stageZoom;
+    camTargetY = 470 * TOP_W / 1280.0f * stageZoom;
+    camZoom = zoomFrom = zoomTo = 0.55f / stageZoom;
+  }
   camX = camTargetX;
   camY = camTargetY;
   st.songPos = -60000.0f / chartBpmAt(&chart, 0) * 5;
   startTick = svcGetSystemTick();
   lastAudioPos = -1;
-  for (int i = 0; i < 3; i++)
+  stageMs = 0;
+  if (sserafim) sserafimReset();
+  for (int i = 0; i < NCHARS; i++)
     if (chars[i].loaded) charDance(&chars[i]);
+}
+
+// The last two fields of a stage line, "...|name|alpha", when the line has at least `pipes` separators.
+static void lineTail(const char *line, int pipes, char *name, int size, float *alpha)
+{
+  int n = 0;
+  const char *last = NULL, *prev = NULL;
+  for (const char *q = line; *q; q++)
+    if (*q == '|')
+    {
+      n++;
+      prev = last;
+      last = q;
+    }
+  if (n < pipes || !last || !prev) return;
+  *alpha = (float)atof(last + 1);
+  int len = (int)(last - prev - 1);
+  if (len >= size) len = size - 1;
+  memcpy(name, prev + 1, len);
+  name[len] = 0;
 }
 
 bool playEnter(int index, const char *d)
@@ -354,6 +838,8 @@ bool playEnter(int index, const char *d)
   charLoad(&chars[0], song->player);
   charLoad(&chars[1], song->opponent);
   if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
+  chars[0].sings = 0;
+  chars[1].sings = 1;
 
   carStage = strcmp(song->stage, "limoRide") == 0;
   if (carStage)
@@ -369,6 +855,17 @@ bool playEnter(int index, const char *d)
     thunder[0] = sfxLoad(DATA "/sfx/thunder_1.pcm");
     thunder[1] = sfxLoad(DATA "/sfx/thunder_2.pcm");
   }
+  sserafim = strcmp(song->stage, "sserafim") == 0;
+  if (sserafim)
+  {
+    static const char *sfx[4] = {"doorKick1", "doorKick2", "sserafimEnd1", "sserafimEnd2"};
+    for (int i = 0; i < 4; i++)
+    {
+      snprintf(path, sizeof(path), DATA "/sfx/%s.pcm", sfx[i]);
+      sserafimSfx[i] = sfxLoad(path);
+    }
+  }
+  int extras = 0;
   snprintf(path, sizeof(path), DATA "/gfx/stage-%s.txt", song->stage);
   stageZoom = 1.0f;
   FILE *f = fopen(path, "r");
@@ -415,14 +912,23 @@ bool playEnter(int index, const char *d)
       p->scrollX = c;
       p->scrollY = e2;
       p->z = z;
+      p->alpha = 1.0f;
+      lineTail(line, 10, p->name, sizeof(p->name), &p->alpha);
+      p->unshaded = true;
     }
     else if (sscanf(line, "prop|%d|%d|%d|%f|%f|%d|%f|%f", &fid, &px, &py, &c, &e2, &z, &a, &b) >= 6 && propCount < MAX_PROPS)
     {
       Prop *p = &props[propCount++];
       memset(p, 0, sizeof(*p));
       p->anim = p->animRight = -1;
-      char propName[32] = "";
-      int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f|%*d|%31[^\n]", &a, &b, propName);
+      p->alpha = 1.0f;
+      char propName[20] = "";
+      lineTail(line, 11, propName, sizeof(propName), &p->alpha);
+      snprintf(p->name, sizeof(p->name), "%s", propName);
+      // sserafim.hxc: the lights are added (blend 12) and, like the black cover, not darkened.
+      p->additive = sserafim && (strcmp(propName, "truckLight1") == 0 || strcmp(propName, "backLightColor") == 0);
+      p->unshaded = sserafim && (strncmp(propName, "truckLight", 10) == 0 || strncmp(propName, "backLight", 9) == 0);
+      int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f", &a, &b);
       p->scaleX = n >= 2 ? a : 1.0f;
       p->scaleY = n >= 2 ? b : 1.0f;
       p->phillyLights = strncmp(song->stage, "phillyTrain", 11) == 0 && strcmp(propName, "lights") == 0;
@@ -435,8 +941,46 @@ bool playEnter(int index, const char *d)
       p->scrollY = e2;
       p->z = z;
     }
+    else if (sscanf(line, "extra|%23[^|]|%d|%d|%f|%f|%d", who, &px, &py, &c, &e2, &z) == 6 && extras < NCHARS - 3)
+    {
+      // A character the stage's script adds (Spaghetti: Yunjin, Chaewon, Eunchae): feet at (px, py).
+      Character *x = &chars[3 + extras++];
+      if (!charLoad(x, who)) continue;
+      x->x = px;
+      x->y = py;
+      x->scrollX = c;
+      x->scrollY = e2;
+      x->z = z;
+      x->sings = 1;
+    }
+    else if (sscanf(line, "backdrop|%d|%d|%d|%f|%f|%f|%x|%f|%f|%d", &fid, &px, &py, &a, &b, &c, &rgb, &e2, &dance, &rw) == 10 &&
+             backdropCount < 4)
+    {
+      Backdrop *d = &backdrops[backdropCount++];
+      d->frame = fid;
+      d->x = px;
+      d->y = py;
+      d->scroll = a;
+      d->scale = b;
+      d->vel = c;
+      d->color = rgb;
+      d->dy = e2;
+      d->clearSecs = dance;
+      d->width = rw;
+    }
+    else if (sscanf(line, "overlay|%d|%d|%d|%11[^|\n]", &fid, &px, &py, who) == 4 && overlayCount < 4)
+    {
+      Overlay *o = &overlays[overlayCount++];
+      o->frame = fid;
+      o->x = px;
+      o->y = py;
+      snprintf(o->name, sizeof(o->name), "%s", who);
+      o->shown = false;
+    }
     else if (sscanf(line, "char|%23[^|]|%f|%f|%f|%f|%d", who, &a, &b, &c, &e2, &z) == 6)
     {
+      float sx = 1, sy = 1;
+      sscanf(line, "char|%*[^|]|%*f|%*f|%*f|%*f|%*d|%f|%f", &sx, &sy);
       int idx = strcmp(who, "bf") == 0 ? 0 : strcmp(who, "dad") == 0 ? 1 : 2;
       // Girlfriend as the opponent (Tutorial) stands where she always does.
       if (idx == 2 && !chars[2].loaded) idx = 1;
@@ -446,6 +990,8 @@ bool playEnter(int index, const char *d)
       chars[idx].camOffX = c;
       chars[idx].camOffY = e2;
       chars[idx].z = z;
+      chars[idx].scrollX = sx;
+      chars[idx].scrollY = sy;
     }
   }
   if (f) fclose(f);
@@ -469,8 +1015,10 @@ bool playEnter(int index, const char *d)
     else openSongAudio();
   }
   st.loadMs = (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC;
-  st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes +
-                  icons.textureBytes) / 1024;
+  u32 tex = stageAtlas.textureBytes + hud.textureBytes + icons.textureBytes;
+  for (int i = 0; i < NCHARS; i++)
+    tex += chars[i].atlas.textureBytes;
+  st.textureKB = tex / 1024;
   logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diff, st.loadMs,
           (unsigned long)st.textureKB, (unsigned long)linearFreeKB());
   return true;
@@ -530,7 +1078,7 @@ static void gfComboReact(int combo, bool dropped)
   }
 }
 
-static void missNote(int dir)
+static void missNote(int dir, int kind)
 {
   st.misses++;
   gfComboReact(st.combo, true);
@@ -539,7 +1087,7 @@ static void missNote(int dir)
   addHealth(HEALTH_MISS);
   if (hasVoices) audioSetVolume(1, 0.0f);
   sfxPlay(sfxMiss[rand() % 3], 0.5f);
-  charSing(&chars[0], dir, true);
+  singAll(0, dir, true, kind);
 }
 
 static void pressLane(int lane)
@@ -564,7 +1112,7 @@ static void pressLane(int lane)
       addHealth(HEALTH_MISS);
       st.score -= 10;
       sfxPlay(sfxMiss[rand() % 3], 0.4f);
-      charSing(&chars[0], lane, true);
+      singAll(0, lane, true, 0);
     }
     return;
   }
@@ -584,11 +1132,13 @@ static void pressLane(int lane)
   popup.age = 0;
   strumConfirm[lane] = best->length > 0 ? best->length + 120 : 150;
   if (hasVoices) audioSetVolume(1, 1.0f);
-  charSing(&chars[0], lane, false);
+  singAll(0, lane, false, best->kind);
 }
 
 
 // Story cutscenes listed by the converter (cutscenes.txt: song|video|start or end).
+static bool cutsceneAlways; // the last cutscene found plays outside Story Mode too (a stage script's)
+
 static bool findCutscene(const char *when, char *video, int size)
 {
   FILE *f = fopen(DATA "/cutscenes.txt", "r");
@@ -596,10 +1146,11 @@ static bool findCutscene(const char *when, char *video, int size)
   bool found = false;
   while (!found && f && fgets(line, sizeof(line), f))
   {
-    char s1[32], v[64], w[8];
-    if (sscanf(line, "%31[^|]|%63[^|]|%7s", s1, v, w) == 3 && strcmp(s1, song->id) == 0 && strcmp(w, when) == 0)
+    char s1[32], v[64], w[8], always[8] = "";
+    if (sscanf(line, "%31[^|]|%63[^|]|%7[^|\n]|%7s", s1, v, w, always) >= 3 && strcmp(s1, song->id) == 0 && strcmp(w, when) == 0)
     {
       snprintf(video, size, "%s", v);
+      cutsceneAlways = strcmp(always, "always") == 0;
       found = true;
     }
   }
@@ -619,7 +1170,7 @@ static void openSongAudio(void)
 static bool startCutscene(const char *when)
 {
   char video[64];
-  if (storyWeek < 0 || !findCutscene(when, video, sizeof(video))) return false;
+  if (!findCutscene(when, video, sizeof(video)) || (storyWeek < 0 && !cutsceneAlways)) return false;
   audioClose(0);
   audioClose(1);
   if (!cutsceneStart(video)) return false;
@@ -648,12 +1199,8 @@ static void enterDeath(void)
   audioClose(1);
   // Free everything the game over screen does not show, then load the death animations.
   atlasFree(&stageAtlas);
-  for (int i = 1; i < 3; i++)
-    if (chars[i].loaded)
-    {
-      atlasFree(&chars[i].atlas);
-      chars[i].loaded = false;
-    }
+  for (int i = 1; i < NCHARS; i++)
+    charFree(&chars[i]);
   propCount = 0;
   snprintf(name, sizeof(name), "death-%s", song->player);
   atlasLoad(&deathAtlas, DATA "/gfx", name);
@@ -692,9 +1239,20 @@ static void leaveDeath(void)
 static Scene deathUpdate(float dt, u32 down)
 {
   deathMs += dt;
-  float k = 1.0f - powf(0.04f, dt / 1000.0f);
-  camX += (camTargetX - camX) * k;
-  camY += (camTargetY - camY) * k;
+  if (camTweenLen > 0)
+  {
+    float t = (st.songPos - camTweenStart) / camTweenLen;
+    if (t >= 1) t = 1, camTweenLen = 0;
+    float e = easeValue(camEase, t);
+    camX = camFromX + (camTargetX - camFromX) * e;
+    camY = camFromY + (camTargetY - camFromY) * e;
+  }
+  else
+  {
+    float k = 1.0f - powf(0.04f, dt / 1000.0f);
+    camX += (camTargetX - camX) * k;
+    camY += (camTargetY - camY) * k;
+  }
   AtlasAnim *an = deathAnim >= 0 ? &deathAtlas.anims[deathAnim] : NULL;
   bool done = !an || deathMs * an->fps / 1000.0f >= an->count;
   if (death == DEATH_FALL && done)
@@ -790,7 +1348,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
 {
   if (cutMode == CUT_DIALOGUE)
   {
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < NCHARS; i++)
       charUpdate(&chars[i], dt);
     if (dialogueUpdate(dt, down)) return SCENE_PLAY;
     cutMode = CUT_NONE;
@@ -895,12 +1453,13 @@ Scene playUpdate(float dt, u32 down, u32 held)
   if (beat != lastBeat && st.songPos >= -crochet * 4)
   {
     lastBeat = beat;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < NCHARS; i++)
     {
       int every = chars[i].atlas.danceQuarterBeats / 4;
       if (every < 1) every = 1;
       if (beat % every == 0) charDance(&chars[i]);
     }
+    if (sserafim) sserafimBeat(beat);
     if (beat % 4 == 0)
     {
       phillyColor = PHILLY_COLORS[rand() % 5];
@@ -954,7 +1513,36 @@ Scene playUpdate(float dt, u32 down, u32 held)
     CameraEvent *ev = &chart.events[nextEvent++];
     switch (ev->type)
     {
-      case EV_FOCUS_CAMERA: charFocus(ev->target <= 2 ? ev->target : 1); break;
+      case EV_FOCUS_CAMERA:
+      {
+        float k = TOP_W / 1280.0f * stageZoom, tx = ev->a * k, ty = ev->b * k;
+        if (ev->target != 255)
+        {
+          charFocus(ev->target <= 2 ? ev->target : 1);
+          tx += camTargetX;
+          ty += camTargetY;
+        }
+        camTargetX = tx;
+        camTargetY = ty;
+        camTweenLen = 0;
+        if (strcmp(ev->name, "INSTANT") == 0)
+        {
+          camX = tx;
+          camY = ty;
+        }
+        else if (ev->name[0] && strcmp(ev->name, "CLASSIC") != 0)
+        {
+          char *bar = strchr(ev->name, '|');
+          float steps = bar ? (float)atof(bar + 1) : 4;
+          int n = bar ? (int)(bar - ev->name) : (int)strlen(ev->name);
+          snprintf(camEase, sizeof(camEase), "%.*s", n < 11 ? n : 11, ev->name);
+          camFromX = camX;
+          camFromY = camY;
+          camTweenStart = st.songPos;
+          camTweenLen = steps * stepMs();
+        }
+        break;
+      }
       case EV_PLAY_ANIMATION: charPlayEvent(&chars[ev->target <= 2 ? ev->target : 0], ev->name); break;
       case EV_ZOOM_CAMERA:
       {
@@ -969,6 +1557,10 @@ Scene playUpdate(float dt, u32 down, u32 held)
       case EV_CAMERA_BOP:
         bopIntensity = (1.015f - 1.0f) * ev->a + 1.0f;
         zoomRate = (int)ev->b;
+        break;
+      case EV_SET_ICON: snprintf(iconOverride[ev->target ? 1 : 0], sizeof(iconOverride[0]), "%s", ev->name); break;
+      default:
+        if (sserafim) sserafimEvent(ev);
         break;
     }
   }
@@ -998,16 +1590,16 @@ Scene playUpdate(float dt, u32 down, u32 held)
       {
         n->hit = 1;
         strumConfirm[4 + lane] = n->length > 0 ? n->length + 120 : 150;
-        charSing(&chars[1], lane, false);
+        singAll(1, lane, false, n->kind);
       }
-      if (n->hit && n->length > 0 && st.songPos < n->time + n->length) chars[1].singUntil = st.songPos + stepMs() * 2;
+      if (n->hit && n->length > 0 && st.songPos < n->time + n->length) holdAll(1);
     }
     else if (botplay && !n->hit && !n->missed && st.songPos >= n->time)
       pressLane(lane);
     else if (!n->hit && !n->missed && st.songPos > n->time + HIT_WINDOW)
     {
       n->missed = 1;
-      missNote(lane);
+      missNote(lane, n->kind);
     }
     else if (n->hit && n->length > 0 && n->held >= 0)
     {
@@ -1020,7 +1612,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
           n->held += d;
           st.score += (int)(SCORE_HOLD_PER_SEC * d / 1000.0f + 0.5f);
           addHealth(HEALTH_HOLD_PER_SEC * d / 1000.0f);
-          chars[0].singUntil = st.songPos + stepMs() * 2;
+          holdAll(0);
           strumConfirm[lane] = end - st.songPos + 60;
         }
         else if (st.songPos > n->time + HIT_WINDOW)
@@ -1040,8 +1632,9 @@ Scene playUpdate(float dt, u32 down, u32 held)
   for (int i = 0; i < 8; i++)
     strumConfirm[i] = strumConfirm[i] > dt ? strumConfirm[i] - dt : 0;
   popup.age += dt;
-  for (int i = 0; i < 3; i++)
+  for (int i = 0; i < NCHARS; i++)
     charUpdate(&chars[i], dt);
+  if (sserafim) sserafimUpdate(dt);
   for (int i = 0; i < propCount; i++)
     props[i].animMs += dt;
   phillyMs += dt;
@@ -1117,6 +1710,7 @@ static void drawStrums(void)
 {
   for (int lane8 = 0; lane8 < 8; lane8++)
   {
+    if (lane8 >= 4 && sserafim) break; // hideOpponentStrumline()
     int l = lane8 & 3;
     char name[16];
     int f;
@@ -1197,6 +1791,16 @@ static void drawNotes(void)
   }
 }
 
+// The health icon of side 0 (player) or 1 (opponent): the character's, or the one a SetHealthIcon event chose.
+static int iconAnim(int side)
+{
+  if (side == 1 && oppIconHidden && sserafim) return -1;
+  char name[40];
+  if (iconOverride[side][0]) snprintf(name, sizeof(name), "i:%s", iconOverride[side]);
+  else snprintf(name, sizeof(name), "icon-%s", side ? song->opponent : song->player);
+  return atlasFind(&icons, name);
+}
+
 static void drawHealth(void)
 {
   float cx = TOP_W / 2.0f, cy = settings.downscroll ? 22.0f : 216.0f;
@@ -1206,12 +1810,8 @@ static void drawHealth(void)
   float split = cx - w / 2 + w * (1.0f - st.health / HEALTH_MAX);
   C2D_DrawRectSolid(cx - w / 2, cy - h / 2, 0.61f, split - (cx - w / 2), h, C2D_Color32(0xFF, 0x00, 0x00, 0xFF));
   C2D_DrawRectSolid(split, cy - h / 2, 0.61f, cx + w / 2 - split, h, C2D_Color32(0x66, 0xFF, 0x33, 0xFF));
-  char icon[32];
   bool losing = st.health < 0.4f, winning = st.health > 1.6f;
-  snprintf(icon, sizeof(icon), "icon-%s", song->player);
-  int pa = atlasFind(&icons, icon);
-  snprintf(icon, sizeof(icon), "icon-%s", song->opponent);
-  int oa = atlasFind(&icons, icon);
+  int pa = iconAnim(0), oa = iconAnim(1);
   // The player's icon is drawn mirrored on the right, like the game's.
   if (oa >= 0)
   {
@@ -1220,29 +1820,44 @@ static void drawHealth(void)
   }
   if (pa >= 0)
   {
+    // Mirrored: a negative scale draws the frame to the right of x, so x moves back by its width to stay centred.
     AtlasAnim *an = &icons.anims[pa];
-    atlasDrawFrameXY(&icons, an->frames[losing && an->count > 1 ? 1 : 0], split + 16, cy, 0.62f, -1.0f, 1.0f);
+    int f = an->frames[losing && an->count > 1 ? 1 : 0];
+    atlasDrawFrameXY(&icons, f, split + 16 - icons.frames[f].sub.width, cy, 0.62f, -1.0f, 1.0f);
   }
   char line[64];
   snprintf(line, sizeof(line), "Score: %d", st.score);
   text(line, cx, cy + 10, 0.42f, C2D_Color32(255, 255, 255, 255), C2D_AlignCenter);
 }
 
+// PopUpStuff on the HUD camera: the rating's top-left at (1280 * 0.474, 720 * 0.45 - 60) at scale 0.65 and the combo
+// digits' at (1280 * 0.507 - 36 * n - 65, 720 * 0.44) at 0.45 (n = 1 for the ones); they jump and fall (the rating
+// at 550 px/s2 after -140..-175 px/s, the digits at 250..300 after -130..-150) and fade out.
 static void drawPopup(void)
 {
-  if (!popup.rating || popup.age > 600) return;
-  float alpha = popup.age < 400 ? 1.0f : 1.0f - (popup.age - 400) / 200.0f;
-  float rise = popup.age * 0.02f;
-  atlasDrawFrame(&hud, hudFrame(popup.rating, 0), 200, 120 - rise, 0.7f, alpha);
+  if (!popup.rating || popup.age > 700) return;
+  const float k = TOP_W / 1280.0f;
+  float t = popup.age / 1000.0f;
+  float alpha = popup.age < 500 ? 1.0f : 1.0f - (popup.age - 500) / 200.0f;
+  int rf = hudFrame(popup.rating, 0);
+  if (rf >= 0)
+  {
+    float w = 403 * 0.65f, h = 152 * 0.65f; // the judgement image's size in the game
+    float y = 720 * 0.45f - 60 + h / 2 + (-157 * t + 0.5f * 550 * t * t);
+    atlasDrawFrame(&hud, rf, (1280 * 0.474f + w / 2) * k, y * k, 0.7f, alpha);
+  }
   if (popup.combo >= 10)
   {
     char digits[12];
     int n = snprintf(digits, sizeof(digits), "%03d", popup.combo);
+    float y = 720 * 0.44f + 119 * 0.45f / 2 + (-140 * t + 0.5f * 275 * t * t);
     for (int i = 0; i < n; i++)
     {
       char name[8] = "num0";
       name[3] = digits[i];
-      atlasDrawFrame(&hud, hudFrame(name, 0), 186 + i * 13, 142 - rise, 0.7f, alpha);
+      int loop = n - i; // the ones digit is n = 1, the rightmost
+      float x = 1280 * 0.507f - 36 * loop - 65 + 94 * 0.45f / 2;
+      atlasDrawFrame(&hud, hudFrame(name, 0), x * k, y * k, 0.7f, alpha);
     }
   }
 }
@@ -1284,9 +1899,9 @@ void playDraw(void)
   }
   C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
   C2D_SceneBegin(top);
-  int order[3] = {2, 1, 0};
-  for (int a = 0; a < 3; a++)
-    for (int b = a + 1; b < 3; b++)
+  int order[NCHARS] = {2, 1, 0, 3, 4, 5};
+  for (int a = 0; a < NCHARS; a++)
+    for (int b = a + 1; b < NCHARS; b++)
       if (chars[order[b]].z < chars[order[a]].z)
       {
         int t = order[a];
@@ -1301,16 +1916,21 @@ void playDraw(void)
   C2D_ViewTranslate(-TOP_W / 2, -TOP_H / 2);
   float depth = 0.1f;
   int ci = 0;
+  // The scene's darkness (sserafim.hxc's shaders) is a black layer over the stage and the characters, drawn before
+  // the dust: colour tints (C2D_PlainImageTint with a blend) do not show in Azahar, only their transparency.
+  float dark = sserafim ? sceneDarkness() : 0.0f;
   for (int p = 0; p <= propCount; p++)
   {
     int z = p < propCount ? props[p].z : 1 << 30;
-    while (ci < 3 && chars[order[ci]].z <= z)
+    while (ci < NCHARS && chars[order[ci]].z <= z)
     {
       charDraw(&chars[order[ci++]], depth);
-      depth += 0.01f;
+      depth += 0.005f;
     }
     if (p == propCount) break;
     Prop *pr = &props[p];
+    if (pr->alpha <= 0.004f) continue;
+    atlasShade = 0.0f;
     // Flixel's parallax: the camera's scroll (its top-left corner) times the prop's scroll factor.
     float px = pr->x - (camX - TOP_W / 2) * pr->scrollX, py = pr->y - (camY - TOP_H / 2) * pr->scrollY;
     if (pr->fastCar)
@@ -1332,7 +1952,31 @@ void playDraw(void)
       atlasDrawFrameXY(&stageAtlas, an->frames[f], px, py, depth, pr->scaleX, pr->scaleY);
     }
     else if (pr->frame < 0)
-      C2D_DrawRectSolid(px, py, depth, pr->w, pr->h, pr->color);
+    {
+      u32 c = pr->color;
+      float k2 = 1.0f - atlasShade;
+      C2D_DrawRectSolid(px, py, depth, pr->w, pr->h,
+                        C2D_Color32((u8)((c & 0xFF) * k2), (u8)(((c >> 8) & 0xFF) * k2), (u8)(((c >> 16) & 0xFF) * k2), (u8)(255 * pr->alpha)));
+    }
+    else if (pr->alpha < 1.0f || pr->tint || pr->additive)
+    {
+      // Faded, tinted or added lights (sserafim.hxc).
+      const AtlasFrame *fr = &stageAtlas.frames[pr->frame];
+      u32 t = pr->tint ? pr->tint : 0xFFFFFF;
+      C2D_ImageTint tint;
+      C2D_PlainImageTint(&tint, C2D_Color32((t >> 16) & 0xFF, (t >> 8) & 0xFF, t & 0xFF, (u8)(255 * pr->alpha)), pr->tint ? 1.0f : 0.0f);
+      if (pr->additive)
+      {
+        C2D_Flush();
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
+      }
+      C2D_DrawImageAt(fr->image, px + fr->left * pr->scaleX, py + fr->top * pr->scaleY, depth, &tint, pr->scaleX, pr->scaleY);
+      if (pr->additive)
+      {
+        C2D_Flush();
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+      }
+    }
     else if (pr->phillyLights)
     {
       // The window lights take the current colour and fade over 4 beats (the game's lightShader).
@@ -1345,21 +1989,59 @@ void playDraw(void)
     }
     else
       atlasDrawFrameXY(&stageAtlas, pr->frame, px, py, depth, pr->scaleX, pr->scaleY);
-    depth += 0.01f;
+    depth += 0.005f;
   }
+  if (dark > 0.004f)
+    C2D_DrawRectSolid(-TOP_W, -TOP_H, depth, TOP_W * 3, TOP_H * 3, C2D_Color32(0, 0, 0, (u8)(255 * dark)));
+  depth += 0.005f;
+  for (int i = 0; i < backdropCount; i++)
+  {
+    Backdrop *d = &backdrops[i];
+    float k = clearProgress(d->clearSecs);
+    float alpha = 1 - k;
+    if (alpha <= 0.004f) continue;
+    // Velocity tweened to 0 with the same sineOut: the distance moved is its integral (approximated by the mean).
+    float secs = stageMs / 1000.0f;
+    float moved = d->vel * secs;
+    if (clearAt >= 0)
+    {
+      float before = clearAt / 1000.0f, during = secs - before;
+      if (during > d->clearSecs) during = d->clearSecs;
+      moved = d->vel * before + d->vel * during * (1 - k / 2);
+    }
+    float w = d->width * d->scale;
+    float px = d->x + moved - (camX - TOP_W / 2) * d->scroll;
+    float py = d->y + d->dy * k - (camY - TOP_H / 2) * d->scroll;
+    px = fmodf(px, w);
+    if (px > 0) px -= w;
+    const AtlasFrame *fr = &stageAtlas.frames[d->frame];
+    C2D_ImageTint tint;
+    C2D_AlphaImageTint(&tint, alpha); // the colour is baked into the frame
+    for (float tx = px - w; tx < TOP_W * 2; tx += w)
+      C2D_DrawImageAt(fr->image, tx + fr->left * d->scale, py + fr->top * d->scale, depth, &tint, d->scale, d->scale);
+    depth += 0.005f;
+  }
+  atlasShade = 0.0f;
+  if (whiteMs >= 0 && whiteLen > 0) // camGame.flash: white, fading over its duration
+    C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.79f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(255 * (1 - whiteMs / whiteLen))));
   if (flashMs < 400)
     C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.79f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(160 * (1 - flashMs / 400))));
-  drawPopup(); // the rating popup is part of the game camera, like the game's
   // HUD camera: its own bop.
   C2D_ViewReset();
   C2D_ViewTranslate(TOP_W / 2, TOP_H / 2);
   C2D_ViewScale(hudZoom, hudZoom);
   C2D_ViewTranslate(-TOP_W / 2, -TOP_H / 2);
-  drawStrums();
-  drawSplashes();
-  drawNotes();
-  drawHealth();
+  if (!hudHidden)
+  {
+    drawPopup(); // on the HUD camera, like the game's comboPopUps
+    drawStrums();
+    drawSplashes();
+    drawNotes();
+    drawHealth();
+  }
   C2D_ViewReset();
+  for (int i = 0; i < overlayCount; i++)
+    if (overlays[i].shown) atlasDrawFrame(&stageAtlas, overlays[i].frame, overlays[i].x, overlays[i].y, 0.9f, 1.0f);
   if (cutMode == CUT_DIALOGUE) dialogueDraw();
   u32 white = C2D_Color32(255, 255, 255, 255);
   if (!st.started && !st.dead)
@@ -1407,12 +2089,8 @@ bool playInDialogue(void)
 // Bottom screen player view: the opponent's and the player's icons (the player's mirrored, losing/winning frames).
 void drawPlayIcons(float ox, float oy, float px, float py)
 {
-  char name[32];
   bool losing = st.health < 0.4f, winning = st.health > 1.6f;
-  snprintf(name, sizeof(name), "icon-%s", song->opponent);
-  int oa = atlasFind(&icons, name);
-  snprintf(name, sizeof(name), "icon-%s", song->player);
-  int pa = atlasFind(&icons, name);
+  int pa = iconAnim(0), oa = iconAnim(1);
   if (oa >= 0)
   {
     AtlasAnim *an = &icons.anims[oa];

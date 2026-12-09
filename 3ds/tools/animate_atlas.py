@@ -3,13 +3,13 @@ Renders frames of an Adobe Animate texture atlas (Animation.json + spritemap1.js
 game's characters use) into plain images, so the 3DS only has to draw one textured quad per frame.
 
 Supported: nested symbol instances (SI) and atlas sprites (ASI) with 2D matrices (MX, or the older 4x4 M3D), graphic loop modes (loop, play
-once, single frame) and frame labels on the main timeline. Colour effects and filters are not used by the base
+once, single frame), mask layers (LT "Clp", and the layers they clip, "Clpb") and frame labels on the main timeline. Colour effects and filters are not used by the base
 game's characters and are ignored.
 """
 import json
 import os
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 def _matrix(mx):
@@ -74,34 +74,85 @@ class AnimateAtlas:
 
     def _draw(self, timeline, frame, matrix, out, mark=None, inside=False):
         """Collects (sprite, matrix, inside) of a frame in drawing order; inside: drawn by a symbol named in `mark`
-        (or by what it contains)."""
-        for layer in reversed(timeline['L']):  # the first layer is drawn on top
-            for fr in layer['FR']:
-                if fr['I'] <= frame < fr['I'] + fr['DU']:
-                    local = frame - fr['I']
-                    for el in fr['E']:
-                        if 'ASI' in el:
-                            asi = el['ASI']
-                            out.append((asi['N'], _mul(matrix, _matrix(asi.get('MX', asi.get('M3D', IDENTITY)))), inside))
-                        elif 'SI' in el:
-                            si = el['SI']
-                            sym = self.symbols.get(si['SN'])
-                            if sym is None:
-                                continue
-                            n = self._length(sym)
-                            first = si.get('FF', 0)
-                            loop = si.get('LP', 'LP')
-                            if si.get('ST') in ('MC', 'movieclip'):
-                                sub = first % n
-                            elif loop == 'SF':
-                                sub = first
-                            elif loop == 'PO':
-                                sub = min(first + local, n - 1)
-                            else:
-                                sub = (first + local) % n
-                            self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), out, mark,
-                                       inside or bool(mark and si['SN'] in mark))
-                    break
+        (or by what it contains). A masked layer is one item (('mask', mask parts, content parts), None, inside)."""
+        layers = timeline['L']
+        clippers = {l.get('LN'): l for l in layers if l.get('LT') == 'Clp'}
+        for layer in reversed(layers):  # the first layer is drawn on top
+            if layer.get('LT') == 'Clp':
+                continue  # a mask is not drawn, it clips the layers linked to it
+            sub = []
+            self._layer(layer, frame, matrix, sub, mark, inside)
+            clip = clippers.get(layer.get('Clpb'))
+            if clip is None:
+                out.extend(sub)
+                continue
+            shape = []
+            self._layer(clip, frame, matrix, shape, mark, inside)
+            if sub and shape:
+                out.append((('mask', shape, sub), None, any(p[2] for p in sub)))
+
+    def _layer(self, layer, frame, matrix, out, mark, inside):
+        for fr in layer['FR']:
+            if fr['I'] <= frame < fr['I'] + fr['DU']:
+                local = frame - fr['I']
+                for el in fr['E']:
+                    if 'ASI' in el:
+                        asi = el['ASI']
+                        out.append((asi['N'], _mul(matrix, _matrix(asi.get('MX', asi.get('M3D', IDENTITY)))), inside))
+                    elif 'SI' in el:
+                        si = el['SI']
+                        sym = self.symbols.get(si['SN'])
+                        if sym is None:
+                            continue
+                        probe = getattr(self, '_probe', None)
+                        if probe and probe[0] in si['SN']:
+                            probe[1].append(_mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))))
+                        n = self._length(sym)
+                        first = si.get('FF', 0)
+                        loop = si.get('LP', 'LP')
+                        if si.get('ST') in ('MC', 'movieclip'):
+                            sub = first % n
+                        elif loop == 'SF':
+                            sub = first
+                        elif loop == 'PO':
+                            sub = min(first + local, n - 1)
+                        else:
+                            sub = (first + local) % n
+                        self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), out, mark,
+                                   inside or bool(mark and si['SN'] in mark))
+                break
+
+    def _boxes(self, parts):
+        """Bounding boxes of drawn parts (a masked group counts with its content)."""
+        for name, m, _ in parts:
+            if isinstance(name, tuple):
+                yield from self._boxes(name[2])
+                continue
+            a, b, c, d, tx, ty = m
+            w, h = self.sprites[name].size
+            xs = [tx, a * w + tx, c * h + tx, a * w + c * h + tx]
+            ys = [ty, b * w + ty, d * h + ty, b * w + d * h + ty]
+            yield (min(xs), min(ys), max(xs), max(ys))
+
+    def _raster(self, parts, size, left, top):
+        canvas = Image.new('RGBA', size, (0, 0, 0, 0))
+        for name, m, _ in parts:
+            if isinstance(name, tuple):
+                content = self._raster(name[2], size, left, top)
+                shape = self._raster(name[1], size, left, top)
+                content.putalpha(ImageChops.multiply(content.getchannel('A'), shape.getchannel('A')))
+                canvas.alpha_composite(content)
+                continue
+            a, b, c, d, tx, ty = m
+            det = a * d - b * c
+            if abs(det) < 1e-9:
+                continue
+            # PIL wants the inverse mapping: canvas (x, y) -> sprite (u, v).
+            ia, ib, ic, id_ = d / det, -b / det, -c / det, a / det
+            ox, oy = tx - left, ty - top
+            inv = (ia, ic, -(ia * ox + ic * oy), ib, id_, -(ib * ox + id_ * oy))
+            canvas.alpha_composite(self.sprites[name].transform(size, Image.AFFINE, inv, resample=Image.BICUBIC))
+        return canvas
 
     def render(self, ref, scale, mark=None, part=None):
         """One frame as (RGBA image, left, top) in animation space scaled by `scale`; None if empty. With `mark` (a
@@ -115,34 +166,31 @@ class AnimateAtlas:
             first = flags.index(True) if True in flags else len(parts)
             last = len(flags) - flags[::-1].index(True) if True in flags else len(parts)
             parts = {'back': parts[:first], 'mark': parts[first:last], 'front': parts[last:]}[part]
-        parts = [(name, m) for name, m, _ in parts]
         if not parts:
             return None
-        boxes = []
-        for name, (a, b, c, d, tx, ty) in parts:
-            w, h = self.sprites[name].size
-            xs = [tx, a * w + tx, c * h + tx, a * w + c * h + tx]
-            ys = [ty, b * w + ty, d * h + ty, b * w + d * h + ty]
-            boxes.append((min(xs), min(ys), max(xs), max(ys)))
+        boxes = list(self._boxes(parts))
+        if not boxes:
+            return None
         left = int(min(b[0] for b in boxes)) - 1
         top = int(min(b[1] for b in boxes)) - 1
         right = int(max(b[2] for b in boxes)) + 2
         bottom = int(max(b[3] for b in boxes)) + 2
-        canvas = Image.new('RGBA', (right - left, bottom - top), (0, 0, 0, 0))
-        for name, (a, b, c, d, tx, ty) in parts:
-            det = a * d - b * c
-            if abs(det) < 1e-9:
-                continue
-            # PIL wants the inverse mapping: canvas (x, y) -> sprite (u, v).
-            ia, ib, ic, id_ = d / det, -b / det, -c / det, a / det
-            ox, oy = tx - left, ty - top
-            inv = (ia, ic, -(ia * ox + ic * oy), ib, id_, -(ib * ox + id_ * oy))
-            layer = self.sprites[name].transform(canvas.size, Image.AFFINE, inv, resample=Image.BICUBIC)
-            canvas.alpha_composite(layer)
+        canvas = self._raster(parts, (right - left, bottom - top), left, top)
         box = canvas.getbbox()
         if not box:
             return None
         return canvas.crop(box), left + box[0], top + box[1]
+
+    def instances(self, ref, scale, keyword):
+        """Matrices (scaled by `scale`) of the instances of symbols whose name contains `keyword` in a frame: where the
+        game pins extra sprites (getFramesWithKeyword: Spaghetti's lip sync mouths)."""
+        timeline = self.main if ref[0] == 'main' else self.symbols[ref[0]]
+        self._probe = (keyword, [])
+        try:
+            self._draw(timeline, ref[1], (scale, 0.0, 0.0, scale, 0.0, 0.0), [])
+            return self._probe[1]
+        finally:
+            self._probe = None
 
     def bounds(self):
         """Box around every frame of the main timeline, unscaled (flixel-animate's Timeline.getWholeBounds): the game
@@ -151,10 +199,6 @@ class AnimateAtlas:
         for f in range(self._length(self.main)):
             parts = []
             self._draw(self.main, f, IDENTITY, parts)
-            for name, (a, b, c, d, tx, ty), _ in parts:
-                w, h = self.sprites[name].size
-                xs = [tx, a * w + tx, c * h + tx, a * w + c * h + tx]
-                ys = [ty, b * w + ty, d * h + ty, b * w + d * h + ty]
-                cur = (min(xs), min(ys), max(xs), max(ys))
+            for cur in self._boxes(parts):
                 box = cur if box is None else (min(box[0], cur[0]), min(box[1], cur[1]), max(box[2], cur[2]), max(box[3], cur[3]))
         return box or (0, 0, 0, 0)

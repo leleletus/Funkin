@@ -8,7 +8,7 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
 - **Intro:** los textos del juego a ritmo ("The Funkin Crew Inc presents", Newgrounds, una frase de `introText.txt`).
 - **Título:** el logo con su pulso y GF bailando.
 - **Menú principal:** Story Mode, Freeplay, Options y Credits, con el destello magenta.
-- **Story Mode:** las 9 semanas, con sus personajes, título, pistas y dificultad.
+- **Story Mode:** las 9 semanas y la colaboración SP. COLLAB 1 (LE SSERAFIM, "Spaghetti"), con sus personajes, título, pistas y dificultad.
 - **Freeplay:** el DJ (Boyfriend o Pico) en su tarjeta, el arte de fondo, las cápsulas de canciones en la pantalla de abajo y todas las dificultades de cada canción (Easy, Normal, Hard, Erect, Nightmare).
 - **Selección de personaje:** Boyfriend o Pico.
 - **Opciones:** downscroll, ghost tapping y offset de notas.
@@ -21,12 +21,13 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
   - los estilos de nota (pixel en la semana 6);
   - el menú de pausa;
   - los efectos de los scripts de escenario: las ventanas de Philly que cambian de color, el tren de la semana 3 (con el pelo de GF al viento), el coche de la semana 4, los relámpagos de la semana 2 (con los sustos de Boyfriend y GF) y los disparos de Pico en Stress;
-  - GF celebra el combo de 50 y llora al perder un combo grande.
+  - GF celebra el combo de 50 y llora al perder un combo grande;
+  - **Spaghetti** (`sserafim.hxc` reescrito en C): seis personajes que aparecen y cantan según los eventos `sserafimShow`/`sserafimSing`, la patada de Yunjin a la puerta del camión (con su sonido y la puerta que queda en el suelo), las poses de Sakura con Boyfriend (`sakura-joint`, `-bf1`, `-bf2`), GF "beautiful", los iconos que cambian (`SetHealthIcon`), las luces que laten al ritmo en colores, las luces del camión, el oscurecido, la tapa negra, el destello, el polvo del comienzo que se despeja tras la patada, las bocas sincronizadas con la canción (lip sync a 24 fps) y el final "SEE YOU".
 - **Diálogos** de la semana 6 y **cinemáticas en vídeo** de la semana 7 (Ugh, Guns, Stress) y de Weekend 1 (Darnell, 2hot, Blazin).
 - **Game Over** como el original (caída, bucle con "RETRY", confirmación) con su música en las 4 versiones.
 - **Resultados** con la animación del rango en vídeo, su música y las cuentas una a una.
 
-**Contenido convertido:** 26 canciones con sus 34 variantes (60 versiones), 22 escenarios (con los Erect y sus capas animadas), 40 personajes con sus muertes, 6 cinemáticas, 10 vídeos de resultados, iconos, sonidos y música. Son unos 210 MB en la SD y 78 MB de textura en total, de los que una pantalla carga solo lo suyo.
+**Contenido convertido:** 27 canciones con sus 34 variantes (61 versiones), 23 escenarios (con los Erect y sus capas animadas), 46 personajes con sus muertes, 6 cinemáticas, 10 vídeos de resultados, iconos, sonidos y música. Son unos 210 MB en la SD y 78 MB de textura en total, de los que una pantalla carga solo lo suyo.
 
 | | Medida en Azahar (modelo New 3DS) |
 | :--- | :--- |
@@ -91,7 +92,7 @@ Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3d
 | :--- | :--- | :--- |
 | `songs/<canción>[-variante]/<dificultad>.chart` | `<canción>-chart[-variante].json` | Binario: notas, tempo, velocidad, eventos de cámara |
 | `songs/.../music.ogg`, `voices.ogg` | `Inst`, `Voices-<personaje>` | Instrumental + voz rival mezclados; voz del jugador aparte (se silencia al fallar); Vorbis 32 kHz |
-| `gfx/char-<id>` | `data/characters/<id>.json` + Animate, Sparrow o packer | Horneado a fotogramas (`animate_atlas.py`), escala 400/1280, animaciones largas a 12 fps, fotogramas repetidos eliminados, ETC1A4. Los altavoces de GF (símbolo `speakers`) se hornean aparte en tres capas: lo de detrás (su pelo, animación `~~<nombre>`), los altavoces (`~<nombre>`, se repiten y quedan una sola vez) y ella; solo si la composición da la misma imagen. GF pasa de 2,6 a 1,0 MB, gf-christmas de 1,4 a 0,66, gf-dark de 1,25 a 0,56, pico-speaker de 1,1 a 0,59 |
+| `gfx/char-<id>` | `data/characters/<id>.json` + Animate, Sparrow o packer | Horneado a fotogramas (`animate_atlas.py`, con las máscaras de Animate: capas `Clp` que recortan las capas enlazadas), escala 400/1280, animaciones largas a 12 fps, fotogramas repetidos eliminados, ETC1A4. Los altavoces de GF (símbolo `speakers`) se hornean aparte en tres capas: lo de detrás (su pelo, animación `~~<nombre>`), los altavoces (`~<nombre>`, se repiten y quedan una sola vez) y ella; solo si la composición da la misma imagen. GF pasa de 2,6 a 1,0 MB, gf-christmas de 1,4 a 0,66, gf-dark de 1,25 a 0,56, pico-speaker de 1,1 a 0,59 |
 | `gfx/stage-<id>` | `data/stages/<id>.json` | Capas con posición, escala, parallax y orden; colores sólidos; primer fotograma de las capas animadas; trozos de 1024 px; ETC1A4 |
 | `gfx/title`, `mainmenu`, `week-<id>`, `storyui`, `charselect`, `icons`, `hud` | Imágenes de cada pantalla, `data/levels/*.json` | Un atlas por pantalla |
 | `videos/*.mpg` + `.ogg` | `videos/videos/*.mp4` y `*.mkv` (semana 7 y Weekend 1) | MPEG-1 512x288 24 fps (1,3-10 MB por cinemática) |
@@ -118,7 +119,8 @@ Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3d
 - `play.c`: el juego con las reglas de V-Slice:
   - PBOT1, ventanas de 45/90/135/160 ms, salud;
   - sostenidas, voces silenciadas al fallar, *ghost tapping* opcional;
-  - cámara por eventos `FocusCamera`, cuenta atrás con imágenes y sonidos;
+  - cámara por eventos `FocusCamera` (personaje o punto fijo, con su desplazamiento x/y y su curva: INSTANT, CLASSIC o expo/quad/sine...), cuenta atrás con imágenes y sonidos;
+  - hasta 6 personajes (los 3 del escenario y los que añade su script), cada uno con su parallax, visible o no, y cantando con las notas del jugador o del rival;
   - menú de pausa, cinemáticas de Story Mode, rangos de resultados.
 - `cutscene.c`: vídeo con pl_mpeg (MIT, en `source/vendor/`) y el conversor YUV→RGB por hardware de la consola (Y2R), que deja cada cuadro directamente como textura. El audio es el reloj, y si el decodificador se atrasa, salta cuadros.
   - **Regla importante:** Y2R convierte cada cuadro **mientras se arma el cuadro siguiente**, después de que `C3D_FrameBegin` espere a la GPU. Si escribe la textura mientras la GPU todavía dibuja el cuadro anterior con ella, el juego se congela dentro de `C3D_FrameEnd`; pasó en Azahar el 2026-12-09.
@@ -162,6 +164,8 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 | Mods (Polymod, scripts `.hxc`) | Fuera (no hay intérprete de Haxe) |
 
 ## Siguientes pasos
+
+0. **Cinemática inicial de Spaghetti:** en el juego es una animación dentro del escenario (26 s, `cutscene/cutsceneMain` con GF y Boyfriend levantándose, la cámara moviéndose y `startCutscene.ogg`). Falta componerla como vídeo, igual que los resultados; hoy la canción empieza como al reintentarla (sin la cinemática).
 
 1. **Prueba en la New 3DS real**, con el registro de una canción, una semana y una cinemática, para medir la CPU y el vídeo de verdad.
 2. **Freeplay más fiel:** los álbumes y los rangos de cada canción.

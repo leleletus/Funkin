@@ -33,6 +33,9 @@ typedef struct
   u32 textureBytes;
 } Atlas;
 
+// Darkness (0-1) applied to atlasDrawFrameScaled / atlasDrawFrameXY: stage scripts that darken the scene.
+extern float atlasShade;
+
 bool atlasLoad(Atlas *a, const char *dir, const char *name);
 void atlasFree(Atlas *a);
 int atlasFind(const Atlas *a, const char *anim);
