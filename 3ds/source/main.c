@@ -89,12 +89,12 @@ static int splitFields(char *line, char **fields, int max)
 static void loadLists(void)
 {
   char line[512];
-  char *fields[9];
+  char *fields[10];
   FILE *f = fopen(DATA "/songs.txt", "r");
   while (f && songCount < MAX_SONGS && fgets(line, sizeof(line), f))
   {
     line[strcspn(line, "\r\n")] = 0;
-    int n = splitFields(line, fields, 9);
+    int n = splitFields(line, fields, 10);
     if (n < 7) continue;
     SongInfo *s = &songs[songCount++];
     memset(s, 0, sizeof(*s));
@@ -106,6 +106,7 @@ static void loadLists(void)
     snprintf(s->stage, sizeof(s->stage), "%s", fields[6]);
     snprintf(s->variation, sizeof(s->variation), "%s", n > 7 ? fields[7] : "default");
     snprintf(s->base, sizeof(s->base), "%s", n > 8 ? fields[8] : fields[0]);
+    snprintf(s->noteStyle, sizeof(s->noteStyle), "%s", n > 9 ? fields[9] : "funkin");
     for (char *tok = strtok(fields[2], ","); tok && s->diffCount < MAX_DIFFS; tok = strtok(NULL, ","))
       snprintf(s->diffs[s->diffCount++], sizeof(s->diffs[0]), "%s", tok);
   }
@@ -159,6 +160,8 @@ static void loadSounds(void)
   {
     snprintf(p, sizeof(p), DATA "/sfx/%s.pcm", intro[i]);
     sfxIntro[i] = sfxLoad(p);
+    snprintf(p, sizeof(p), DATA "/sfx/%s-pixel.pcm", intro[i]);
+    sfxIntroPixel[i] = sfxLoad(p);
   }
 }
 

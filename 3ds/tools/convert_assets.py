@@ -7,7 +7,7 @@ Converts the official game files (the assets submodule) into what the 3DS build 
   python3 3ds/tools/convert_assets.py --out <folder>      # default: 3ds/build-data/funkin3ds
 
 Output (copy the folder to sdmc:/3ds/funkin3ds/):
-  songs.txt                  one line per song version: id|name|difficulties|player|opponent|girlfriend|stage|variation|song
+  songs.txt                  one line per song version: id|name|difficulties|player|opponent|girlfriend|stage|variation|song|note style
   songs/<id>/<diff>.chart    notes, tempo changes and camera events (binary, see source/chart.c)
   songs/<id>/music.ogg       instrumental mixed with the opponent's vocals (Vorbis, 32 kHz)
   songs/<id>/voices.ogg      the player's vocals, muted on a miss like in the game
@@ -377,7 +377,7 @@ def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel):
             out.append((small, round(ox * baked[0]), round(oy * baked[1])))
         baked_anims.append((name, out, fps, bool(an.get('looped', False))))
     pixels = sum(img.width * img.height for _, out, _, _ in baked_anims for img, _, _ in out)
-    if pixels > ANIM_PROP_MAX_PIXELS:
+    if pixels > ANIM_PROP_MAX_PIXELS * (2 if pixel else 1):  # pixel art is stored at its own (small) size
         return False
     names_out = []
     for name, out, fps, looped in baked_anims:
@@ -474,45 +474,78 @@ def bake_stage(stage_id, out_dir):
 # ------------------------------------------------------------------ HUD
 
 
-def bake_hud(out_dir):
-    atl = AtlasBuilder('hud', fmt='rgba8')
-    note_s = 0.7 * SCREEN_SCALE
-    notes = Sparrow(asset_path('shared:notes', '.png'), asset_path('shared:notes', '.xml'))
-    strum = Sparrow(asset_path('shared:noteStrumline', '.png'), asset_path('shared:noteStrumline', '.xml'))
+def _style_asset(style, fallback, key):
+    """(path without extension, scale, isPixel) of a note style asset, from the style or its fallback."""
+    for st in (style, fallback):
+        a = st.get('assets', {}).get(key) if st else None
+        if a and a.get('assetPath'):
+            ref = a['assetPath'].replace('default:', 'preload:')
+            return ref, float(a.get('scale', 1.0)), bool(a.get('isPixel', False)), a.get('data', {})
+    return None, 1.0, False, {}
 
-    def put(name, frames, scale, fps=24, centre=True):
+
+def bake_hud(out_dir, style_id='funkin'):
+    """The play HUD of a note style (data/notestyles/<id>.json): notes, strumline, holds, splashes, judgements,
+    combo numbers and countdown, plus the health bar. Pixel styles are scaled with nearest neighbour."""
+    styles = os.path.join(ASSETS, 'preload', 'data', 'notestyles')
+    style = json.load(open(os.path.join(styles, style_id + '.json'), encoding='utf-8'))
+    fallback = json.load(open(os.path.join(styles, 'funkin.json'), encoding='utf-8')) if style_id != 'funkin' else None
+    note_ref, note_scale, pixel, note_data = _style_asset(style, fallback, 'note')
+    atl = AtlasBuilder('hud-' + style_id, fmt='rgba8')
+    atl.meta = {'pixel': pixel}
+
+    def sparrow(ref):
+        return Sparrow(asset_path(ref, '.png', ['week6']), asset_path(ref, '.xml', ['week6']))
+
+    def put(name, frames, scale, fps=24, limit=None):
         ids = []
-        for _, img, fx, fy in frames:
-            img = downscale(img, scale)
-            left, top = (-img.width // 2, -img.height // 2) if centre else (round(fx * scale), round(fy * scale))
-            ids.append(atl.add_frame(img, left, top))
-        atl.add_anim(name, ids, fps)
+        for _, img, fx, fy in frames[:limit]:
+            img = downscale(img, scale, pixel)
+            ids.append(atl.add_frame(img, -img.width // 2, -img.height // 2))
+        if ids:
+            atl.add_anim(name, ids, fps)
 
+    s_note = note_scale * SCREEN_SCALE
+    notes = sparrow(note_ref)
+    strum_ref, strum_scale, _, strum_data = _style_asset(style, fallback, 'noteStrumline')
+    strum = sparrow(strum_ref)
     for d in DIRS:
-        put('note' + d, notes.prefix('note' + d)[:1], note_s)
-        put('static' + d, strum.prefix('static' + d), note_s)
-        put('press' + d, strum.prefix('press' + d), note_s)
-        put('confirm' + d, strum.prefix('confirm' + d)[:4], note_s)
-    splashes = Sparrow(asset_path('shared:noteSplashes', '.png'), asset_path('shared:noteSplashes', '.xml'))
-    for d, color in zip(DIRS, ('purple', 'blue', 'green', 'red')):
-        put('splash' + d, splashes.prefix(f'note impact 1 {color}'), note_s)
-    hold = Image.open(asset_path('NOTE_hold_assets', '.png')).convert('RGBA')
+        low = d.lower()
+        put('note' + d, notes.prefix(note_data.get(low, {}).get('prefix', 'note' + d))[:1], s_note)
+        for kind, key in (('static', 'Static'), ('press', 'Press'), ('confirm', 'Confirm')):
+            prefix = strum_data.get(low + key, {}).get('prefix', kind + d)
+            put(kind + d, strum.prefix(prefix), strum_scale * SCREEN_SCALE, limit=4 if kind == 'confirm' else None)
+    hold_ref, hold_scale, _, _ = _style_asset(style, fallback, 'holdNote')
+    hold = Image.open(asset_path(hold_ref, '.png', ['week6'])).convert('RGBA')
     cw = hold.width // 8
     for i, d in enumerate(DIRS):
         for j, part in enumerate(('hold', 'end')):
             col = hold.crop(((i * 2 + j) * cw, 0, (i * 2 + j + 1) * cw, hold.height))
-            col = downscale(col, note_s)
+            col = downscale(col, hold_scale * SCREEN_SCALE, pixel)
             atl.add_anim(part + d, [atl.add_frame(col, -col.width // 2, 0)], 1)
-    popup = os.path.join(ASSETS, 'preload', 'images', 'ui', 'popup', 'funkin')
+    splash_ref, splash_scale, _, splash_data = _style_asset(style, fallback, 'noteSplash')
+    if splash_ref:
+        splashes = sparrow(splash_ref)
+        for d in DIRS:
+            first = (splash_data.get(d.lower() + 'Splashes') or [{}])[0].get('prefix')
+            if first:
+                put('splash' + d, splashes.prefix(first), splash_scale * SCREEN_SCALE)
+    popup = os.path.join(ASSETS, 'preload', 'images', 'ui', 'popup', 'pixel' if pixel else 'funkin')
+    judge_scale = 4.2 if pixel else 0.65
     for r in ('sick', 'good', 'bad', 'shit'):
-        img = downscale(Image.open(os.path.join(popup, r + '.png')).convert('RGBA'), 0.65 * SCREEN_SCALE)
+        img = downscale(Image.open(os.path.join(popup, r + '.png')).convert('RGBA'), judge_scale * SCREEN_SCALE, pixel)
         atl.add_anim(r, [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
+    num_scale = 4.2 if pixel else 0.45
     for n in range(10):
-        img = downscale(Image.open(os.path.join(popup, f'num{n}.png')).convert('RGBA'), 0.45 * SCREEN_SCALE)
+        img = downscale(Image.open(os.path.join(popup, f'num{n}.png')).convert('RGBA'), num_scale * SCREEN_SCALE, pixel)
         atl.add_anim(f'num{n}', [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
-    bake_countdown(atl)
-    bar = Image.open(os.path.join(ASSETS, 'shared', 'images', 'healthBar.png')).convert('RGBA')
-    bar = downscale(bar, SCREEN_SCALE)
+    countdown = os.path.join(ASSETS, 'shared', 'images', 'ui', 'countdown', 'pixel' if pixel else 'funkin')
+    for name in ('ready', 'set', 'go'):
+        p = os.path.join(countdown, name + '.png')
+        if os.path.exists(p):
+            img = downscale(Image.open(p).convert('RGBA'), (6.0 if pixel else 0.8) * SCREEN_SCALE, pixel)
+            atl.add_anim(name, [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
+    bar = downscale(Image.open(os.path.join(ASSETS, 'shared', 'images', 'healthBar.png')).convert('RGBA'), SCREEN_SCALE)
     atl.add_anim('healthBar', [atl.add_frame(bar, -bar.width // 2, -bar.height // 2)], 1)
     atl.write(out_dir)
 
@@ -696,14 +729,6 @@ def bake_icons(gfx, chars):
         atl.add_anim('icon-' + c, ids, 1)
     atl.write(gfx)
 
-def bake_countdown(atl):
-    base = os.path.join(ASSETS, 'shared', 'images', 'ui', 'countdown', 'funkin')
-    for name in ('ready', 'set', 'go'):
-        p = os.path.join(base, name + '.png')
-        if os.path.exists(p):
-            _image_anim(atl, name, p, SCREEN_SCALE * 0.8)
-
-
 SOUNDS = {
     'scrollMenu': 'preload/sounds/scrollMenu.ogg', 'confirmMenu': 'preload/sounds/confirmMenu.ogg',
     'cancelMenu': 'preload/sounds/cancelMenu.ogg', 'missnote1': 'shared/sounds/missnote1.ogg',
@@ -712,6 +737,10 @@ SOUNDS = {
     'intro2': 'shared/sounds/gameplay/countdown/funkin/introTWO.ogg',
     'intro1': 'shared/sounds/gameplay/countdown/funkin/introONE.ogg',
     'introGo': 'shared/sounds/gameplay/countdown/funkin/introGO.ogg',
+    'intro3-pixel': 'shared/sounds/gameplay/countdown/pixel/introTHREE.ogg',
+    'intro2-pixel': 'shared/sounds/gameplay/countdown/pixel/introTWO.ogg',
+    'intro1-pixel': 'shared/sounds/gameplay/countdown/pixel/introONE.ogg',
+    'introGo-pixel': 'shared/sounds/gameplay/countdown/pixel/introGO.ogg',
 }
 
 
@@ -929,6 +958,7 @@ def bake_results(out):
 
 
 EVENT_TYPES = {'FocusCamera': 0, 'PlayAnimation': 1, 'ZoomCamera': 2, 'SetCameraBop': 3}
+STYLES = {'funkin'}  # note styles used by the converted songs
 PLAYERS = set()  # characters that play as the player: Stage.hx flips them the other way (flipX = !data.flipX)
 TARGETS = {'bf': 0, 'boyfriend': 0, 'player': 0, 'dad': 1, 'opponent': 1, 'gf': 2, 'girlfriend': 2}
 
@@ -1007,8 +1037,9 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     stages.add(stage)
     size = sum(os.path.getsize(os.path.join(dst, f)) for f in os.listdir(dst))
     print(f'[convert] song {entry}: {", ".join(diffs)}, {size // 1024} KB')
+    STYLES.add(play.get('noteStyle', 'funkin'))
     return '|'.join([entry, meta.get('songName', song_id), ','.join(diffs), ch['player'], ch['opponent'],
-                     ch.get('girlfriend', 'gf'), stage, variation or 'default', song_id])
+                     ch.get('girlfriend', 'gf'), stage, variation or 'default', song_id, play.get('noteStyle', 'funkin')])
 
 
 def song_variations(song_id):
@@ -1061,7 +1092,8 @@ def main():
     for c in sorted(chars):
         bake_character(c, 1.0, gfx)
     bake_icons(gfx, chars)
-    bake_hud(gfx)
+    for style in sorted(STYLES):
+        bake_hud(gfx, style)
     with open(os.path.join(out, 'songs.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     total = sum(os.path.getsize(os.path.join(dp, n)) for dp, _, fs in os.walk(out) for n in fs)

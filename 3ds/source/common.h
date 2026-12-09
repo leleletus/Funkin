@@ -33,6 +33,7 @@ typedef struct
 {
   char id[40], name[48], player[24], opponent[24], gf[24], stage[32];
   char variation[16], base[32]; // "default", "erect", "pico"...; base: the song's id without the variation
+  char noteStyle[16];           // "funkin", "pixel"
   int diffCount;
   char diffs[MAX_DIFFS][12];
 } SongInfo;
@@ -61,7 +62,7 @@ extern WeekInfo weeks[MAX_WEEKS];
 extern int weekCount;
 extern int diffSel;          // story mode: easy, normal, hard
 extern char playDiff[16];    // difficulty of the song being played
-extern Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4];
+extern Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4], *sfxIntroPixel[4];
 extern bool botplay;
 
 const char *diffName(int d);

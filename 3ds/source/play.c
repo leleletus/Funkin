@@ -270,7 +270,8 @@ bool playEnter(int index, const char *d)
   char path[160];
   snprintf(path, sizeof(path), DATA "/songs/%s/%s.chart", song->id, diff);
   if (!chartLoad(&chart, path)) return false;
-  atlasLoad(&hud, DATA "/gfx", "hud");
+  snprintf(path, sizeof(path), "hud-%s", song->noteStyle);
+  if (!atlasLoad(&hud, DATA "/gfx", path)) atlasLoad(&hud, DATA "/gfx", "hud-funkin");
   atlasLoad(&icons, DATA "/gfx", "icons");
   char name[48];
   snprintf(name, sizeof(name), "stage-%s", song->stage);
@@ -716,7 +717,8 @@ Scene playUpdate(float dt, u32 down, u32 held)
     if (beatsLeft != lastCountdown && beatsLeft >= 1 && beatsLeft <= 4)
     {
       lastCountdown = beatsLeft;
-      sfxPlay(sfxIntro[4 - beatsLeft], 0.6f);
+      bool pixel = strcmp(song->noteStyle, "pixel") == 0;
+      sfxPlay((pixel && sfxIntroPixel[4 - beatsLeft]) ? sfxIntroPixel[4 - beatsLeft] : sfxIntro[4 - beatsLeft], 0.6f);
     }
     if (st.songPos >= 0)
     {

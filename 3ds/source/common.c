@@ -13,7 +13,7 @@ WeekInfo weeks[MAX_WEEKS];
 int weekCount;
 int diffSel = 1;
 char playDiff[16] = "normal";
-Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4];
+Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4], *sfxIntroPixel[4];
 bool botplay;
 int storyWeek = -1, storySong;
 ResultData storyTotal, lastResult;
