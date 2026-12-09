@@ -651,6 +651,26 @@ def bake_freeplay(gfx, out):
         f.write('\n'.join(texts) + '\n')
 
 
+def bake_stickers(gfx, out):
+    """The sticker transition (StickerSubState): the stickers of set 1 and the key click sounds."""
+    folder = os.path.join(ASSETS, 'shared', 'images', 'transitionSwag', 'stickers-set-1')
+    if not os.path.isdir(folder):
+        return
+    atl = AtlasBuilder('stickers', fmt=ART_FORMAT)
+    for k, name in enumerate(sorted(n for n in os.listdir(folder) if n.endswith('.png'))):
+        img = downscale(Image.open(os.path.join(folder, name)).convert('RGBA'), SCREEN_SCALE)
+        atl.add_anim(f's{k}', [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
+    atl.write(gfx)
+    keys = os.path.join(ASSETS, 'shared', 'sounds', 'stickersounds', 'keys')
+    for k in range(1, 6):
+        src = os.path.join(keys, f'keyClick{k}.ogg')
+        if os.path.exists(src):
+            pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-f', 's16le', '-ac', '1', '-ar', '22050', '-'],
+                                 check=True, capture_output=True).stdout
+            with open(os.path.join(out, 'sfx', f'sticker{k}.pcm'), 'wb') as f:
+                f.write(b'SFX1' + struct.pack('<II', 22050, len(pcm) // 2) + pcm)
+
+
 def bake_charselect(gfx):
     img = os.path.join(ASSETS, 'preload', 'images', 'charSelect')
     atl = AtlasBuilder('charselect', fmt=ART_FORMAT)
@@ -1081,6 +1101,7 @@ def main():
     bake_charselect(gfx)
     bake_freeplay(gfx, out)
     bake_sounds(out)
+    bake_stickers(gfx, out)
     bake_credits(out)
     copy_intro_text(out)
     bake_videos(out, wanted)

@@ -10,6 +10,7 @@
 #include "common.h"
 #include "menus.h"
 #include "play.h"
+#include "stickers.h"
 
 // Performance readout
 static float fps, cpuMs, gpuMs;
@@ -185,18 +186,40 @@ static void drawPlayBottom(void)
   text("D-pad / ABXY: notes   START: pause   SELECT: skip", 160, 222, 0.4f, dim, C2D_AlignCenter);
 }
 
+static Scene transitionFrom;
+
+static void drawTransitionUnder(void)
+{
+  menuDraw(transitionFrom);
+}
+
 static Scene enterScene(Scene from, Scene to)
 {
   sceneStart = nowMs();
   if (to == SCENE_PLAY)
   {
+    // The stickers cover the menu while the song loads (not for a story week's next song or a retry).
+    if (from != SCENE_PLAY)
+    {
+      transitionFrom = from;
+      stickersCover(drawTransitionUnder);
+      if (autotest) saveScreenshot("stickers");
+    }
     menuExit();
     menusStopMusic();
-    if (playSong >= 0 && playEnter(playSong, playDiff)) return SCENE_PLAY;
+    if (playSong >= 0 && playEnter(playSong, playDiff))
+    {
+      stickersUncoverStart();
+      return SCENE_PLAY;
+    }
     logLine("could not start song %d", playSong);
     to = storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
   }
-  if (from == SCENE_PLAY) playExit();
+  if (from == SCENE_PLAY)
+  {
+    playExit();
+    stickersRelease();
+  }
   menuEnter(to);
   return to;
 }
@@ -401,6 +424,7 @@ int main(void)
     if (scene == SCENE_PLAY)
     {
       playDraw();
+      stickersDrawUncover(dt);
       if (playInDeath())
       {
         C2D_TargetClear(bottom, C2D_Color32(0, 0, 0, 255));
