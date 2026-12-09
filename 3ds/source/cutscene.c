@@ -27,7 +27,9 @@ static float elapsed;
 static Thread decoder;
 static volatile bool decoderRun, frameReady, videoEnded;
 static volatile double clockNow;
-static double duration;
+static double duration, loopFrom = -1;
+static bool ownSound;
+static volatile bool seekRequest;
 
 // Decoder thread: keeps one decoded frame waiting in the YUV buffers (linear memory, for the Y2R DMA).
 static void decoderMain(void *arg)
@@ -35,6 +37,12 @@ static void decoderMain(void *arg)
   (void)arg;
   while (decoderRun)
   {
+    if (seekRequest)
+    {
+      plm_seek(plm, loopFrom, 0);
+      seekRequest = false;
+      videoEnded = false;
+    }
     if (frameReady)
     {
       svcSleepThread(2000000LL);
@@ -83,6 +91,11 @@ static bool convertFrame(void)
 }
 
 bool cutsceneStart(const char *name)
+{
+  return cutsceneStartLoop(name, -1, true);
+}
+
+bool cutsceneStartLoop(const char *name, double loopStart, bool withSound)
 {
   cutsceneStop();
   char path[128];
@@ -136,9 +149,16 @@ bool cutsceneStart(const char *name)
   image.tex = &tex;
   image.subtex = &sub;
 
-  snprintf(path, sizeof(path), DATA "/videos/%s.ogg", name);
-  bool sound = audioOpen(0, path);
-  if (sound) audioPlay();
+  bool sound = false;
+  ownSound = withSound;
+  loopFrom = loopStart;
+  seekRequest = false;
+  if (withSound)
+  {
+    snprintf(path, sizeof(path), DATA "/videos/%s.ogg", name);
+    sound = audioOpen(0, path);
+    if (sound) audioPlay();
+  }
   decodedFrames = skippedFrames = 0;
   elapsed = 0;
   haveFrame = false;
@@ -168,7 +188,7 @@ void cutsceneStop(void)
     threadFree(decoder);
     decoder = NULL;
   }
-  audioClose(0);
+  if (ownSound) audioClose(0);
   if (plm) plm_destroy(plm);
   plm = NULL;
   C3D_TexDelete(&tex);
@@ -184,13 +204,21 @@ bool cutsceneUpdate(float dt, u32 down)
 {
   if (!active) return false;
   elapsed += dt;
-  if (down & (KEY_A | KEY_START))
+  if (loopFrom < 0 && (down & (KEY_A | KEY_START)))
   {
     cutsceneStop();
     return false;
   }
-  double clock = audioPositionMs() / 1000.0;
-  if (clock <= 0) clock = elapsed / 1000.0; // no sound: the system timer drives the video
+  double clock = ownSound ? audioPositionMs() / 1000.0 : 0;
+  if (clock <= 0) clock = elapsed / 1000.0; // no sound of its own: the system timer drives the video
+  if (!ownSound && loopFrom >= 0 && clock >= duration && !seekRequest)
+  {
+    // Loop: back to loopFrom (a keyframe) on the decoder thread.
+    elapsed -= (float)((duration - loopFrom) * 1000.0);
+    clock = elapsed / 1000.0;
+    frameReady = false;
+    seekRequest = true;
+  }
   clockNow = clock;
   if (frameReady && readyTime <= clock + 0.005)
   {
@@ -203,7 +231,7 @@ bool cutsceneUpdate(float dt, u32 down)
     __sync_synchronize();
     frameReady = false;
   }
-  if (videoEnded && !frameReady && (audioFinished() || clock > duration + 0.5))
+  if (loopFrom < 0 && videoEnded && !frameReady && ((ownSound && audioFinished()) || clock > duration + 0.5))
   {
     cutsceneStop();
     return false;
@@ -228,4 +256,11 @@ void cutsceneDraw(void)
 bool cutsceneActive(void)
 {
   return active;
+}
+
+void cutsceneDrawVideo(float x, float y, float width)
+{
+  if (!haveFrame) return;
+  float sc = width / vw;
+  C2D_DrawImageAt(image, x, y, 0.3f, NULL, sc, sc);
 }

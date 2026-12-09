@@ -769,6 +769,128 @@ def bake_videos(out, songs):
         f.write('\n'.join(lines) + ('\n' if lines else ''))
 
 
+# Results screens as short looping videos: the game's animated results (data/players/<player>.json "results",
+# Animate atlases with delays and loop points) are composed here and played like a cutscene, which costs one
+# 512x512 texture whatever the animation.
+RESULT_SCRIPTS = {
+    'BFBedPerfectResults': 'shared:resultScreen/results-bf/resultsPERFECT/bed',
+    'BFShitResults': 'shared:resultScreen/results-bf/resultsSHIT',
+    'PicoPerfectResults': 'shared:resultScreen/results-pico/resultsPERFECT',
+    'PicoGreatResults': 'shared:resultScreen/results-pico/resultsGREAT',
+    'PicoGoodResults': 'shared:resultScreen/results-pico/resultsGOOD',
+}
+RESULT_RANKS = ['perfect', 'excellent', 'great', 'good', 'loss']
+RESULT_SECONDS, RESULT_LOOP_FROM, RESULT_FPS = 8.0, 4.0, 24
+RESULT_BG = (0xFE, 0xCC, 0x5C)
+
+
+class _ResultPart:
+    def __init__(self, part, scale):
+        ref = part.get('assetPath') or RESULT_SCRIPTS.get(part.get('scriptClass', ''), '')
+        self.ok = bool(ref)
+        if not self.ok:
+            return
+        self.scale = scale * float(part.get('scale', 1.0))
+        self.offsets = part.get('offsets', [0, 0])
+        self.delay = float(part.get('delay') or 0.0)
+        if part.get('renderType') == 'sparrow':
+            png, xml = asset_path(ref, '.png'), asset_path(ref, '.xml')
+            sp = Sparrow(png, xml)
+            self.frames = [('sparrow', f) for f in sp.frames]
+            self.shift = (scale * self.offsets[0], scale * self.offsets[1])
+        else:
+            folder = asset_path(ref, '')
+            self.atlas = AnimateAtlas(folder)
+            start = part.get('startFrameLabel')
+            refs = []
+            if start and start in self.atlas.labels:
+                s0, _ = self.atlas.labels[start]
+                n = self.atlas._length(self.atlas.main)
+                refs = [('main', i) for i in range(s0, n)]
+            else:
+                refs = [('main', i) for i in range(self.atlas._length(self.atlas.main))]
+            self.frames = [('atlas', r) for r in refs]
+            # flixel-animate: the whole timeline's box starts at the sprite position; scale is around its centre.
+            bx, by, bx2, by2 = self.atlas.bounds()
+            ps = float(part.get('scale', 1.0))
+            ox, oy = (bx2 - bx) / 2, (by2 - by) / 2
+            self.shift = (scale * (self.offsets[0] - ps * bx + ox * (1 - ps)), scale * (self.offsets[1] - ps * by + oy * (1 - ps)))
+        loop_label = part.get('loopFrameLabel')
+        if loop_label and getattr(self, 'atlas', None) and loop_label in self.atlas.labels:
+            first = self.frames[0][1][1]
+            self.loop = max(0, self.atlas.labels[loop_label][0] - first)
+        else:
+            self.loop = int(part.get('loopFrame', 0) or 0)
+        self.cache = {}
+
+    def frame_at(self, t):
+        """Image and top-left for time t (seconds), or None before the part's delay."""
+        if t < self.delay or not self.frames:
+            return None
+        i = int((t - self.delay) * RESULT_FPS)
+        n = len(self.frames)
+        if i >= n:
+            span = max(1, n - min(self.loop, n - 1))
+            i = min(self.loop, n - 1) + (i - n) % span
+        if i in self.cache:
+            return self.cache[i]
+        kind, f = self.frames[i]
+        if kind == 'sparrow':
+            _, img, fx, fy = f
+            img = downscale(img, self.scale)
+            got = (img, fx * self.scale, fy * self.scale)
+        else:
+            got = self.atlas.render(f, self.scale)
+        self.cache[i] = got
+        return got
+
+
+def bake_results(out):
+    dst = os.path.join(out, 'videos')
+    os.makedirs(dst, exist_ok=True)
+    w, h = VIDEO_SIZE
+    scale = w / 1280
+    for player in ('bf', 'pico'):
+        path = os.path.join(ASSETS, 'preload', 'data', 'players', player + '.json')
+        if not os.path.exists(path):
+            continue
+        data = json.load(open(path, encoding='utf-8'))['results']
+        for rank in RESULT_RANKS:
+            name = f'results-{player}-{rank}'
+            target = os.path.join(dst, name + '.mpg')
+            parts = [p for p in data.get(rank, []) if p.get('filter', 'naughty') != 'safe']
+            sources = [path]
+            if up_to_date(target, *sources):
+                continue
+            built = [_ResultPart(p, scale) for p in sorted(parts, key=lambda p: p.get('zIndex', 0))]
+            built = [b for b in built if b.ok]
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                frames = int(RESULT_SECONDS * RESULT_FPS)
+                for k in range(frames):
+                    t = k / RESULT_FPS
+                    canvas = Image.new('RGBA', (w, h), RESULT_BG + (255,))
+                    for b in built:
+                        got = b.frame_at(t)
+                        if got:
+                            img, left, top = got
+                            canvas.alpha_composite(img, (int(b.shift[0] + left), int(b.shift[1] + top)))
+                    canvas.convert('RGB').save(os.path.join(tmp, f'{k:04d}.png'))
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-framerate', str(RESULT_FPS), '-i', os.path.join(tmp, '%04d.png'),
+                                '-c:v', 'mpeg1video', '-b:v', '700k', '-g', '24', '-f', 'mpeg', target], check=True)
+            print(f'[convert] results video {name}: {os.path.getsize(target) // 1024} KB')
+    # The results music of each rank (the loop part).
+    music = os.path.join(out, 'music')
+    os.makedirs(music, exist_ok=True)
+    for name in ('resultsNORMAL', 'resultsEXCELLENT', 'resultsPERFECT', 'resultsSHIT'):
+        for suffix in ('', '-pico'):
+            src = os.path.join(ASSETS, 'shared', 'music', name + suffix, name + suffix + '.ogg')
+            dst_music = os.path.join(music, name + suffix + '.ogg')
+            if os.path.exists(src) and not up_to_date(dst_music, src):
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2',
+                                dst_music], check=True)
+
+
 # ------------------------------------------------------------------ songs
 
 
@@ -867,6 +989,7 @@ def main():
     ap.add_argument('--songs', default=','.join(DEFAULT_SONGS))
     ap.add_argument('--out', default=os.path.join(ROOT, '3ds', 'build-data', 'funkin3ds'))
     ap.add_argument('--no-variations', action='store_true', help='skip the erect and pico versions of the songs')
+    ap.add_argument('--no-results', action='store_true', help='skip the results screen videos (slow to compose)')
     ap.add_argument('--clean', action='store_true', help='delete the output folder first (re-encodes all audio and video)')
     args = ap.parse_args()
     if not os.path.exists(TEX3DS):
@@ -895,6 +1018,8 @@ def main():
     bake_credits(out)
     copy_intro_text(out)
     bake_videos(out, wanted)
+    if not args.no_results:
+        bake_results(out)
     for st in sorted(stages):
         bake_stage(st, gfx)
     # Characters are baked at zoom 1; the engine applies each stage's camera zoom when it draws them.

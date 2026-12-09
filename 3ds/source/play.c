@@ -610,6 +610,7 @@ static void fillResult(ResultData *r)
   r->maxCombo = st.maxCombo;
   r->totalNotes = st.notesHit + st.misses;
   r->cleared = st.finished && !st.dead;
+  r->pico = songIsPico(song);
 }
 
 static void addResult(ResultData *total, const ResultData *r)
@@ -623,6 +624,7 @@ static void addResult(ResultData *total, const ResultData *r)
   total->totalNotes += r->totalNotes;
   if (r->maxCombo > total->maxCombo) total->maxCombo = r->maxCombo;
   total->cleared = r->cleared;
+  total->pico = r->pico;
 }
 
 static Scene finishSong(void)

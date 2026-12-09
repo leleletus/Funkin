@@ -2,6 +2,8 @@
 // screen loads its atlas when it is entered and frees it when it is left, so only one menu's art is in memory.
 #include "menus.h"
 
+#include "cutscene.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -787,41 +789,50 @@ static void optionsDraw(void)
 
 // ------------------------------------------------------------------ results
 
-static const char *rankName(const ResultData *r, u32 *color)
+// The game's ranks (Scoring.calculateRank) and the video and music of each.
+typedef enum { RANK_LOSS, RANK_GOOD, RANK_GREAT, RANK_EXCELLENT, RANK_PERFECT } Rank;
+
+static Rank rankOf(const ResultData *r)
 {
-  if (r->totalNotes == 0 || !r->cleared)
-  {
-    *color = rgba(170, 170, 170, 255);
-    return "LOSS";
-  }
-  if (r->sick == r->totalNotes)
-  {
-    *color = rgba(255, 215, 80, 255);
-    return "PERFECT!!";
-  }
+  if (r->totalNotes == 0 || !r->cleared) return RANK_LOSS;
+  if (r->sick == r->totalNotes) return RANK_PERFECT;
   // Scoring.tallyCompletion: (sick + good - missed) / total notes.
   float c = (float)(r->sick + r->good - r->misses) / r->totalNotes;
-  if (c >= 1.0f) return *color = rgba(255, 200, 255, 255), "PERFECT";
-  if (c >= 0.9f) return *color = rgba(255, 220, 120, 255), "EXCELLENT";
-  if (c >= 0.8f) return *color = rgba(120, 220, 255, 255), "GREAT";
-  if (c >= 0.6f) return *color = rgba(150, 255, 150, 255), "GOOD";
-  *color = rgba(255, 120, 120, 255);
-  return "SHIT";
+  return c >= 1.0f ? RANK_PERFECT : c >= 0.9f ? RANK_EXCELLENT : c >= 0.8f ? RANK_GREAT : c >= 0.6f ? RANK_GOOD : RANK_LOSS;
 }
 
+static const char *RANK_TEXT[5] = {"LOSS", "GOOD", "GREAT", "EXCELLENT", "PERFECT"};
+static const char *RANK_VIDEO[5] = {"loss", "good", "great", "excellent", "perfect"};
+static const char *RANK_MUSIC[5] = {"resultsSHIT", "resultsNORMAL", "resultsNORMAL", "resultsEXCELLENT", "resultsPERFECT"};
+
 static float resultsMs;
+static bool resultsVideo;
 
 static void resultsEnter(void)
 {
   resultsMs = 0;
-  sfxPlay(sfxConfirm, 0.5f);
+  Rank rank = rankOf(&lastResult);
+  const char *who = lastResult.pico ? "pico" : "bf";
+  char name[48], path[96];
+  snprintf(path, sizeof(path), DATA "/music/%s%s.ogg", RANK_MUSIC[rank], lastResult.pico ? "-pico" : "");
+  musicOn = false;
+  if (audioOpen(0, path))
+  {
+    audioSetLoop(0, true);
+    audioPlay();
+  }
+  snprintf(name, sizeof(name), "results-%s-%s", who, RANK_VIDEO[rank]);
+  resultsVideo = cutsceneStartLoop(name, 4.0, false);
 }
 
 static Scene resultsUpdate(float dt, u32 down)
 {
   resultsMs += dt;
+  if (resultsVideo) cutsceneUpdate(dt, 0);
   if (resultsMs > 500 && (down & (KEY_A | KEY_B | KEY_START)))
   {
+    cutsceneStop();
+    audioClose(0);
     Scene back = storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
     storyWeek = -1;
     return back;
@@ -832,35 +843,35 @@ static Scene resultsUpdate(float dt, u32 down)
 static void resultsDraw(void)
 {
   ResultData *r = &lastResult;
-  C2D_TargetClear(top, rgba(0xF4, 0xC2, 0x32, 255));
+  Rank rank = rankOf(r);
+  C2D_TargetClear(top, rgba(0xFE, 0xCC, 0x5C, 255));
   C2D_SceneBegin(top);
-  C2D_DrawRectSolid(0, 0, 0.1f, TOP_W, 46, rgba(0, 0, 0, 255));
-  text("RESULTS", 14, 8, 0.95f, WHITE, 0);
-  u32 color;
-  const char *rank = rankName(r, &color);
+  cutsceneDrawVideo(0, (TOP_H - 225) / 2.0f, TOP_W);
+  C2D_DrawRectSolid(0, 0, 0.6f, TOP_W, 26, rgba(0, 0, 0, 255));
+  text("RESULTS", 10, 3, 0.7f, WHITE, 0);
+  static const u32 colors[5] = {0xFF7878AA, 0xFF96FF96, 0xFFFFDC78, 0xFF78DCFF, 0xFFFFC8FF};
   float pop = resultsMs < 300 ? resultsMs / 300 : 1;
-  text(rank, 200, 80, 1.6f * pop + 0.01f, color, C2D_AlignCenter);
-  char line[64];
-  int shown = resultsMs < 1200 ? (int)(r->score * resultsMs / 1200) : r->score;
-  snprintf(line, sizeof(line), "SCORE %d", shown);
-  text(line, 200, 150, 0.9f, rgba(40, 20, 60, 255), C2D_AlignCenter);
+  text(RANK_TEXT[rank], TOP_W - 12, 3, 0.7f * pop + 0.01f, colors[rank] | 0xFF000000, C2D_AlignRight);
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
-  int total = r->totalNotes;
-  snprintf(line, sizeof(line), "TOTAL NOTES  %d", total);
-  text(line, 30, 20, 0.6f, WHITE, 0);
-  snprintf(line, sizeof(line), "MAX COMBO  %d", r->maxCombo);
-  text(line, 30, 44, 0.6f, WHITE, 0);
-  snprintf(line, sizeof(line), "SICK  %d", r->sick);
-  text(line, 30, 80, 0.6f, rgba(130, 220, 255, 255), 0);
-  snprintf(line, sizeof(line), "GOOD  %d", r->good);
-  text(line, 30, 102, 0.6f, rgba(130, 255, 130, 255), 0);
-  snprintf(line, sizeof(line), "BAD  %d", r->bad);
-  text(line, 30, 124, 0.6f, rgba(255, 220, 120, 255), 0);
-  snprintf(line, sizeof(line), "SHIT  %d", r->shit);
-  text(line, 30, 146, 0.6f, rgba(255, 160, 100, 255), 0);
-  snprintf(line, sizeof(line), "MISSED  %d", r->misses);
-  text(line, 30, 168, 0.6f, rgba(255, 110, 110, 255), 0);
+  char line[64];
+  int shown = resultsMs < 1200 ? (int)(r->score * resultsMs / 1200) : r->score;
+  snprintf(line, sizeof(line), "SCORE  %d", shown);
+  text(line, 20, 8, 0.75f, WHITE, 0);
+  snprintf(line, sizeof(line), "TOTAL NOTES  %d     MAX COMBO  %d", r->totalNotes, r->maxCombo);
+  text(line, 20, 40, 0.5f, WHITE, 0);
+  const char *names[5] = {"SICK", "GOOD", "BAD", "SHIT", "MISSED"};
+  int values[5] = {r->sick, r->good, r->bad, r->shit, r->misses};
+  static const u32 tint[5] = {0xFFFFDC82, 0xFF82FF82, 0xFF78DCFF, 0xFF64A0FF, 0xFF6E6EFF};
+  for (int i = 0; i < 5; i++)
+  {
+    // The tallies count up one after another, like the game's.
+    float t = (resultsMs - 300 - i * 150) / 500;
+    if (t <= 0) continue;
+    int v = t >= 1 ? values[i] : (int)(values[i] * t);
+    snprintf(line, sizeof(line), "%s  %d", names[i], v);
+    text(line, 30, 70 + i * 26, 0.6f, tint[i], 0);
+  }
   drawBottomHint("A: continue");
 }
 

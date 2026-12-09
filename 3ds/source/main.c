@@ -316,6 +316,7 @@ static u32 autotestInput(Scene scene, u32 down)
     }
     if (scene == SCENE_RESULTS && inScene > 2500)
     {
+      saveScreenshot("week-results");
       logLine("SUMMARY week=%s score=%d misses=%d notes=%d cleared=%d", autotestWeek, lastResult.score, lastResult.misses, lastResult.totalNotes,
               lastResult.cleared);
       autotest = AT_NONE;

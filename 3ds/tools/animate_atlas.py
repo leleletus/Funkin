@@ -2,7 +2,7 @@
 Renders frames of an Adobe Animate texture atlas (Animation.json + spritemap1.json/.png, the "BTA" export the
 game's characters use) into plain images, so the 3DS only has to draw one textured quad per frame.
 
-Supported: nested symbol instances (SI) and atlas sprites (ASI) with 2D matrices, graphic loop modes (loop, play
+Supported: nested symbol instances (SI) and atlas sprites (ASI) with 2D matrices (MX, or the older 4x4 M3D), graphic loop modes (loop, play
 once, single frame) and frame labels on the main timeline. Colour effects and filters are not used by the base
 game's characters and are ignored.
 """
@@ -16,6 +16,8 @@ def _matrix(mx):
     """Animate matrix [a, b, c, d, tx, ty] (or a 4x4 M3D list) as a 2x3 affine tuple."""
     if isinstance(mx, dict):
         mx = mx.get('M3D', mx)
+        if isinstance(mx, dict):  # {"m00": .., "m01": .., ...}
+            mx = [mx[f'm{r}{c}'] for r in range(4) for c in range(4)]
     if isinstance(mx, list) and len(mx) == 16:
         return (mx[0], mx[1], mx[4], mx[5], mx[12], mx[13])
     return tuple(mx)
@@ -78,7 +80,7 @@ class AnimateAtlas:
                     for el in fr['E']:
                         if 'ASI' in el:
                             asi = el['ASI']
-                            out.append((asi['N'], _mul(matrix, _matrix(asi['MX']))))
+                            out.append((asi['N'], _mul(matrix, _matrix(asi.get('MX', asi.get('M3D', IDENTITY))))))
                         elif 'SI' in el:
                             si = el['SI']
                             sym = self.symbols.get(si['SN'])
@@ -95,7 +97,7 @@ class AnimateAtlas:
                                 sub = min(first + local, n - 1)
                             else:
                                 sub = (first + local) % n
-                            self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', IDENTITY))), out)
+                            self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), out)
                     break
 
     def render(self, ref, scale):
@@ -130,3 +132,18 @@ class AnimateAtlas:
         if not box:
             return None
         return canvas.crop(box), left + box[0], top + box[1]
+
+    def bounds(self):
+        """Box around every frame of the main timeline, unscaled (flixel-animate's Timeline.getWholeBounds): the game
+        draws an atlas so that this box's top-left corner sits at the sprite's position."""
+        box = None
+        for f in range(self._length(self.main)):
+            parts = []
+            self._draw(self.main, f, IDENTITY, parts)
+            for name, (a, b, c, d, tx, ty) in parts:
+                w, h = self.sprites[name].size
+                xs = [tx, a * w + tx, c * h + tx, a * w + c * h + tx]
+                ys = [ty, b * w + ty, d * h + ty, b * w + d * h + ty]
+                cur = (min(xs), min(ys), max(xs), max(ys))
+                box = cur if box is None else (min(box[0], cur[0]), min(box[1], cur[1]), max(box[2], cur[2]), max(box[3], cur[3]))
+        return box or (0, 0, 0, 0)

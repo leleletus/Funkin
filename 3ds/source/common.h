@@ -50,7 +50,7 @@ typedef struct
 typedef struct
 {
   int score, misses, sick, good, bad, shit, maxCombo, totalNotes;
-  bool cleared;
+  bool cleared, pico;
 } ResultData;
 
 extern C3D_RenderTarget *top, *bottom;
