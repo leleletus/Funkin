@@ -850,7 +850,8 @@ Scene playUpdate(float dt, u32 down, u32 held)
   while (nextNote < chart.noteCount)
   {
     Note *n = &chart.notes[nextNote];
-    if (!((n->hit || n->missed) && st.songPos > n->time + n->length + HIT_WINDOW)) break;
+    // Missed notes keep scrolling until they are off screen, like the game's.
+    if (!((n->hit || n->missed) && st.songPos > n->time + n->length + 1000)) break;
     nextNote++;
   }
   if (chart.noteCount && nextNote >= chart.noteCount && st.songPos > chart.notes[chart.noteCount - 1].time + 3000) st.finished = true;
@@ -938,9 +939,11 @@ static void drawNotes(void)
     if (y > TOP_H + 40 || y < -40 - (settings.downscroll ? 0 : 1e9f)) break;
     int l = n->lane & 3;
     float x = strumX(n->lane < 4 ? l : l + 4);
-    if (n->length > 0 && n->held >= 0)
+    // Strumline.hx: a missed note keeps scrolling as it is; its hold trail, or a dropped one, is hidden.
+    if (n->length > 0 && !n->missed && n->held >= 0)
     {
       // Hold trail from the strum (once hit) or the note down to its end, then the end cap.
+      float trailAlpha = 0.6f;
       float startY = n->hit ? STRUM_Y : y;
       float endY = STRUM_Y + SCROLL_DIR * (n->time + n->length - st.songPos) * speed;
       float topY = settings.downscroll ? endY : startY;
@@ -955,18 +958,18 @@ static void drawNotes(void)
       if (!settings.downscroll)
       {
         float bodyEnd = bottomY - endH;
-        if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.45f, 0.6f);
-        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.45f, 0.6f);
+        if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.45f, trailAlpha);
+        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.45f, trailAlpha);
       }
       else
       {
         // Upwards: the end cap is on top, drawn flipped.
         float bodyStart = topY + endH;
-        if (bottomY > bodyStart) atlasDrawStretched(&hud, holdF, x - w / 2, bodyStart, w, bottomY - bodyStart, 0.45f, 0.6f);
-        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fminf(bodyStart, bottomY), w, -fminf(endH, bottomY - topY), 0.45f, 0.6f);
+        if (bottomY > bodyStart) atlasDrawStretched(&hud, holdF, x - w / 2, bodyStart, w, bottomY - bodyStart, 0.45f, trailAlpha);
+        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fminf(bodyStart, bottomY), w, -fminf(endH, bottomY - topY), 0.45f, trailAlpha);
       }
     }
-    if (n->hit || n->missed || y < -40 || y > TOP_H + 40) continue;
+    if (n->hit || y < -40 || y > TOP_H + 40) continue;
     char name[16];
     snprintf(name, sizeof(name), "note%s", DIR_NAMES[l]);
     atlasDrawFrame(&hud, hudFrame(name, 0), x, y, 0.55f, 1.0f);
@@ -1142,4 +1145,11 @@ void playDraw(void)
 bool playInDeath(void)
 {
   return death != DEATH_NONE;
+}
+
+float playFirstPlayerNote(void)
+{
+  for (u32 i = 0; i < chart.noteCount; i++)
+    if (chart.notes[i].lane < 4) return chart.notes[i].time;
+  return 0;
 }

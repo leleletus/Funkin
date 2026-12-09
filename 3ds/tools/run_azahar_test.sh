@@ -50,7 +50,7 @@ rm -f "$LOG"
 
 APPIMAGELAUNCHER_DISABLE=1 setsid "$APPIMAGE" "$SD/funkin3ds.3dsx" > /dev/null 2>&1 &
 START=$(date +%s)
-if [ "$SONG" = "week" ] || [ "$SONG" = "die" ]; then LIMIT=${SECONDS_LIMIT:-900}; else LIMIT=$((SECONDS_TO_PLAY + 40)); fi
+if [ "$SONG" = "week" ] || [ "$SONG" = "die" ] || [ "$SONG" = "notes" ]; then LIMIT=${SECONDS_LIMIT:-900}; else LIMIT=$((SECONDS_TO_PLAY + 40)); fi
 while :; do
   sleep 1
   NOW=$(( $(date +%s) - START ))

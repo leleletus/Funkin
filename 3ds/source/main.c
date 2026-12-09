@@ -21,7 +21,8 @@ static u64 fpsTick;
 //   tour <seconds per screen>       walks every screen (title, menus, story, freeplay, a song, results, credits)
 //   week <week id> <difficulty>     plays a whole story week with botplay
 //   die <song> <difficulty>         plays without pressing anything: game over, retry, the song loads again
-static enum { AT_NONE, AT_SONG, AT_TOUR, AT_WEEK, AT_DIE } autotest;
+//   notes <song> <difficulty>       no botplay: 16 screenshots 33 ms apart as the first player note reaches its arrow
+static enum { AT_NONE, AT_SONG, AT_TOUR, AT_WEEK, AT_DIE, AT_NOTES } autotest;
 static float autotestSeconds;
 static char autotestWeek[32];
 static double autotestStart, sceneStart;
@@ -213,6 +214,15 @@ static void readAutotest(Scene *scene)
     autotestSeconds = atof(b) > 0 ? atof(b) : 4;
     return;
   }
+  if (strcmp(a, "notes") == 0)
+  {
+    autotest = AT_NOTES;
+    botplay = false;
+    snprintf(playDiff, sizeof(playDiff), "%s", c[0] ? c : "hard");
+    playSong = findSong(b);
+    *scene = enterScene(*scene, SCENE_PLAY);
+    return;
+  }
   if (strcmp(a, "die") == 0)
   {
     autotest = AT_DIE;
@@ -279,6 +289,25 @@ static u32 autotestInput(Scene scene, u32 down)
     logLine("SUMMARY tour done");
     autotest = AT_NONE;
     return 0;
+  }
+  if (autotest == AT_NOTES && scene == SCENE_PLAY)
+  {
+    static int shots;
+    static double lastShot;
+    float target = playFirstPlayerNote() - 250;
+    const PlayStats *ps = playStats();
+    if (ps->songPos >= target && shots < 16 && nowMs() - lastShot >= 33)
+    {
+      char name[32];
+      snprintf(name, sizeof(name), "notes-%02d-%05d", shots++, (int)ps->songPos);
+      saveScreenshot(name);
+      lastShot = nowMs();
+    }
+    if (shots >= 16)
+    {
+      logLine("SUMMARY notes captured around %.0f ms", target + 250);
+      autotest = AT_NONE;
+    }
   }
   if (autotest == AT_DIE)
   {
