@@ -12,6 +12,7 @@ int songCount;
 WeekInfo weeks[MAX_WEEKS];
 int weekCount;
 int diffSel = 1;
+char playDiff[16] = "normal";
 Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4];
 bool botplay;
 int storyWeek = -1, storySong;
@@ -69,11 +70,11 @@ void logLine(const char *fmt, ...)
 
 // ------------------------------------------------------------------ scores
 
-#define MAX_SCORES 128
+#define MAX_SCORES 256
 static struct
 {
-  char id[32];
-  int diff, score;
+  char id[40], diff[16];
+  int score;
 } scores[MAX_SCORES];
 static int scoreCount = -1;
 
@@ -82,30 +83,30 @@ static void scoresLoad(void)
   scoreCount = 0;
   FILE *f = fopen(DATA "/scores.txt", "r");
   if (!f) return;
-  while (scoreCount < MAX_SCORES && fscanf(f, "%31s %d %d", scores[scoreCount].id, &scores[scoreCount].diff, &scores[scoreCount].score) == 3)
+  while (scoreCount < MAX_SCORES && fscanf(f, "%39s %15s %d", scores[scoreCount].id, scores[scoreCount].diff, &scores[scoreCount].score) == 3)
     scoreCount++;
   fclose(f);
 }
 
-int scoreGet(const char *id, int diff)
+int scoreGet(const char *id, const char *diff)
 {
   if (scoreCount < 0) scoresLoad();
   for (int i = 0; i < scoreCount; i++)
-    if (scores[i].diff == diff && strcmp(scores[i].id, id) == 0) return scores[i].score;
+    if (strcmp(scores[i].diff, diff) == 0 && strcmp(scores[i].id, id) == 0) return scores[i].score;
   return 0;
 }
 
-void scoreSubmit(const char *id, int diff, int score)
+void scoreSubmit(const char *id, const char *diff, int score)
 {
   if (scoreCount < 0) scoresLoad();
   int i = 0;
-  while (i < scoreCount && !(scores[i].diff == diff && strcmp(scores[i].id, id) == 0))
+  while (i < scoreCount && !(strcmp(scores[i].diff, diff) == 0 && strcmp(scores[i].id, id) == 0))
     i++;
   if (i == scoreCount)
   {
     if (scoreCount == MAX_SCORES) return;
     snprintf(scores[i].id, sizeof(scores[i].id), "%s", id);
-    scores[i].diff = diff;
+    snprintf(scores[i].diff, sizeof(scores[i].diff), "%s", diff);
     scores[i].score = 0;
     scoreCount++;
   }
@@ -114,7 +115,7 @@ void scoreSubmit(const char *id, int diff, int score)
   FILE *f = fopen(DATA "/scores.txt", "w");
   if (!f) return;
   for (int k = 0; k < scoreCount; k++)
-    fprintf(f, "%s %d %d\n", scores[k].id, scores[k].diff, scores[k].score);
+    fprintf(f, "%s %s %d\n", scores[k].id, scores[k].diff, scores[k].score);
   fclose(f);
 }
 
@@ -160,7 +161,7 @@ void animDraw(const Anim *a, float x, float y, float depth, float alpha)
 
 // ------------------------------------------------------------------ settings
 
-Settings settings = {false, true, 0};
+Settings settings = {false, true, 0, 0};
 
 void settingsLoad(void)
 {
@@ -173,6 +174,7 @@ void settingsLoad(void)
     if (strcmp(key, "downscroll") == 0) settings.downscroll = v;
     else if (strcmp(key, "ghostTapping") == 0) settings.ghostTapping = v;
     else if (strcmp(key, "noteOffset") == 0) settings.noteOffset = v;
+    else if (strcmp(key, "character") == 0) settings.character = v;
   }
   fclose(f);
 }
@@ -181,6 +183,12 @@ void settingsSave(void)
 {
   FILE *f = fopen(DATA "/settings.txt", "w");
   if (!f) return;
-  fprintf(f, "downscroll %d\nghostTapping %d\nnoteOffset %d\n", settings.downscroll, settings.ghostTapping, settings.noteOffset);
+  fprintf(f, "downscroll %d\nghostTapping %d\nnoteOffset %d\ncharacter %d\n", settings.downscroll, settings.ghostTapping, settings.noteOffset,
+          settings.character);
   fclose(f);
+}
+
+bool songIsPico(const SongInfo *s)
+{
+  return strncmp(s->player, "pico", 4) == 0;
 }

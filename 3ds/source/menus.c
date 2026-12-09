@@ -83,9 +83,81 @@ static void drawBottomHint(const char *hint)
 
 static Anim logo, gfDance, press;
 static bool gfRight;
+static bool introDone; // the intro plays once, when the game starts
+static char introLines[2][48];
+static char coolText[4][48];
+static int coolCount;
+
+// A random pair of lines from introText.txt ("first--second"), like the game's curWacky.
+static void pickIntroLines(void)
+{
+  snprintf(introLines[0], 48, "%s", "friday night funkin");
+  snprintf(introLines[1], 48, "%s", "on the 3ds");
+  FILE *f = fopen(DATA "/introText.txt", "r");
+  if (!f) return;
+  char line[128];
+  int count = 0, pick;
+  while (fgets(line, sizeof(line), f))
+    count++;
+  if (count == 0)
+  {
+    fclose(f);
+    return;
+  }
+  pick = (int)(osGetTime() % count);
+  rewind(f);
+  for (int i = 0; fgets(line, sizeof(line), f); i++)
+    if (i == pick)
+    {
+      line[strcspn(line, "\r\n")] = 0;
+      char *sep = strstr(line, "--");
+      if (sep)
+      {
+        *sep = 0;
+        snprintf(introLines[0], 48, "%s", line);
+        snprintf(introLines[1], 48, "%s", sep + 2);
+      }
+    }
+  fclose(f);
+}
+
+static void coolSet(int n, const char *a, const char *b)
+{
+  coolCount = n;
+  if (n > 0) snprintf(coolText[0], 48, "%s", a);
+  if (n > 1) snprintf(coolText[1], 48, "%s", b);
+}
+
+static void coolAdd(const char *t)
+{
+  if (coolCount < 4) snprintf(coolText[coolCount++], 48, "%s", t);
+}
+
+// TitleState's intro: text on beats 1-15, the title on beat 16.
+static void introBeat(int beat)
+{
+  switch (beat)
+  {
+    case 1: coolSet(2, "The", "Funkin Crew Inc"); break;
+    case 3: coolAdd("presents"); break;
+    case 4: coolCount = 0; break;
+    case 5: coolSet(2, "In association", "with"); break;
+    case 7: coolAdd("newgrounds"); break;
+    case 8: coolCount = 0; break;
+    case 9: coolSet(1, introLines[0], NULL); break;
+    case 11: coolAdd(introLines[1]); break;
+    case 12: coolCount = 0; break;
+    case 13: coolAdd("Friday"); break;
+    case 14: coolAdd("Night"); break;
+    case 15: coolAdd("Funkin"); break;
+    case 16: introDone = true; confirmMs = -1; break;
+    default: break;
+  }
+}
 
 static void titleEnter(void)
 {
+  if (!introDone) pickIntroLines();
   atlasLoad(&art, DATA "/gfx", "title");
   animSet(&logo, &art, "logo");
   animSet(&gfDance, &art, "danceLeft");
@@ -93,8 +165,21 @@ static void titleEnter(void)
   menuMusic();
 }
 
+static float flashMs = 1000;
+
 static Scene titleUpdate(float dt, u32 down)
 {
+  flashMs += dt;
+  if (!introDone)
+  {
+    if (newBeat()) introBeat(lastMenuBeat);
+    if (introDone || (down & (KEY_A | KEY_START)))
+    {
+      introDone = true;
+      flashMs = 0; // the white flash when the title appears
+    }
+    return SCENE_TITLE;
+  }
   if (newBeat())
   {
     animRestart(&logo);
@@ -117,11 +202,30 @@ static void titleDraw(void)
 {
   C2D_TargetClear(top, rgba(0, 0, 0, 255));
   C2D_SceneBegin(top);
+  if (!introDone)
+  {
+    for (int i = 0; i < coolCount; i++)
+    {
+      bool ng = strcmp(coolText[i], "newgrounds") == 0;
+      if (ng)
+      {
+        int a = atlasFind(&art, "ngLogo");
+        if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], 200, 60 + i * 38 + 30, 0.5f, 1.0f);
+      }
+      else
+        text(coolText[i], 200, 50 + i * 38, 1.1f, WHITE, C2D_AlignCenter);
+    }
+    C2D_TargetClear(bottom, rgba(0, 0, 0, 255));
+    C2D_SceneBegin(bottom);
+    drawBottomHint("A: skip");
+    return;
+  }
   animDraw(&gfDance, 168, 14, 0.2f, 1.0f);
   animDraw(&logo, -12, -12, 0.3f, 1.0f);
   // The "press" text is centred at the bottom (the official one is placed for a 16:9 screen).
   float l, t, w, h;
   if (atlasAnimBounds(&art, atlasFind(&art, "pressIdle"), &l, &t, &w, &h)) animDraw(&press, 200 - (l + w / 2), 214 - (t + h / 2), 0.4f, 1.0f);
+  if (flashMs < 600) C2D_DrawRectSolid(0, 0, 0.95f, TOP_W, TOP_H, rgba(255, 255, 255, (int)(255 * (1 - flashMs / 600))));
   if (confirmMs >= 0 && confirmMs < 400) C2D_DrawRectSolid(0, 0, 0.9f, TOP_W, TOP_H, rgba(255, 255, 255, (int)(255 * (1 - confirmMs / 400))));
   C2D_TargetClear(bottom, rgba(0, 0, 0, 255));
   C2D_SceneBegin(bottom);
@@ -298,6 +402,7 @@ static Scene storyUpdate(float dt, u32 down)
   {
     storyWeek = weekSel;
     storySong = 0;
+    snprintf(playDiff, sizeof(playDiff), "%s", diffName(diffSel));
     memset(&storyTotal, 0, sizeof(storyTotal));
     playSong = findSong(weeks[weekSel].songs[0]);
     weekFlash = -1;
@@ -321,7 +426,7 @@ static void storyDraw(void)
   char line[96];
   char key[40];
   snprintf(key, sizeof(key), "week:%s", w->id);
-  snprintf(line, sizeof(line), "WEEK SCORE: %d", scoreGet(key, diffSel));
+  snprintf(line, sizeof(line), "WEEK SCORE: %d", scoreGet(key, diffName(diffSel)));
   text(line, 6, 2, 0.45f, WHITE, 0);
   text(w->name, TOP_W - 6, 2, 0.45f, rgba(255, 255, 255, 180), C2D_AlignRight);
   if (!weekPlayable[weekSel]) text("Not converted yet (run convert_assets.py --songs weeks)", 200, 205, 0.4f, rgba(255, 120, 120, 255), C2D_AlignCenter);
@@ -352,8 +457,52 @@ static void storyDraw(void)
 }
 
 // ------------------------------------------------------------------ freeplay
+// One row per song for the chosen character (Boyfriend: default and erect versions; Pico: pico versions and the
+// songs Pico sings by default); the difficulty list joins the versions: easy, normal, hard, erect, nightmare.
 
-static int freeSel;
+#define MAX_ROWS 48
+static struct
+{
+  int variant[MAX_DIFFS * 3]; // song index for each difficulty below
+  const char *diff[MAX_DIFFS * 3];
+  int diffCount;
+  char base[32];
+} rows[MAX_ROWS];
+static int rowCount, freeSel, freeDiff;
+
+static void buildRows(void)
+{
+  rowCount = 0;
+  bool pico = settings.character == 1;
+  for (int i = 0; i < songCount; i++)
+  {
+    SongInfo *s = &songs[i];
+    if (songIsPico(s) != pico) continue;
+    int r = 0;
+    while (r < rowCount && strcmp(rows[r].base, s->base) != 0)
+      r++;
+    if (r == rowCount)
+    {
+      if (rowCount == MAX_ROWS) continue;
+      memset(&rows[r], 0, sizeof(rows[r]));
+      snprintf(rows[r].base, sizeof(rows[r].base), "%s", s->base);
+      rowCount++;
+    }
+    for (int d = 0; d < s->diffCount && rows[r].diffCount < MAX_DIFFS * 3; d++)
+    {
+      rows[r].variant[rows[r].diffCount] = i;
+      rows[r].diff[rows[r].diffCount++] = s->diffs[d];
+    }
+  }
+  if (freeSel >= rowCount) freeSel = 0;
+}
+
+static int rowDefaultDiff(int r)
+{
+  for (int d = 0; d < rows[r].diffCount; d++)
+    if (strcmp(rows[r].diff[d], diffName(diffSel)) == 0) return d;
+  return 0;
+}
 
 static void freeplayEnter(void)
 {
@@ -361,33 +510,45 @@ static void freeplayEnter(void)
   atlasLoad(&art2, DATA "/gfx", "icons");
   menuMusic();
   storyWeek = -1;
+  buildRows();
+  if (rowCount && freeDiff >= rows[freeSel].diffCount) freeDiff = rowDefaultDiff(freeSel);
 }
 
 static Scene freeplayUpdate(float dt, u32 down)
 {
-  (void)dt;
-  if (confirmMs < 0 && songCount)
+  if (confirmMs < 0 && rowCount)
   {
     if (down & (KEY_DOWN | KEY_UP))
     {
-      freeSel = (freeSel + ((down & KEY_DOWN) ? 1 : songCount - 1)) % songCount;
+      const char *keep = rows[freeSel].diff[freeDiff];
+      freeSel = (freeSel + ((down & KEY_DOWN) ? 1 : rowCount - 1)) % rowCount;
+      freeDiff = 0;
+      for (int d = 0; d < rows[freeSel].diffCount; d++)
+        if (strcmp(rows[freeSel].diff[d], keep) == 0) freeDiff = d;
       sfxPlay(sfxScroll, 0.6f);
     }
     if (down & (KEY_LEFT | KEY_RIGHT))
     {
-      diffSel = (diffSel + ((down & KEY_RIGHT) ? 1 : 2)) % 3;
+      int n = rows[freeSel].diffCount;
+      freeDiff = (freeDiff + ((down & KEY_RIGHT) ? 1 : n - 1)) % n;
       sfxPlay(sfxScroll, 0.6f);
     }
     if (down & KEY_A)
     {
-      playSong = freeSel;
+      playSong = rows[freeSel].variant[freeDiff];
+      snprintf(playDiff, sizeof(playDiff), "%s", rows[freeSel].diff[freeDiff]);
       startConfirm(SCENE_PLAY);
     }
-    if (down & KEY_B)
+    if (down & KEY_X)
     {
-      sfxPlay(sfxCancel, 0.6f);
-      return SCENE_MAINMENU;
+      sfxPlay(sfxConfirm, 0.5f);
+      return SCENE_CHARSELECT;
     }
+  }
+  if (confirmMs < 0 && (down & KEY_B))
+  {
+    sfxPlay(sfxCancel, 0.6f);
+    return SCENE_MAINMENU;
   }
   return confirmTick(dt, SCENE_FREEPLAY, 600);
 }
@@ -397,7 +558,7 @@ static void drawIcon(const char *who, float x, float y)
   char name[32];
   snprintf(name, sizeof(name), "icon-%s", who);
   int a = atlasFind(&art2, name);
-  if (a >= 0) atlasDrawFrameScaled(&art2, art2.anims[a].frames[0], x, y, 0.4f, 1.0f, 1.6f);
+  if (a >= 0) atlasDrawFrameScaled(&art2, art2.anims[a].frames[0], x, y, 0.4f, 1.0f, 1.3f);
 }
 
 static void freeplayDraw(void)
@@ -406,28 +567,97 @@ static void freeplayDraw(void)
   C2D_SceneBegin(top);
   int bg = atlasFind(&art, "menuDesat");
   if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 200, 120, 0.1f, 1.0f);
-  C2D_DrawRectSolid(0, 0, 0.15f, TOP_W, TOP_H, rgba(0x9A, 0x4D, 0xD1, 110));
-  if (songCount)
+  bool pico = settings.character == 1;
+  C2D_DrawRectSolid(0, 0, 0.15f, TOP_W, TOP_H, pico ? rgba(0x5A, 0xA8, 0x4F, 120) : rgba(0x9A, 0x4D, 0xD1, 110));
+  text(pico ? "PICO" : "BOYFRIEND", 8, 4, 0.5f, WHITE, 0);
+  if (rowCount)
   {
-    SongInfo *s = &songs[freeSel];
-    drawIcon(s->opponent, 200, 80);
-    text(s->name, 200, 120, 1.0f, WHITE, C2D_AlignCenter);
+    SongInfo *s = &songs[rows[freeSel].variant[freeDiff]];
+    const char *d = rows[freeSel].diff[freeDiff];
+    drawIcon(s->opponent, 200, 78);
+    text(s->name, 200, 116, 0.9f, WHITE, C2D_AlignCenter);
     char line[64];
-    snprintf(line, sizeof(line), "PERSONAL BEST: %d", scoreGet(s->id, diffSel));
-    text(line, 200, 160, 0.55f, WHITE, C2D_AlignCenter);
-    snprintf(line, sizeof(line), "< %s >", diffName(diffSel));
-    text(line, 200, 186, 0.6f, rgba(255, 230, 120, 255), C2D_AlignCenter);
+    snprintf(line, sizeof(line), "PERSONAL BEST: %d", scoreGet(s->id, d));
+    text(line, 200, 156, 0.55f, WHITE, C2D_AlignCenter);
+    bool hard = strcmp(d, "erect") == 0 || strcmp(d, "nightmare") == 0;
+    snprintf(line, sizeof(line), "< %s >", d);
+    text(line, 200, 184, 0.65f, hard ? rgba(255, 120, 200, 255) : rgba(255, 230, 120, 255), C2D_AlignCenter);
+  }
+  else
+    text("No songs for this character", 200, 110, 0.6f, WHITE, C2D_AlignCenter);
+  C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
+  C2D_SceneBegin(bottom);
+  for (int i = 0; i < rowCount; i++)
+  {
+    int y = 90 + (i - freeSel) * 24;
+    if (y < -20 || y > 196) continue;
+    SongInfo *first = &songs[rows[i].variant[0]];
+    if (i == freeSel) C2D_DrawRectSolid(4, y - 3, 0.2f, BOT_W - 8, 22, rgba(255, 255, 255, 40));
+    text(first->name, 16, y, 0.55f, i == freeSel ? rgba(255, 230, 120, 255) : WHITE, 0);
+  }
+  drawBottomHint("A: play  L/R pad: difficulty  X: character  B: back");
+}
+
+// ------------------------------------------------------------------ character select
+
+static int charSel;
+static float charMs;
+
+static void charselectEnter(void)
+{
+  atlasLoad(&art, DATA "/gfx", "charselect");
+  charSel = settings.character;
+  charMs = 0;
+  menuMusic();
+}
+
+static Scene charselectUpdate(float dt, u32 down)
+{
+  charMs += dt;
+  if (confirmMs < 0)
+  {
+    if (down & (KEY_LEFT | KEY_RIGHT))
+    {
+      charSel = !charSel;
+      sfxPlay(sfxScroll, 0.6f);
+    }
+    if (down & KEY_A)
+    {
+      settings.character = charSel;
+      settingsSave();
+      freeSel = freeDiff = 0;
+      startConfirm(SCENE_FREEPLAY);
+    }
+    if (down & KEY_B)
+    {
+      sfxPlay(sfxCancel, 0.6f);
+      return SCENE_FREEPLAY;
+    }
+  }
+  return confirmTick(dt, SCENE_CHARSELECT, 700);
+}
+
+static void charselectDraw(void)
+{
+  C2D_TargetClear(top, rgba(0x14, 0x0C, 0x24, 255));
+  C2D_SceneBegin(top);
+  text("CHOOSE YOUR CHARACTER", 200, 6, 0.6f, WHITE, C2D_AlignCenter);
+  static const char *who[2] = {"bfChill", "picoChill"};
+  static const char *names[2] = {"BOYFRIEND", "PICO"};
+  for (int i = 0; i < 2; i++)
+  {
+    int a = atlasFind(&art, who[i]);
+    bool sel = i == charSel;
+    float bob = sel ? 3 * sinf(charMs / 160.0f) : 0;
+    if (sel) C2D_DrawRectSolid(30 + i * 190, 40, 0.1f, 150, 170, rgba(255, 255, 255, confirmMs >= 0 && (int)(confirmMs / 70) % 2 ? 90 : 40));
+    if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], 105 + i * 190, 120 + bob, 0.3f, sel ? 1.0f : 0.45f);
+    text(names[i], 105 + i * 190, 214, 0.6f, sel ? rgba(255, 230, 120, 255) : rgba(150, 150, 150, 255), C2D_AlignCenter);
   }
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
-  for (int i = 0; i < songCount; i++)
-  {
-    int y = 90 + (i - freeSel) * 26;
-    if (y < -20 || y > 200) continue;
-    if (i == freeSel) C2D_DrawRectSolid(4, y - 3, 0.2f, BOT_W - 8, 24, rgba(255, 255, 255, 40));
-    text(songs[i].name, 16, y, 0.6f, i == freeSel ? rgba(255, 230, 120, 255) : WHITE, 0);
-  }
-  drawBottomHint("Up/Down: song  Left/Right: difficulty  A: play  B: back");
+  text(charSel ? "Pico's remixes of the weeks\nand Weekend 1." : "Boyfriend's songs, with the\nErect and Nightmare remixes.", BOT_W / 2, 80, 0.55f, WHITE,
+       C2D_AlignCenter);
+  drawBottomHint("Left/Right: choose   A: confirm   B: back");
 }
 
 // ------------------------------------------------------------------ credits
@@ -650,6 +880,7 @@ void menuEnter(Scene s)
     case SCENE_FREEPLAY: freeplayEnter(); break;
     case SCENE_CREDITS: creditsEnter(); break;
     case SCENE_OPTIONS: optionsEnter(); break;
+    case SCENE_CHARSELECT: charselectEnter(); break;
     case SCENE_RESULTS: resultsEnter(); break;
     default: break;
   }
@@ -673,6 +904,7 @@ Scene menuUpdate(Scene s, float dt, u32 down, u32 held)
     case SCENE_FREEPLAY: return freeplayUpdate(dt, down);
     case SCENE_CREDITS: return creditsUpdate(dt, down, held);
     case SCENE_OPTIONS: return optionsUpdate(dt, down);
+    case SCENE_CHARSELECT: return charselectUpdate(dt, down);
     case SCENE_RESULTS: return resultsUpdate(dt, down);
     default: return s;
   }
@@ -688,6 +920,7 @@ void menuDraw(Scene s)
     case SCENE_FREEPLAY: freeplayDraw(); break;
     case SCENE_CREDITS: creditsDraw(); break;
     case SCENE_OPTIONS: optionsDraw(); break;
+    case SCENE_CHARSELECT: charselectDraw(); break;
     case SCENE_RESULTS: resultsDraw(); break;
     default: break;
   }
@@ -703,4 +936,9 @@ void storySelectWeek(int w)
   if (w < 0 || w >= weekCount || w == weekSel) return;
   weekSel = w;
   loadWeekArt();
+}
+
+void menusSkipIntro(void)
+{
+  introDone = true;
 }

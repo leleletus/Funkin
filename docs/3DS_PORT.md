@@ -1,110 +1,133 @@
-# Friday Night Funkin' V-Slice para Nintendo 3DS (prototipo)
+# Friday Night Funkin' V-Slice para Nintendo 3DS (demake)
 
-Rama `feature/3ds-port`. Experimento para medir si V-Slice puede funcionar en una 3DS (objetivo: New 3DS) y qué hay que reducir. Empezado el 2026-12-08.
+Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego completo para 3DS (objetivo: New 3DS), con todo el contenido generado desde los archivos oficiales de V-Slice por un convertidor: el repositorio no contiene nada de The Funkin' Crew.
 
-## Resultado en una línea
+## Estado (2026-12-09, probado en Azahar)
 
-**Viable.** Un motor nativo pequeño que juega con las partituras, el audio y el arte oficiales, convertidos en el PC, corre en Azahar a 59-60 FPS con 2,1 ms de CPU por cuadro (de 16,7 ms) y 6 % de un núcleo para el audio, con 11,7 MB de texturas para una canción de la semana 1. Falta confirmarlo en una New 3DS real.
+**Jugable de principio a fin:**
+- **Pantallas:** intro y pantalla de título, menú principal (Story Mode, Freeplay, Options, Credits), Story Mode con las 9 semanas, Freeplay, selección de personaje, opciones, créditos, pausa, game over y resultados.
+- **Contenido:** 26 canciones con sus 34 variantes (Erect y Nightmare, remixes de Pico, Weekend 1 con Boyfriend), 12 escenarios más sus versiones Erect, 27 personajes, cinemáticas en vídeo de Weekend 1, música y sonidos del menú, la cuenta atrás y los fallos.
 
-## Por qué no se porta el código de Switch tal cual
-
-- **No existe Haxe/lime/OpenFL para 3DS.** En Switch el port funciona porque existe lime-nx (Slushi) sobre libnx; para 3DS no hay nada equivalente (búsqueda en GitHub, diciembre de 2026: "lime 3ds", "haxe 3ds", "hxcpp 3ds", "openfl 3ds", "haxeflixel 3ds": sin resultados).
-- **Memoria:** la build de Switch usa cientos de MB solo de texturas y el heap de hxcpp; una aplicación de 3DS tiene 64 MB (Old 3DS) o 124 MB (New 3DS; hasta 178 MB con memoria extendida en un `.cia`).
-- **CPU y GPU:** ARM11 a 268 MHz (Old) u 804 MHz (New), GPU PICA200 de función fija, texturas de 1024x1024 como máximo. Flixel + OpenFL + el recolector de basura de hxcpp no caben en ese presupuesto.
-
-Lo que sí sirve de la experiencia de Switch: el modelo "el binario no lleva archivos de FunkinCrew, se generan o descargan aparte", los conocimientos de los formatos de V-Slice (partituras, metadatos, personajes, escenarios, estilos de notas), las reglas de juego exactas y la forma de trabajar (autotests en emulador, registro de rendimiento, scripts que cierran el emulador siempre).
-
-## Otros intentos que existen (investigados el 2026-12-08)
-
-| Proyecto | Qué es | Diferencia con este |
-| :--- | :--- | :--- |
-| FoamAngel32/FNF-3ds-edition (C, citro2d, Tremor; MIT) | Port nativo, 2 canciones (Tutorial, Darnell) | Archivos de FunkinCrew dentro del repositorio; partituras propias convertidas a mano |
-| Koichive/Funkin3D (C++, citro2d) | Demake, Bopeebo | Igual: assets en el repositorio, una semana |
-| GuglioREAL/fnfr-3ds (Lua, LÖVE Potion) | Port de Funkin' Rewritten, abandonado en 2022 | No es V-Slice; LÖVE Potion en 3DS va justo de rendimiento |
-
-Este prototipo es el primero que **lee los datos oficiales de V-Slice tal cual** (partituras con varias dificultades, metadatos, personajes de Adobe Animate, escenarios, estilo de notas) mediante un convertidor, así que cualquier canción del juego se puede añadir sin trabajo manual, y el repositorio no contiene archivos de FunkinCrew.
-
-## Arquitectura
-
-```
-assets/ (submódulo oficial) --> 3ds/tools/convert_assets.py (PC) --> sdmc:/3ds/funkin3ds/  <-- funkin3ds.3dsx (motor en C)
-```
-
-**Convertidor (`3ds/tools/`, Python + Pillow + ffmpeg + tex3ds):**
-- `animate_atlas.py`: hornea los personajes de Adobe Animate (formato BTA de V-Slice: símbolos anidados con matrices) en fotogramas planos. En 0.8.7 Boyfriend, GF y Dad son todos de Animate; sin esto no hay personajes en 3DS.
-- `convert_assets.py`:
-  - **Escala** todo al mundo de la pantalla superior: 400/1280 (mismo campo de visión horizontal que el juego) por el zoom del escenario; nada se escala en la consola.
-  - **Personajes:** idle/danza, las 4 direcciones, fallos, hey/cheer; animaciones largas a 12 fps (la mitad de memoria; apenas se nota a 240p); fotogramas duplicados eliminados; offsets, cámara y `singTime` del JSON del personaje.
-  - **Escenario:** las capas del JSON del escenario con su posición, escala, scroll (parallax) y orden; las de más de 1024 px se parten en trozos.
-  - **HUD:** notas, línea de flechas (estático, pulsado, confirmación), sostenidas (cuerpo y final), calificaciones, números de combo, barra de vida e iconos.
-  - **Texturas:** páginas de 1024x1024 como máximo, RGBA4444 (personajes y escenario) y RGBA8 (HUD), con `tex3ds`.
-  - **Partituras:** de `<canción>-chart.json` a binario: notas (tiempo, carril, duración), cambios de tempo, velocidad por dificultad y eventos de cámara.
-  - **Audio:** instrumental mezclado con la voz del rival en `music.ogg`, voz del jugador aparte (`voices.ogg`, se silencia al fallar como en el juego), Vorbis a 32 kHz.
-- `run_azahar_test.sh`: copia todo a la SD de Azahar, lanza la prueba automática, espera el resumen y **cierra siempre el emulador** (lo identifica por el nombre del programa, nunca por texto de la línea de comandos).
-
-**Motor (`3ds/source/`, C, libctru + citro2d + Tremor):**
-- `atlas.c`: carga los atlas (`.atl` + páginas `.t3x`).
-- `audio.c`: 2 flujos Vorbis decodificados en un hilo aparte hacia NDSP; la posición de la música es el reloj del juego.
-- `chart.c`: partituras y tempo.
-- `main.c`:
-  - menú Freeplay con dificultad;
-  - juego con las reglas de V-Slice: PBOT1 (puntos por precisión), ventanas de 45/90/135/160 ms, salud (+1,5 %, +0,75 %, 0, -1 %, fallo -4 %), sostenidas (+250 puntos/s, +6 % de salud/s), voces silenciadas al fallar, *ghost tapping*;
-  - rival automático; personajes que bailan al compás y cantan;
-  - cámara con eventos `FocusCamera`; cuenta atrás, pausa, game over, fin de canción;
-  - pantalla inferior con puntuación y medidores de rendimiento;
-  - modo de prueba automática.
-- **Controles:** cruceta o A/B/X/Y para las notas (Y izquierda, B abajo, X arriba, A derecha), START pausa, SELECT salta al final (pruebas).
-
-## Medidas (Azahar 2126.0, modelo New 3DS, Bopeebo y Tutorial en difícil con botplay)
-
-| Medida | Valor |
+| | Medida en Azahar (modelo New 3DS) |
 | :--- | :--- |
-| FPS | 59,4 de media, mínimo 55 (el primer segundo) |
-| CPU del hilo principal | 2,0-2,2 ms por cuadro (presupuesto: 16,7 ms) |
-| GPU | 0,5 ms por cuadro |
-| Decodificación de audio (2 flujos Vorbis 32 kHz) | 6 % de un núcleo |
-| Texturas (Bopeebo: escenario + 3 personajes + HUD) | 11,7 MB; quedan 17,9 MB de memoria lineal libre |
-| Carga de una canción | 3,5 s (casi todo, leer texturas de la SD) |
-| Precisión con botplay | 0 fallos |
-| Ejecutable | 365 KB; datos de 4 canciones: 16,7 MB |
+| FPS jugando | 58-59 de media en todas las semanas |
+| CPU del hilo principal | 2-3 ms por cuadro (presupuesto 16,7 ms) |
+| Audio (2 flujos Vorbis 32 kHz) | 6 % de un núcleo |
+| Texturas de una canción | 2,9-6 MB (escenario + 3 personajes + HUD + iconos) |
+| Texturas de un menú | 0,1-1 MB; la memoria vuelve exactamente al mismo valor al salir de cada pantalla |
+| Memoria lineal libre | 29,4 MB en reposo, 23-26 MB jugando (de 32 MB) |
+| Carga de una canción | 1,3-2,4 s |
+| Cinemática | MPEG-1 512x288 a 24 fps, imagen y audio sincronizados |
 
-Limitación de la medida: Azahar no reproduce la diferencia de velocidad entre Old y New 3DS (con el modelo Old da lo mismo) ni las esperas de caché de la consola real, así que los milisegundos son orientativos. Sí confirma que todo cabe en la memoria de una Old 3DS. El margen es grande (2 ms de 16,7), pero la prueba que vale es en la New 3DS.
+Azahar no reproduce la diferencia de velocidad entre Old y New 3DS ni las esperas de caché reales: los milisegundos son orientativos. La prueba que vale es en la New 3DS real (pendiente).
 
-## Qué se reduce, se limita o se deja fuera
+## Por qué un motor propio y no el código de Switch
 
-| Del juego original | En 3DS | Motivo |
-| :--- | :--- | :--- |
-| 1280x720, texturas originales | 400x240, todo preescalado en el PC (~1/3) | Pantalla y memoria |
-| Personajes de Adobe Animate (cientos de piezas por fotograma) | Fotogramas horneados, animaciones largas a 12 fps | CPU y memoria (GF pasó de 8,7 a 4,6 MB) |
-| Texturas RGBA8 | RGBA4444 (personajes, escenario) | Mitad de memoria; siguiente paso, ETC1A4 (un cuarto) |
-| 3 pistas de audio (instrumental, voz rival, voz jugador) a 44,1 kHz | 2 pistas Vorbis a 32 kHz (instrumental + rival juntos) | CPU de decodificación |
-| Shaders, efectos de cámara, zoom al compás | Sin shaders; cámara con desplazamiento suave | La GPU PICA200 no tiene shaders de fragmentos programables |
-| Cinemáticas en vídeo | Fuera (como mucho, más adelante, vídeo muy reducido) | Memoria y CPU |
-| Fuentes del juego | Fuente del sistema de la consola | Simplicidad (más adelante, fuente del juego convertida) |
-| Freeplay animado, Character Select, Story Mode con sus menús | Menú Freeplay de texto | Pendiente: se pueden hacer reducidos |
-| Splashes de notas, popups de combo completos | Calificación y combo sencillos | Pendiente |
-| Modding (Polymod, scripts `.hxc`) | Fuera | No hay intérprete de Haxe; solo canciones nuevas con el convertidor |
+- **No existe Haxe/lime/OpenFL para 3DS** (búsqueda en GitHub, diciembre de 2026). En Switch el port funciona gracias a lime-nx (Slushi).
+- **Memoria:** una aplicación de 3DS tiene 64 MB (Old 3DS) o 124 MB (New 3DS), y libctru reserva 32 MB de memoria lineal para texturas y audio. La build de Switch usa cientos de MB solo en texturas.
+- **CPU y GPU:** ARM11 a 268/804 MHz, GPU PICA200 sin shaders de fragmentos programables, texturas de 1024x1024 como máximo.
 
-## Cómo compilar y probar
+De la experiencia de Switch sí sirven:
+- no distribuir archivos de FunkinCrew;
+- el conocimiento de los formatos de V-Slice (partituras, metadatos, personajes, escenarios, semanas, estilos de notas, variantes);
+- las reglas de juego exactas (`Scoring.hx`, `Constants.hx`);
+- la forma de trabajar: autotests, registro de rendimiento y emulador que se cierra siempre.
 
-Requisitos del PC (una vez): `sudo pacman -S --needed 3ds-dev 3ds-libvorbisidec 3ds-libogg` (devkitPro), Python 3 con Pillow y ffmpeg.
+## Otros intentos (investigados el 2026-12-08)
+
+| Proyecto | Qué es |
+| :--- | :--- |
+| FoamAngel32/FNF-3ds-edition (C, citro2d) | 2 canciones; archivos de FunkinCrew dentro del repositorio |
+| Koichive/Funkin3D (C++, citro2d) | Bopeebo; igual |
+| GuglioREAL/fnfr-3ds (LÖVE Potion) | Funkin' Rewritten, abandonado en 2022 |
+
+Este es el único que lee los datos oficiales de V-Slice tal cual, así que se regenera entero con cada versión del juego.
+
+## Cómo se construye (un comando)
 
 ```bash
-python3 3ds/tools/convert_assets.py                      # tutorial + semana 1 -> 3ds/build-data/funkin3ds
-python3 3ds/tools/convert_assets.py --songs bopeebo,fresh,dadbattle,tutorial,spookeez
-make -C 3ds                                              # -> 3ds/funkin3ds.3dsx
-3ds/tools/run_azahar_test.sh bopeebo hard 30             # prueba automática en Azahar, se cierra sola
+3ds/tools/build_all.sh            # convierte todo desde el submódulo assets y compila
+3ds/tools/build_all.sh --test     # ... y recorre todas las pantallas en Azahar
+SONGS=tutorial,bopeebo 3ds/tools/build_all.sh   # solo algunas canciones (rápido)
 ```
 
-- **Azahar:** el audio de homebrew necesita `sdmc:/3ds/dspfirm.cdc`. En el emulador el DSP es simulado y basta un archivo de relleno en su SD (`~/.local/share/azahar-emu/sdmc/3ds/`); en una consola real hay que volcar el firmware con la app **DSP1** (lo normal al instalar el CFW).
-- **Consola real (New 3DS con Luma3DS):** copiar `funkin3ds.3dsx` a `sdmc:/3ds/` y la carpeta `funkin3ds` a `sdmc:/3ds/funkin3ds/`, y abrirlo desde el Homebrew Launcher, mejor por *title takeover* (mantener R al abrir un juego) para tener toda la memoria.
-- **Prueba automática:** `sdmc:/3ds/funkin3ds/autotest.txt` con `<canción> <dificultad> <segundos>`: juega con botplay y escribe `log.txt` (FPS, CPU, GPU, audio, puntuación cada segundo y un `SUMMARY` al final).
+- **Resultado:** `3ds/funkin3ds.3dsx` (unos 400 KB) y `3ds/build-data/funkin3ds/` (unos 140 MB con todas las variantes).
+- **En la consola:** copiar ambos a `sdmc:/3ds/` y abrir desde el Homebrew Launcher, mejor con *title takeover* (mantener R al abrir un juego).
+- **Requisitos del PC:**
+  - `sudo pacman -S --needed 3ds-dev 3ds-libvorbisidec 3ds-libogg`;
+  - Python 3 con Pillow;
+  - ffmpeg.
+- **Audio:** necesita `sdmc:/3ds/dspfirm.cdc` (se vuelca con la app DSP1). En Azahar basta un archivo de relleno en su SD.
 
-## Siguientes pasos (en orden)
+Al actualizar el juego (nuevo commit del submódulo `assets`), se vuelve a ejecutar `build_all.sh` y todo se regenera.
 
-1. **Prueba en la New 3DS real** con el registro de `autotest.txt`: FPS, CPU y audio de verdad; probar también sin `osSetSpeedupEnable` para estimar la Old 3DS.
-2. **Más canciones:** semanas 2-7 con el convertidor. Hay que añadir props animados de escenarios (Sparrow) y comprobar memoria por semana.
-3. **Menús como el juego, reducidos:** pantalla de título (logo y GF bailando, "Press A"), menú principal, Story Mode con semanas, Freeplay con cápsulas, resultados.
-4. **Memoria:** ETC1A4 para escenarios, carga de personajes por canción, y caché de texturas entre canciones de la misma semana.
-5. **Old 3DS:** audio con DSP-ADPCM (lo decodifica el DSP, 0 % de CPU) si Vorbis no alcanza.
-6. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego (los de FunkinCrew no se distribuyen).
+## El convertidor (`3ds/tools/convert_assets.py`)
+
+Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3ds/`:
+
+| Salida | De dónde sale | Reducción |
+| :--- | :--- | :--- |
+| `songs/<canción>[-variante]/<dificultad>.chart` | `<canción>-chart[-variante].json` | Binario: notas, tempo, velocidad, eventos de cámara |
+| `songs/.../music.ogg`, `voices.ogg` | `Inst`, `Voices-<personaje>` | Instrumental + voz rival mezclados; voz del jugador aparte (se silencia al fallar); Vorbis 32 kHz |
+| `gfx/char-<id>` | `data/characters/<id>.json` + Animate, Sparrow o packer | Horneado a fotogramas (`animate_atlas.py`), escala 400/1280, animaciones largas a 12 fps, fotogramas repetidos eliminados, ETC1A4 |
+| `gfx/stage-<id>` | `data/stages/<id>.json` | Capas con posición, escala, parallax y orden; colores sólidos; primer fotograma de las capas animadas; trozos de 1024 px; ETC1A4 |
+| `gfx/title`, `mainmenu`, `week-<id>`, `storyui`, `charselect`, `icons`, `hud` | Imágenes de cada pantalla, `data/levels/*.json` | Un atlas por pantalla |
+| `videos/*.mpg` + `.ogg` | `videos/videos/*.mp4` (Weekend 1) | MPEG-1 512x288 24 fps (2,5-10 MB por cinemática) |
+| `sfx/*.pcm`, `music/freakyMenu.ogg` | Sonidos del menú, fallos, cuenta atrás | PCM 22 kHz mono (0 CPU al sonar) |
+| `songs.txt`, `weeks.txt`, `cutscenes.txt`, `credits.txt`, `introText.txt` | Metadatos, semanas, scripts de canciones, créditos | Texto simple |
+
+**Reglas de memoria:**
+- Las texturas se empaquetan probando varios anchos de página y se queda el que menos memoria desperdicia (son potencias de 2 en la GPU).
+- El arte que el juego amplía (pixel art a 6x) se guarda a su tamaño original y la GPU lo escala con filtro *nearest*. Por ejemplo, la escuela de la semana 6 bajó de 22,7 MB a 1 MB, y Senpai de 1,8 MB a 448 KB.
+- Los personajes se hornean a zoom 1 y el motor aplica el zoom de cada escenario.
+
+## El motor (`3ds/source/`, C con libctru, citro2d y Tremor)
+
+- `main.c`: bucle, despachador de pantallas, pantalla de rendimiento y pruebas automáticas.
+- `menus.c`: título con intro, menú principal, Story Mode, Freeplay, selección de personaje, opciones, créditos y resultados. Cada pantalla carga su atlas al entrar y lo libera al salir.
+- `play.c`: el juego con las reglas de V-Slice:
+  - PBOT1, ventanas de 45/90/135/160 ms, salud;
+  - sostenidas, voces silenciadas al fallar, *ghost tapping* opcional;
+  - cámara por eventos `FocusCamera`, cuenta atrás con imágenes y sonidos;
+  - menú de pausa, cinemáticas de Story Mode, rangos de resultados.
+- `cutscene.c`: vídeo con pl_mpeg (MIT, en `source/vendor/`) y el conversor YUV→RGB por hardware de la consola (Y2R), que deja cada cuadro directamente como textura. El audio es el reloj, y si el decodificador se atrasa, salta cuadros.
+- `audio.c`: flujos Vorbis en un hilo, efectos en PCM y música en bucle.
+- `atlas.c`: atlas con escalas de dibujo y filtro nearest para el pixel art.
+- **Guardado en la SD:** puntuaciones (`scores.txt`, por variante y dificultad) y opciones (`settings.txt`).
+- **Controles:** cruceta o Y/B/X/A para las notas (izquierda, abajo, arriba, derecha), START pausa. En Freeplay, X abre la selección de personaje.
+
+## Pruebas automáticas en Azahar
+
+```bash
+3ds/tools/run_azahar_test.sh bopeebo hard 30              # una canción con botplay, registro cada segundo
+3ds/tools/run_azahar_test.sh tour 3 160                   # recorre todas las pantallas
+SECONDS_LIMIT=300 3ds/tools/run_azahar_test.sh week weekend1 hard   # una semana de Story Mode completa
+SETTINGS="downscroll 1" 3ds/tools/run_azahar_test.sh bopeebo hard 12 # con opciones cambiadas
+SHOT_DIR=<carpeta> ...                                    # copia las capturas que guarda el propio juego
+```
+
+- **Qué deja cada prueba:**
+  - el juego guarda capturas de las dos pantallas (BMP) en `shots/`;
+  - el registro va a `log.txt`, con FPS, CPU, GPU, audio, texturas y memoria libre, y un `SUMMARY` al final.
+- **Cierre del emulador:** el script cierra siempre Azahar, identificándolo por el nombre del programa y no por el texto de la línea de comandos.
+
+## Qué se reduce o se deja fuera
+
+| Del juego | En 3DS |
+| :--- | :--- |
+| 1280x720 | 400x240, todo preescalado en el PC |
+| Personajes de Adobe Animate | Fotogramas horneados, animaciones largas a 12 fps |
+| Shaders (lluvia, oscuridad, efectos de Erect) | Sin shaders: la PICA200 no tiene shaders de fragmentos |
+| Capas animadas de los escenarios (público, tren, limusina…) | Su primer fotograma (estáticas) |
+| Cinemáticas de la semana 7 (animadas en el motor) | Fuera; las de Weekend 1 en vídeo sí |
+| Freeplay animado con el DJ, resultados animados | Versiones reducidas con texto e iconos |
+| Fuentes del juego | Fuente del sistema de la consola |
+| Mods (Polymod, scripts `.hxc`) | Fuera (no hay intérprete de Haxe) |
+
+## Siguientes pasos
+
+1. **Prueba en la New 3DS real**, con el registro de una canción y de una semana, para medir la CPU y el vídeo de verdad. Si el vídeo va justo, moverlo a un hilo en el núcleo 2 de la New 3DS, o usar el decodificador H.264 por hardware (MVD).
+2. **Capas animadas de los escenarios** con sus animaciones reducidas (el público de la semana 4 y del centro comercial, el tren, las luces), dentro del presupuesto de memoria.
+3. **Freeplay más fiel:** cápsulas y el DJ horneado a pocos fotogramas.
+4. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
+5. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.

@@ -1,7 +1,7 @@
 #pragma once
 #include "common.h"
 
-bool playEnter(int song, int diff);
+bool playEnter(int song, const char *diff);
 Scene playUpdate(float dt, u32 down, u32 held);
 void playDraw(void);
 void playExit(void);

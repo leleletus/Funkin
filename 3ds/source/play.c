@@ -42,9 +42,12 @@ typedef struct
 
 typedef struct
 {
-  int frame, x, y, z, w, h; // frame < 0: a solid rectangle of size w x h
+  int frame, x, y, z, w, h; // frame < 0 and anim < 0: a solid rectangle of size w x h
   u32 color;
   float scrollX, scrollY, scaleX, scaleY;
+  int anim, animRight;      // animated props: atlas animations (animRight: dances left/right on the beat)
+  float danceEvery, animMs;
+  bool right;
 } Prop;
 
 static Atlas hud, stageAtlas, icons;
@@ -73,7 +76,8 @@ static SongInfo *song;
 static enum { CUT_NONE, CUT_START, CUT_END } cutMode;
 static bool endCutsceneDone;
 static bool startCutscene(const char *when);
-static int songIndex, diff;
+static int songIndex;
+static char diff[16];
 
 const PlayStats *playStats(void)
 {
@@ -225,15 +229,15 @@ static void resetSong(void)
     if (chars[i].loaded) charDance(&chars[i]);
 }
 
-bool playEnter(int index, int d)
+bool playEnter(int index, const char *d)
 {
   u64 t0 = svcGetSystemTick();
   playExit();
   songIndex = index;
-  diff = d;
+  snprintf(diff, sizeof(diff), "%s", d);
   song = &songs[index];
   char path[160];
-  snprintf(path, sizeof(path), DATA "/songs/%s/%s.chart", song->id, diffName(diff));
+  snprintf(path, sizeof(path), DATA "/songs/%s/%s.chart", song->id, diff);
   if (!chartLoad(&chart, path)) return false;
   atlasLoad(&hud, DATA "/gfx", "hud");
   atlasLoad(&icons, DATA "/gfx", "icons");
@@ -255,12 +259,33 @@ bool playEnter(int index, int d)
     int z, fid, px, py;
     unsigned rgb;
     int rw, rh;
+    char names[64];
+    float dance;
     if (sscanf(line, "zoom|%f", &a) == 1) stageZoom = a;
+    else if (sscanf(line, "aprop|%63[^|]|%d|%d|%f|%f|%d|%f|%f|%f", names, &px, &py, &c, &e2, &z, &a, &b, &dance) == 9 && propCount < MAX_PROPS)
+    {
+      Prop *p = &props[propCount++];
+      memset(p, 0, sizeof(*p));
+      char *second = strchr(names, ';');
+      if (second) *second++ = 0;
+      p->frame = -1;
+      p->anim = atlasFind(&stageAtlas, names);
+      p->animRight = second ? atlasFind(&stageAtlas, second) : -1;
+      p->x = px;
+      p->y = py;
+      p->scrollX = c;
+      p->scrollY = e2;
+      p->z = z;
+      p->scaleX = a;
+      p->scaleY = b;
+      p->danceEvery = dance;
+    }
     else if (sscanf(line, "rect|%x|%d|%d|%d|%d|%f|%f|%d", &rgb, &px, &py, &rw, &rh, &c, &e2, &z) == 8 && propCount < MAX_PROPS)
     {
       Prop *p = &props[propCount++];
       memset(p, 0, sizeof(*p));
       p->frame = -1;
+      p->anim = p->animRight = -1;
       p->color = C2D_Color32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 0xFF);
       p->x = px;
       p->y = py;
@@ -273,6 +298,8 @@ bool playEnter(int index, int d)
     else if (sscanf(line, "prop|%d|%d|%d|%f|%f|%d|%f|%f", &fid, &px, &py, &c, &e2, &z, &a, &b) >= 6 && propCount < MAX_PROPS)
     {
       Prop *p = &props[propCount++];
+      memset(p, 0, sizeof(*p));
+      p->anim = p->animRight = -1;
       int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f", &a, &b);
       p->scaleX = n == 2 ? a : 1.0f;
       p->scaleY = n == 2 ? b : 1.0f;
@@ -311,7 +338,7 @@ bool playEnter(int index, int d)
   st.loadMs = (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC;
   st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes +
                   icons.textureBytes) / 1024;
-  logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diffName(diff), st.loadMs,
+  logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diff, st.loadMs,
           (unsigned long)st.textureKB, (unsigned long)linearFreeKB());
   return true;
 }
@@ -602,6 +629,14 @@ Scene playUpdate(float dt, u32 down, u32 held)
       if (every < 1) every = 1;
       if (beat % every == 0) charDance(&chars[i]);
     }
+    for (int i = 0; i < propCount; i++)
+    {
+      Prop *p = &props[i];
+      int every = (int)p->danceEvery;
+      if (p->anim < 0 || every < 1 || beat % every) continue;
+      p->right = !p->right;
+      p->animMs = 0;
+    }
   }
   while (nextEvent < chart.eventCount && chart.events[nextEvent].time <= st.songPos)
   {
@@ -670,6 +705,8 @@ Scene playUpdate(float dt, u32 down, u32 held)
   popup.age += dt;
   for (int i = 0; i < 3; i++)
     charUpdate(&chars[i], dt);
+  for (int i = 0; i < propCount; i++)
+    props[i].animMs += dt;
   float k = 1.0f - powf(0.04f, dt / 1000.0f);
   camX += (camTargetX - camX) * k;
   camY += (camTargetY - camY) * k;
@@ -845,8 +882,16 @@ void playDraw(void)
     }
     if (p == propCount) break;
     Prop *pr = &props[p];
-    float px = pr->x - camX * pr->scrollX + TOP_W / 2, py = pr->y - camY * pr->scrollY + TOP_H / 2;
-    if (pr->frame < 0)
+    // Flixel's parallax: the camera's scroll (its top-left corner) times the prop's scroll factor.
+    float px = pr->x - (camX - TOP_W / 2) * pr->scrollX, py = pr->y - (camY - TOP_H / 2) * pr->scrollY;
+    if (pr->anim >= 0)
+    {
+      AtlasAnim *an = &stageAtlas.anims[pr->right && pr->animRight >= 0 ? pr->animRight : pr->anim];
+      int f = (int)(pr->animMs * an->fps / 1000.0f);
+      f = (an->loop || pr->danceEvery <= 0) ? f % an->count : (f < an->count ? f : an->count - 1);
+      atlasDrawFrameXY(&stageAtlas, an->frames[f], px, py, depth, pr->scaleX, pr->scaleY);
+    }
+    else if (pr->frame < 0)
       C2D_DrawRectSolid(px, py, depth, pr->w, pr->h, pr->color);
     else
       atlasDrawFrameXY(&stageAtlas, pr->frame, px, py, depth, pr->scaleX, pr->scaleY);
@@ -876,7 +921,7 @@ void playDraw(void)
     for (int i = 0; i < 3; i++)
       text(items[i], 40 + (i == pauseSel ? 12 : 0), 70 + i * 34, i == pauseSel ? 1.0f : 0.8f, i == pauseSel ? white : C2D_Color32(170, 170, 170, 255), 0);
     char info[80];
-    snprintf(info, sizeof(info), "%s - %s", song->name, diffName(diff));
+    snprintf(info, sizeof(info), "%s - %s", song->name, diff);
     text(info, TOP_W - 10, 8, 0.5f, white, C2D_AlignRight);
   }
   if (st.dead)

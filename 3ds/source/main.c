@@ -87,20 +87,25 @@ static int splitFields(char *line, char **fields, int max)
 static void loadLists(void)
 {
   char line[512];
-  char *fields[7];
+  char *fields[9];
   FILE *f = fopen(DATA "/songs.txt", "r");
   while (f && songCount < MAX_SONGS && fgets(line, sizeof(line), f))
   {
     line[strcspn(line, "\r\n")] = 0;
-    if (splitFields(line, fields, 7) < 7) continue;
+    int n = splitFields(line, fields, 9);
+    if (n < 7) continue;
     SongInfo *s = &songs[songCount++];
+    memset(s, 0, sizeof(*s));
     snprintf(s->id, sizeof(s->id), "%s", fields[0]);
     snprintf(s->name, sizeof(s->name), "%s", fields[1]);
-    snprintf(s->diffs, sizeof(s->diffs), "%s", fields[2]);
     snprintf(s->player, sizeof(s->player), "%s", fields[3]);
     snprintf(s->opponent, sizeof(s->opponent), "%s", fields[4]);
     snprintf(s->gf, sizeof(s->gf), "%s", fields[5]);
     snprintf(s->stage, sizeof(s->stage), "%s", fields[6]);
+    snprintf(s->variation, sizeof(s->variation), "%s", n > 7 ? fields[7] : "default");
+    snprintf(s->base, sizeof(s->base), "%s", n > 8 ? fields[8] : fields[0]);
+    for (char *tok = strtok(fields[2], ","); tok && s->diffCount < MAX_DIFFS; tok = strtok(NULL, ","))
+      snprintf(s->diffs[s->diffCount++], sizeof(s->diffs[0]), "%s", tok);
   }
   if (f) fclose(f);
 
@@ -162,7 +167,7 @@ static void drawPlayBottom(void)
   C2D_SceneBegin(bottom);
   u32 white = C2D_Color32(255, 255, 255, 255), dim = C2D_Color32(180, 170, 210, 255);
   char line[200];
-  snprintf(line, sizeof(line), "%s  (%s)%s", songs[playSong].name, diffName(diffSel), botplay ? "  BOTPLAY" : "");
+  snprintf(line, sizeof(line), "%s  (%s)%s", songs[playSong].name, playDiff, botplay ? "  BOTPLAY" : "");
   text(line, 10, 8, 0.6f, white, 0);
   int total = s->notesHit + s->misses;
   float acc = total ? (s->counts[0] + s->counts[1] * 0.75f + s->counts[2] * 0.5f + s->counts[3] * 0.25f) * 100.0f / total : 0;
@@ -182,7 +187,7 @@ static Scene enterScene(Scene from, Scene to)
   {
     menuExit();
     menusStopMusic();
-    if (playSong >= 0 && playEnter(playSong, diffSel)) return SCENE_PLAY;
+    if (playSong >= 0 && playEnter(playSong, playDiff)) return SCENE_PLAY;
     logLine("could not start song %d", playSong);
     to = storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
   }
@@ -209,14 +214,14 @@ static void readAutotest(Scene *scene)
   }
   if (strcmp(a, "week") == 0)
   {
+    menusSkipIntro();
     autotest = AT_WEEK;
     snprintf(autotestWeek, sizeof(autotestWeek), "%s", b);
     for (int d = 0; d < 3; d++)
       if (strcmp(diffName(d), c) == 0) diffSel = d;
     return;
   }
-  for (int d = 0; d < 3; d++)
-    if (strcmp(diffName(d), b) == 0) diffSel = d;
+  snprintf(playDiff, sizeof(playDiff), "%s", b);
   autotest = AT_SONG;
   autotestSeconds = atof(c) > 0 ? atof(c) : 30;
   playSong = findSong(a);
@@ -237,21 +242,28 @@ static u32 autotestInput(Scene scene, u32 down)
     snprintf(name, sizeof(name), "tour-%02d-scene%d", tourStep, scene);
     saveScreenshot(name);
     static const u32 script[] = {
-      KEY_A,                 // title -> main menu
-      KEY_A,                 // story mode
-      KEY_DOWN, KEY_DOWN,    // next weeks (loads their art)
-      KEY_B,                 // main menu
-      KEY_DOWN, KEY_A,       // freeplay
-      KEY_A,                 // play the selected song
-      KEY_SELECT,            // skip to the results
-      KEY_A,                 // freeplay
-      KEY_B,                 // main menu
-      KEY_DOWN, KEY_A,       // options
+      KEY_A,                       // skip the intro
+      KEY_A,                       // title -> main menu
+      KEY_A,                       // story mode
+      KEY_DOWN, KEY_DOWN,          // next weeks (loads their art)
+      KEY_B,                       // main menu
+      KEY_DOWN, KEY_A,             // freeplay (Boyfriend)
+      KEY_DOWN, KEY_RIGHT, KEY_RIGHT, // Bopeebo, from normal to erect
+      KEY_A,                       // play Bopeebo Erect
+      KEY_SELECT,                  // skip to the results
+      KEY_A,                       // freeplay
+      KEY_X,                       // character select
+      KEY_RIGHT, KEY_A,            // Pico
+      KEY_A,                       // play the first Pico song
+      KEY_SELECT, KEY_A,           // results, freeplay
+      KEY_X, KEY_LEFT, KEY_A,      // back to Boyfriend
+      KEY_B,                       // main menu
+      KEY_DOWN, KEY_A,             // options
       KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_UP, // note offset +5, back to the top
-      KEY_B,                 // save, main menu
-      KEY_DOWN, KEY_A,       // credits
-      KEY_B,                 // main menu
-      KEY_B,                 // title
+      KEY_B,                       // save, main menu
+      KEY_DOWN, KEY_A,             // credits
+      KEY_B,                       // main menu
+      KEY_B,                       // title
     };
     if (tourStep < (int)(sizeof(script) / sizeof(script[0]))) return script[tourStep++];
     logLine("SUMMARY tour done");

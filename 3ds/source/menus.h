@@ -8,3 +8,4 @@ void menuDraw(Scene s);
 void menusStopMusic(void);
 u32 menuTextureKB(void);
 void storySelectWeek(int w); // autotests
+void menusSkipIntro(void);     // autotests

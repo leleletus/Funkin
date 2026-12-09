@@ -1,6 +1,7 @@
 // Cutscenes: MPEG-1 video (pl_mpeg, decoded on the CPU) converted to a GPU texture by the console's YUV-to-RGB
-// hardware (Y2R), with the soundtrack streamed as Vorbis and used as the clock. Frames the decoder cannot keep up
-// with are skipped, so the picture never drifts from the sound.
+// hardware (Y2R), with the soundtrack streamed as Vorbis and used as the clock. Decoding runs on its own thread
+// (the New 3DS's third core when there is one); frames that arrive late are dropped, so the picture never drifts
+// from the sound.
 #include "cutscene.h"
 
 #include <stdio.h>
@@ -20,20 +21,52 @@ static C2D_Image image;
 static u8 *yBuf, *uBuf, *vBuf;
 static int vw, vh;
 static bool active, haveFrame, y2rOk;
-static double nextFrameTime, frameDuration;
+static double frameDuration, readyTime;
 static u32 decodedFrames, skippedFrames;
 static float elapsed;
+static Thread decoder;
+static volatile bool decoderRun, frameReady, videoEnded;
+static volatile double clockNow;
+static double duration;
 
-static bool convertFrame(plm_frame_t *f)
+// Decoder thread: keeps one decoded frame waiting in the YUV buffers (linear memory, for the Y2R DMA).
+static void decoderMain(void *arg)
 {
-  // Planes are copied into linear memory for the Y2R DMA (the Y plane is the internal macroblock width).
-  for (int y = 0; y < vh; y++)
-    memcpy(yBuf + y * vw, f->y.data + y * f->y.width, vw);
-  for (int y = 0; y < vh / 2; y++)
+  (void)arg;
+  while (decoderRun)
   {
-    memcpy(uBuf + y * (vw / 2), f->cb.data + y * f->cb.width, vw / 2);
-    memcpy(vBuf + y * (vw / 2), f->cr.data + y * f->cr.width, vw / 2);
+    if (frameReady)
+    {
+      svcSleepThread(2000000LL);
+      continue;
+    }
+    plm_frame_t *f = plm_decode_video(plm);
+    if (!f)
+    {
+      videoEnded = true;
+      svcSleepThread(10000000LL);
+      continue;
+    }
+    if (f->time + frameDuration < clockNow)
+    {
+      skippedFrames++; // already late: do not spend time copying it
+      continue;
+    }
+    for (int y = 0; y < vh; y++)
+      memcpy(yBuf + y * vw, f->y.data + y * f->y.width, vw);
+    for (int y = 0; y < vh / 2; y++)
+    {
+      memcpy(uBuf + y * (vw / 2), f->cb.data + y * f->cb.width, vw / 2);
+      memcpy(vBuf + y * (vw / 2), f->cr.data + y * f->cr.width, vw / 2);
+    }
+    readyTime = f->time;
+    __sync_synchronize(); // the planes are written before the main thread sees the flag
+    frameReady = true;
   }
+}
+
+static bool convertFrame(void)
+{
   GSPGPU_FlushDataCache(yBuf, vw * vh);
   GSPGPU_FlushDataCache(uBuf, vw * vh / 4);
   GSPGPU_FlushDataCache(vBuf, vw * vh / 4);
@@ -67,6 +100,7 @@ bool cutsceneStart(const char *name)
     return false;
   }
   frameDuration = 1.0 / plm_get_framerate(plm);
+  duration = plm_get_duration(plm); // reads the file: only before the decoder thread starts
   if (!C3D_TexInit(&tex, TEX_W, TEX_H, GPU_RGB565))
   {
     plm_destroy(plm);
@@ -105,10 +139,18 @@ bool cutsceneStart(const char *name)
   snprintf(path, sizeof(path), DATA "/videos/%s.ogg", name);
   bool sound = audioOpen(0, path);
   if (sound) audioPlay();
-  nextFrameTime = 0;
   decodedFrames = skippedFrames = 0;
   elapsed = 0;
   haveFrame = false;
+  frameReady = videoEnded = false;
+  clockNow = 0;
+  decoderRun = true;
+  bool n3ds = false;
+  APT_CheckNew3DS(&n3ds);
+  s32 prio = 0x30;
+  svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+  decoder = threadCreate(decoderMain, NULL, 64 * 1024, prio + 1, n3ds ? 2 : -2, false);
+  if (!decoder) decoder = threadCreate(decoderMain, NULL, 64 * 1024, prio + 1, -2, false);
   active = true;
   logLine("cutscene %s: %dx%d %.2f fps sound=%d y2r=%d linearFree=%luKB", name, vw, vh, plm_get_framerate(plm), sound, y2rOk,
           (unsigned long)linearFreeKB());
@@ -119,6 +161,13 @@ void cutsceneStop(void)
 {
   if (!active) return;
   logLine("cutscene end: %lu frames shown, %lu skipped", (unsigned long)decodedFrames, (unsigned long)skippedFrames);
+  decoderRun = false;
+  if (decoder)
+  {
+    threadJoin(decoder, U64_MAX);
+    threadFree(decoder);
+    decoder = NULL;
+  }
   audioClose(0);
   if (plm) plm_destroy(plm);
   plm = NULL;
@@ -142,23 +191,19 @@ bool cutsceneUpdate(float dt, u32 down)
   }
   double clock = audioPositionMs() / 1000.0;
   if (clock <= 0) clock = elapsed / 1000.0; // no sound: the system timer drives the video
-  // Decode up to the frame that should be on screen; only the last one is converted.
-  plm_frame_t *show = NULL;
-  int guard = 0;
-  while (nextFrameTime <= clock && guard++ < 6)
+  clockNow = clock;
+  if (frameReady && readyTime <= clock + 0.005)
   {
-    plm_frame_t *f = plm_decode_video(plm);
-    if (!f) break;
-    if (show) skippedFrames++;
-    show = f;
-    nextFrameTime = f->time + frameDuration;
+    __sync_synchronize();
+    if (y2rOk && convertFrame())
+    {
+      decodedFrames++;
+      haveFrame = true;
+    }
+    __sync_synchronize();
+    frameReady = false;
   }
-  if (show && y2rOk && convertFrame(show))
-  {
-    decodedFrames++;
-    haveFrame = true;
-  }
-  if (plm_has_ended(plm) && (audioFinished() || clock > plm_get_duration(plm) + 0.5))
+  if (videoEnded && !frameReady && (audioFinished() || clock > duration + 0.5))
   {
     cutsceneStop();
     return false;

@@ -7,7 +7,7 @@ Converts the official game files (the assets submodule) into what the 3DS build 
   python3 3ds/tools/convert_assets.py --out <folder>      # default: 3ds/build-data/funkin3ds
 
 Output (copy the folder to sdmc:/3ds/funkin3ds/):
-  songs.txt                  one line per song: id|name|difficulties|player|opponent|girlfriend|stage
+  songs.txt                  one line per song version: id|name|difficulties|player|opponent|girlfriend|stage|variation|song
   songs/<id>/<diff>.chart    notes, tempo changes and camera events (binary, see source/chart.c)
   songs/<id>/music.ogg       instrumental mixed with the opponent's vocals (Vorbis, 32 kHz)
   songs/<id>/voices.ogg      the player's vocals, muted on a miss like in the game
@@ -187,6 +187,14 @@ def _pot(n):
     return p
 
 
+def up_to_date(dst, *sources):
+    """True when `dst` exists and is newer than every source (audio and video are only re-encoded when needed)."""
+    if not os.path.exists(dst):
+        return False
+    t = os.path.getmtime(dst)
+    return all(os.path.getmtime(src) <= t for src in sources if src and os.path.exists(src))
+
+
 def downscale(img, factor, pixel=False):
     w, h = max(1, round(img.width * factor)), max(1, round(img.height * factor))
     return img.resize((w, h), Image.NEAREST if pixel else Image.LANCZOS)
@@ -309,6 +317,59 @@ def bake_character(char_id, zoom, out_dir):
 # ------------------------------------------------------------------ stages
 
 
+ANIM_PROP_MAX_FRAMES = 12
+ANIM_PROP_MAX_PIXELS = 600_000  # a prop whose frames need more texture than this stays static
+
+
+def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel):
+    """Bakes a stage prop's animation(s): danceLeft/danceRight when it dances on the beat, else its starting one.
+    At most 12 frames at 12 fps; returns False if a frame does not fit a texture page."""
+    anims = {a['name']: a for a in prop['animations']}
+    if 'danceLeft' in anims and 'danceRight' in anims:
+        names = ['danceLeft', 'danceRight']
+    else:
+        start = prop.get('startingAnimation') or prop['animations'][0]['name']
+        names = [start if start in anims else prop['animations'][0]['name']]
+    baked_anims = []
+    for name in names:
+        an = anims[name]
+        frames = sp.prefix(an.get('prefix') or '') if an.get('prefix') else list(sp.frames)
+        if an.get('frameIndices'):
+            frames = [frames[i] for i in an['frameIndices'] if i < len(frames)]
+        if not frames:
+            return False
+        fps = int(an.get('frameRate', 24))
+        if len(frames) > 8 and fps >= 24:
+            frames, fps = frames[::2], fps // 2
+        if len(frames) > ANIM_PROP_MAX_FRAMES:
+            step = len(frames) / ANIM_PROP_MAX_FRAMES
+            fps = max(1, round(fps / step))
+            frames = [frames[int(i * step)] for i in range(ANIM_PROP_MAX_FRAMES)]
+        out = []
+        for _, img, ox, oy in frames:
+            small = img.resize((max(1, round(img.width * baked[0])), max(1, round(img.height * baked[1]))),
+                               Image.NEAREST if pixel else Image.LANCZOS)
+            if small.width + 2 > PAGE_MAX or small.height + 2 > PAGE_MAX:
+                return False
+            out.append((small, round(ox * baked[0]), round(oy * baked[1])))
+        baked_anims.append((name, out, fps, bool(an.get('looped', False))))
+    pixels = sum(img.width * img.height for _, out, _, _ in baked_anims for img, _, _ in out)
+    if pixels > ANIM_PROP_MAX_PIXELS:
+        return False
+    names_out = []
+    for name, out, fps, looped in baked_anims:
+        ids = [atl.add_frame(img, left, top) for img, left, top in out]
+        anim_name = f'p{key}-{name}'
+        atl.add_anim(anim_name, ids, fps, looped)
+        names_out.append(anim_name)
+    dance = float(prop.get('danceEvery') or 0)
+    scroll = prop.get('scroll', [1, 1])
+    lines.append(f"aprop|{';'.join(names_out)}|{round(pos[0] * s)}|{round(pos[1] * s)}|{scroll[0]}|{scroll[1]}|{prop.get('zIndex', 0)}"
+                 f"|{full[0] / baked[0]:.4f}|{full[1] / baked[1]:.4f}|{dance}")
+    return True
+
+
+
 def bake_stage(stage_id, out_dir):
     data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'stages', stage_id + '.json'), encoding='utf-8'))
     zoom = float(data.get('cameraZoom', 1.0))
@@ -348,16 +409,21 @@ def bake_stage(stage_id, out_dir):
                 print(f'[convert] stage {stage_id}: {ref} not found, skipped')
                 continue
             img = Image.open(png).convert('RGBA')
-            if prop.get('animations') or prop.get('animType') in ('sparrow', 'packer'):
-                # Animated props keep their first frame (Sparrow .xml or packer .txt sheet).
-                xml, txt = asset_path(ref, '.xml', libs), asset_path(ref, '.txt', libs)
-                sp = Sparrow(png, xml) if xml else Packer(png, txt) if txt else None
-                if sp and sp.frames:
-                    first = prop['animations'][0].get('prefix', '') if prop.get('animations') else ''
-                    frames = sp.prefix(first) or sp.frames
-                    img = frames[0][1]
             fx, fy = s * sc[0], s * sc[1]
             bx, by = min(fx, 1.0), min(fy, 1.0)  # never enlarge in the file: the GPU scales by (fx / bx, fy / by)
+            sp = None
+            if prop.get('animations') or prop.get('animType') in ('sparrow', 'packer'):
+                xml, txt = asset_path(ref, '.xml', libs), asset_path(ref, '.txt', libs)
+                sp = Sparrow(png, xml) if xml else Packer(png, txt) if txt else None
+            if sp and sp.frames and prop.get('animations'):
+                if bake_animated_prop(atl, lines, len(lines), prop, sp, pos, s, (fx, fy), (bx, by), pixel):
+                    continue
+                # Too big to animate: its first frame, static.
+                first = prop['animations'][0].get('prefix') or ''
+                frames = sp.prefix(first) or sp.frames
+                img = frames[0][1]
+            elif sp and sp.frames:
+                img = sp.frames[0][1]
             img = img.resize((max(1, round(img.width * bx)), max(1, round(img.height * by))), Image.NEAREST if pixel else Image.LANCZOS)
             draw = (fx / bx, fy / by)
         if img is None:
@@ -462,6 +528,7 @@ def bake_title(gfx):
     gf = Sparrow(os.path.join(img, 'gfDanceTitle.png'), os.path.join(img, 'gfDanceTitle.xml'))
     _sparrow_anim(atl, gf, 'danceLeft', 'gfDance', s * 0.85, indices=[30] + list(range(0, 15)))
     _sparrow_anim(atl, gf, 'danceRight', 'gfDance', s * 0.85, indices=list(range(15, 30)))
+    _image_anim(atl, 'ngLogo', os.path.join(img, 'newgrounds_logo.png'), s * 0.55)
     text = AnimateAtlas(os.path.join(img, 'title-screen-text'))
     for name, label in (('pressIdle', 'Idle'), ('pressConfirm', 'Confirm')):
         refs = text.label_frames(label)[::3]  # the "press" text pulses slowly; 8 fps is enough
@@ -488,6 +555,16 @@ def bake_mainmenu(gfx):
         sp = Sparrow(os.path.join(img, 'mainmenu', item + '.png'), os.path.join(img, 'mainmenu', item + '.xml'))
         _sparrow_anim(atl, sp, item + 'Idle', item + ' idle', SCREEN_SCALE * 0.8, origin='center', loop=True)
         _sparrow_anim(atl, sp, item + 'Selected', item + ' selected', SCREEN_SCALE * 0.8, origin='center', loop=True)
+    atl.write(gfx)
+
+
+def bake_charselect(gfx):
+    img = os.path.join(ASSETS, 'preload', 'images', 'charSelect')
+    atl = AtlasBuilder('charselect', fmt=ART_FORMAT)
+    for name in ('bfChill', 'picoChill'):
+        p = os.path.join(img, name + '.png')
+        if os.path.exists(p):
+            _image_anim(atl, name, p, 0.55)
     atl.write(gfx)
 
 
@@ -594,9 +671,17 @@ def bake_sounds(out):
         total += len(pcm)
     music = os.path.join(out, 'music')
     os.makedirs(music, exist_ok=True)
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', os.path.join(ASSETS, 'preload', 'music', 'freakyMenu', 'freakyMenu.ogg'),
-                    '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2', os.path.join(music, 'freakyMenu.ogg')], check=True)
+    menu_src = os.path.join(ASSETS, 'preload', 'music', 'freakyMenu', 'freakyMenu.ogg')
+    if not up_to_date(os.path.join(music, 'freakyMenu.ogg'), menu_src):
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', menu_src, '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2',
+                        os.path.join(music, 'freakyMenu.ogg')], check=True)
     print(f'[convert] sounds: {len(SOUNDS)} effects, {total // 1024} KB of PCM; menu music')
+
+
+def copy_intro_text(out):
+    src = os.path.join(ASSETS, 'preload', 'data', 'introText.txt')
+    if os.path.exists(src):
+        shutil.copy(src, os.path.join(out, 'introText.txt'))
 
 
 def bake_credits(out):
@@ -627,6 +712,9 @@ def bake_videos(out, songs):
             continue
         os.makedirs(dst, exist_ok=True)
         w, h = VIDEO_SIZE
+        if up_to_date(os.path.join(dst, video + '.mpg'), src) and up_to_date(os.path.join(dst, video + '.ogg'), src):
+            lines.append(f'{song}|{video}|{when}')
+            continue
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-an', '-vf', f'scale={w}:{h}:flags=lanczos,fps=24',
                         '-c:v', 'mpeg1video', '-b:v', '900k', '-maxrate', '1400k', '-bufsize', '1000k', '-g', '24', '-f', 'mpeg',
                         os.path.join(dst, video + '.mpg')], check=True)
@@ -642,17 +730,25 @@ def bake_videos(out, songs):
 # ------------------------------------------------------------------ songs
 
 
-def convert_song(song_id, out_dir, chars, stages):
+def convert_song(song_id, out_dir, chars, stages, variation=None):
+    """One song variation (None: the default one) -> songs/<id>[-<variation>]/: charts per difficulty + audio."""
     sdir = os.path.join(ASSETS, 'preload', 'data', 'songs', song_id)
-    meta = json.load(open(os.path.join(sdir, f'{song_id}-metadata.json'), encoding='utf-8'))
-    chart = json.load(open(os.path.join(sdir, f'{song_id}-chart.json'), encoding='utf-8'))
+    suffix = f'-{variation}' if variation else ''
+    meta_path = os.path.join(sdir, f'{song_id}-metadata{suffix}.json')
+    chart_path = os.path.join(sdir, f'{song_id}-chart{suffix}.json')
+    if not (os.path.exists(meta_path) and os.path.exists(chart_path)):
+        return None
+    meta = json.load(open(meta_path, encoding='utf-8'))
+    chart = json.load(open(chart_path, encoding='utf-8'))
     play = meta['playData']
     ch = play['characters']
     stage = play.get('stage', 'mainStage')
-    dst = os.path.join(out_dir, 'songs', song_id)
+    entry = song_id + suffix
+    dst = os.path.join(out_dir, 'songs', entry)
     os.makedirs(dst, exist_ok=True)
     tc = meta.get('timeChanges') or [{'t': 0, 'bpm': 100}]
-    diffs = [d for d in DIFFS if d in chart['notes']]
+    order = ['easy', 'normal', 'hard', 'erect', 'nightmare']
+    diffs = [d for d in order if d in chart['notes']] + [d for d in chart['notes'] if d not in order]
     for d in diffs:
         notes = sorted(chart['notes'][d], key=lambda n: (n['t'], n['d']))
         events = [e for e in chart.get('events', []) if e.get('e') == 'FocusCamera']
@@ -670,49 +766,69 @@ def convert_song(song_id, out_dir, chars, stages):
         with open(os.path.join(dst, f'{d}.chart'), 'wb') as f:
             f.write(blob)
     audio = os.path.join(ASSETS, 'songs', song_id)
-    inst = os.path.join(audio, 'Inst.ogg')
-    opp = [os.path.join(audio, f'Voices-{c}.ogg') for c in play['characters'].get('opponentVocals', [ch['opponent']])]
-    ply = [os.path.join(audio, f'Voices-{c}.ogg') for c in play['characters'].get('playerVocals', [ch['player']])]
-    opp = [p for p in opp if os.path.exists(p)]
-    ply = [p for p in ply if os.path.exists(p)]
-    if not ply and os.path.exists(os.path.join(audio, 'Voices.ogg')):
-        ply = [os.path.join(audio, 'Voices.ogg')]
+    inst = os.path.join(audio, f'Inst{suffix}.ogg')
+    if not os.path.exists(inst):
+        inst = os.path.join(audio, 'Inst.ogg')
+    vocals = lambda names: [p for p in (os.path.join(audio, f'Voices-{c}{suffix}.ogg') for c in names) if os.path.exists(p)]
+    opp = vocals(ch.get('opponentVocals', [ch['opponent']]))
+    ply = vocals(ch.get('playerVocals', [ch['player']]))
+    if not ply and os.path.exists(os.path.join(audio, f'Voices{suffix}.ogg')):
+        ply = [os.path.join(audio, f'Voices{suffix}.ogg')]
     enc = ['-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2']
     music = [inst] + opp
     mix = ['-filter_complex', f'amix=inputs={len(music)}:normalize=0'] if len(music) > 1 else []
-    subprocess.run(['ffmpeg', '-v', 'error', '-y'] + sum((['-i', p] for p in music), []) + mix + enc
-                   + [os.path.join(dst, 'music.ogg')], check=True)
-    if ply:
+    if not up_to_date(os.path.join(dst, 'music.ogg'), *music):
+        subprocess.run(['ffmpeg', '-v', 'error', '-y'] + sum((['-i', p] for p in music), []) + mix + enc
+                       + [os.path.join(dst, 'music.ogg')], check=True)
+    if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0]):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
     stages.add(stage)
     size = sum(os.path.getsize(os.path.join(dst, f)) for f in os.listdir(dst))
-    print(f'[convert] song {song_id}: {", ".join(diffs)}, {size // 1024} KB')
-    return '|'.join([song_id, meta.get('songName', song_id), ','.join(diffs), ch['player'], ch['opponent'],
-                     ch.get('girlfriend', 'gf'), stage])
+    print(f'[convert] song {entry}: {", ".join(diffs)}, {size // 1024} KB')
+    return '|'.join([entry, meta.get('songName', song_id), ','.join(diffs), ch['player'], ch['opponent'],
+                     ch.get('girlfriend', 'gf'), stage, variation or 'default', song_id])
+
+
+def song_variations(song_id):
+    path = os.path.join(ASSETS, 'preload', 'data', 'songs', song_id, f'{song_id}-metadata.json')
+    if not os.path.exists(path):
+        return []
+    return json.load(open(path, encoding='utf-8'))['playData'].get('songVariations', [])
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--songs', default=','.join(DEFAULT_SONGS))
     ap.add_argument('--out', default=os.path.join(ROOT, '3ds', 'build-data', 'funkin3ds'))
+    ap.add_argument('--no-variations', action='store_true', help='skip the erect and pico versions of the songs')
+    ap.add_argument('--clean', action='store_true', help='delete the output folder first (re-encodes all audio and video)')
     args = ap.parse_args()
     if not os.path.exists(TEX3DS):
         sys.exit(f'[convert] tex3ds not found at {TEX3DS} (install 3ds-dev)')
     out = args.out
-    if os.path.isdir(out):
+    # Graphics and lists are always rebuilt; converted audio and video are kept when they are newer than the
+    # official files (--clean starts from nothing).
+    if args.clean and os.path.isdir(out):
         shutil.rmtree(out)
     gfx = os.path.join(out, 'gfx')
+    if os.path.isdir(gfx):
+        shutil.rmtree(gfx)
     os.makedirs(gfx)
     chars, stages, lines = set(), set(), []
     week_songs = bake_story(gfx, out)
     wanted = [x for x in args.songs.split(',') if x] if args.songs != 'weeks' else week_songs
     for song in wanted:
-        lines.append(convert_song(song, out, chars, stages))
+        for variation in [None] + ([] if args.no_variations else song_variations(song)):
+            line = convert_song(song, out, chars, stages, variation)
+            if line:
+                lines.append(line)
     bake_title(gfx)
     bake_mainmenu(gfx)
+    bake_charselect(gfx)
     bake_sounds(out)
     bake_credits(out)
+    copy_intro_text(out)
     bake_videos(out, wanted)
     for st in sorted(stages):
         bake_stage(st, gfx)

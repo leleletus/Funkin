@@ -10,7 +10,7 @@
 #define TOP_H 240
 #define BOT_W 320
 #define BOT_H 240
-#define MAX_SONGS 64
+#define MAX_SONGS 96
 #define MAX_WEEKS 16
 #define MAX_WEEK_SONGS 8
 
@@ -22,14 +22,19 @@ typedef enum
   SCENE_FREEPLAY,
   SCENE_CREDITS,
   SCENE_OPTIONS,
+  SCENE_CHARSELECT,
   SCENE_PLAY,
   SCENE_RESULTS,
   SCENE_QUIT,
 } Scene;
 
+#define MAX_DIFFS 6
 typedef struct
 {
-  char id[32], name[48], diffs[48], player[24], opponent[24], gf[24], stage[32];
+  char id[40], name[48], player[24], opponent[24], gf[24], stage[32];
+  char variation[16], base[32]; // "default", "erect", "pico"...; base: the song's id without the variation
+  int diffCount;
+  char diffs[MAX_DIFFS][12];
 } SongInfo;
 
 typedef struct
@@ -54,7 +59,8 @@ extern SongInfo songs[MAX_SONGS];
 extern int songCount;
 extern WeekInfo weeks[MAX_WEEKS];
 extern int weekCount;
-extern int diffSel;
+extern int diffSel;          // story mode: easy, normal, hard
+extern char playDiff[16];    // difficulty of the song being played
 extern Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4];
 extern bool botplay;
 
@@ -66,8 +72,8 @@ u32 linearFreeKB(void);
 void logLine(const char *fmt, ...);
 
 // Best scores, kept in sdmc:/3ds/funkin3ds/scores.txt.
-int scoreGet(const char *id, int diff);
-void scoreSubmit(const char *id, int diff, int score);
+int scoreGet(const char *id, const char *diff);
+void scoreSubmit(const char *id, const char *diff, int score);
 
 // A sprite animation from an atlas.
 typedef struct
@@ -94,7 +100,9 @@ typedef struct
 {
   bool downscroll, ghostTapping;
   int noteOffset; // ms, positive = notes later
+  int character;  // freeplay character: 0 Boyfriend, 1 Pico
 } Settings;
 extern Settings settings;
 void settingsLoad(void);
 void settingsSave(void);
+bool songIsPico(const SongInfo *s);
