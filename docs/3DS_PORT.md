@@ -91,7 +91,7 @@ Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3d
 | :--- | :--- | :--- |
 | `songs/<canción>[-variante]/<dificultad>.chart` | `<canción>-chart[-variante].json` | Binario: notas, tempo, velocidad, eventos de cámara |
 | `songs/.../music.ogg`, `voices.ogg` | `Inst`, `Voices-<personaje>` | Instrumental + voz rival mezclados; voz del jugador aparte (se silencia al fallar); Vorbis 32 kHz |
-| `gfx/char-<id>` | `data/characters/<id>.json` + Animate, Sparrow o packer | Horneado a fotogramas (`animate_atlas.py`), escala 400/1280, animaciones largas a 12 fps, fotogramas repetidos eliminados, ETC1A4 |
+| `gfx/char-<id>` | `data/characters/<id>.json` + Animate, Sparrow o packer | Horneado a fotogramas (`animate_atlas.py`), escala 400/1280, animaciones largas a 12 fps, fotogramas repetidos eliminados, ETC1A4. Los altavoces de GF (símbolo `speakers`) se hornean aparte en tres capas: lo de detrás (su pelo, animación `~~<nombre>`), los altavoces (`~<nombre>`, se repiten y quedan una sola vez) y ella; solo si la composición da la misma imagen. GF pasa de 2,6 a 1,0 MB, gf-christmas de 1,4 a 0,66, gf-dark de 1,25 a 0,56, pico-speaker de 1,1 a 0,59 |
 | `gfx/stage-<id>` | `data/stages/<id>.json` | Capas con posición, escala, parallax y orden; colores sólidos; primer fotograma de las capas animadas; trozos de 1024 px; ETC1A4 |
 | `gfx/title`, `mainmenu`, `week-<id>`, `storyui`, `charselect`, `icons`, `hud` | Imágenes de cada pantalla, `data/levels/*.json` | Un atlas por pantalla |
 | `videos/*.mpg` + `.ogg` | `videos/videos/*.mp4` y `*.mkv` (semana 7 y Weekend 1) | MPEG-1 512x288 24 fps (1,3-10 MB por cinemática) |
@@ -164,7 +164,6 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 ## Siguientes pasos
 
 1. **Prueba en la New 3DS real**, con el registro de una canción, una semana y una cinemática, para medir la CPU y el vídeo de verdad.
-2. **Memoria de GF:** cada fotograma suyo incluye los altavoces (2,6 MB con sus reacciones); hornear los altavoces aparte lo reduciría a la mitad.
-3. **Freeplay más fiel:** los álbumes y los rangos de cada canción.
-4. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
-5. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.
+2. **Freeplay más fiel:** los álbumes y los rangos de cada canción.
+3. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
+4. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.

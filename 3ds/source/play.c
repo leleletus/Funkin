@@ -36,6 +36,9 @@ typedef struct
   bool loaded;
   float x, y, camOffX, camOffY;
   int z, anim, frame, idleHeight;
+  // "~<anim>" and "~~<anim>": Girlfriend's speakers and what is behind them (her hair), baked apart and drawn
+  // under the current animation; -1 when it has none.
+  int under, back;
   float animMs, singUntil;
   bool danceRight, singing;
   int idle, danceL, danceR, sing[4], miss[4];
@@ -129,6 +132,10 @@ static void charPlay(Character *c, int anim)
   if (anim < 0) return;
   c->anim = anim;
   c->animMs = 0;
+  char name[32];
+  snprintf(name, sizeof(name), "~~%s", c->atlas.anims[anim].name);
+  c->back = atlasFind(&c->atlas, name);
+  c->under = atlasFind(&c->atlas, name + 1);
 }
 
 static bool charLoad(Character *c, const char *id)
@@ -151,7 +158,19 @@ static bool charLoad(Character *c, const char *id)
   int first = c->idle >= 0 ? c->idle : c->danceL;
   c->anim = -1;
   charPlay(c, first);
-  if (first >= 0) c->idleHeight = c->atlas.frames[c->atlas.anims[first].frames[0]].sub.height;
+  if (first >= 0)
+  {
+    // The height of the idle pose, speakers included when they are baked apart.
+    const AtlasFrame *f = &c->atlas.frames[c->atlas.anims[first].frames[0]];
+    int top = f->top, bottom = f->top + f->sub.height;
+    if (c->under >= 0)
+    {
+      const AtlasFrame *u = &c->atlas.frames[c->atlas.anims[c->under].frames[0]];
+      if (u->top < top) top = u->top;
+      if (u->top + u->sub.height > bottom) bottom = u->top + u->sub.height;
+    }
+    c->idleHeight = bottom - top;
+  }
   return true;
 }
 
@@ -214,6 +233,13 @@ static void charDraw(Character *c, float depth)
   float k = stageZoom * c->atlas.drawScale;
   float x = c->x - camX + TOP_W / 2 - (c->atlas.originX + an->offX) * k;
   float y = c->y - camY + TOP_H / 2 - (c->atlas.originY + an->offY) * k;
+  for (int i = 0; i < 2; i++)
+  {
+    int layer = i == 0 ? c->back : c->under;
+    if (layer < 0) continue;
+    const AtlasAnim *u = &c->atlas.anims[layer];
+    atlasDrawFrameScaled(&c->atlas, u->frames[c->frame < u->count ? c->frame : u->count - 1], x, y, depth, 1.0f, k);
+  }
   atlasDrawFrameScaled(&c->atlas, an->frames[c->frame], x, y, depth, 1.0f, k);
 }
 

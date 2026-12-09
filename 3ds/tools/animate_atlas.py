@@ -72,7 +72,9 @@ class AnimateAtlas:
             return [(prefix, i) for i in range(self._length(self.symbols[prefix]))]
         return []
 
-    def _draw(self, timeline, frame, matrix, out):
+    def _draw(self, timeline, frame, matrix, out, mark=None, inside=False):
+        """Collects (sprite, matrix, inside) of a frame in drawing order; inside: drawn by a symbol named in `mark`
+        (or by what it contains)."""
         for layer in reversed(timeline['L']):  # the first layer is drawn on top
             for fr in layer['FR']:
                 if fr['I'] <= frame < fr['I'] + fr['DU']:
@@ -80,7 +82,7 @@ class AnimateAtlas:
                     for el in fr['E']:
                         if 'ASI' in el:
                             asi = el['ASI']
-                            out.append((asi['N'], _mul(matrix, _matrix(asi.get('MX', asi.get('M3D', IDENTITY))))))
+                            out.append((asi['N'], _mul(matrix, _matrix(asi.get('MX', asi.get('M3D', IDENTITY)))), inside))
                         elif 'SI' in el:
                             si = el['SI']
                             sym = self.symbols.get(si['SN'])
@@ -97,14 +99,23 @@ class AnimateAtlas:
                                 sub = min(first + local, n - 1)
                             else:
                                 sub = (first + local) % n
-                            self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), out)
+                            self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', si.get('M3D', IDENTITY)))), out, mark,
+                                       inside or bool(mark and si['SN'] in mark))
                     break
 
-    def render(self, ref, scale):
-        """One frame as (RGBA image, left, top) in animation space scaled by `scale`; None if empty."""
+    def render(self, ref, scale, mark=None, part=None):
+        """One frame as (RGBA image, left, top) in animation space scaled by `scale`; None if empty. With `mark` (a
+        set of symbol names) and `part`, only a slice of the drawing: 'back' (what is drawn before the marked
+        symbols), 'mark' (them) or 'front' (what comes after). Girlfriend's speakers are baked apart this way."""
         timeline = self.main if ref[0] == 'main' else self.symbols[ref[0]]
         parts = []
-        self._draw(timeline, ref[1], (scale, 0.0, 0.0, scale, 0.0, 0.0), parts)
+        self._draw(timeline, ref[1], (scale, 0.0, 0.0, scale, 0.0, 0.0), parts, mark)
+        if part:
+            flags = [p[2] for p in parts]
+            first = flags.index(True) if True in flags else len(parts)
+            last = len(flags) - flags[::-1].index(True) if True in flags else len(parts)
+            parts = {'back': parts[:first], 'mark': parts[first:last], 'front': parts[last:]}[part]
+        parts = [(name, m) for name, m, _ in parts]
         if not parts:
             return None
         boxes = []
@@ -140,7 +151,7 @@ class AnimateAtlas:
         for f in range(self._length(self.main)):
             parts = []
             self._draw(self.main, f, IDENTITY, parts)
-            for name, (a, b, c, d, tx, ty) in parts:
+            for name, (a, b, c, d, tx, ty), _ in parts:
                 w, h = self.sprites[name].size
                 xs = [tx, a * w + tx, c * h + tx, a * w + c * h + tx]
                 ys = [ty, b * w + ty, d * h + ty, b * w + d * h + ty]

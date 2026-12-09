@@ -20,6 +20,7 @@ and Adobe Animate characters are baked into plain frames (animate_atlas.py).
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -28,7 +29,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from animate_atlas import AnimateAtlas  # noqa: E402
@@ -241,6 +242,60 @@ class Packer(Sparrow):
 # ------------------------------------------------------------------ characters
 
 
+SPEAKERS = 'speakers'  # the symbol of Girlfriend's speakers in her Animate atlases (gf, gfCar, gf-christmas, ...)
+
+
+def split_speakers(atlas, ref, scale, full):
+    """The parts of a frame drawn in order: [back, speakers, front], each (image, left, top) or None (Girlfriend's
+    hair goes behind her speakers, the rest of her in front). None when drawing the parts in that order would not
+    give the same picture."""
+    parts = [atlas.render(ref, scale, {SPEAKERS}, part) for part in ('back', 'mark', 'front')]
+    if not parts[1]:
+        return None
+    img, left, top = full
+    canvas = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    for p in parts:
+        if p:
+            canvas.alpha_composite(p[0], (p[1] - left, p[2] - top))
+    diff = ImageChops.difference(canvas, img).getextrema()
+    if max(hi for _, hi in diff) > 8:
+        return None
+    return [even(*p) if p else None for p in parts]
+
+
+EMPTY = Image.new('RGBA', (1, 1), (0, 0, 0, 0))
+
+
+def merge_layers(layers):
+    """Draws (image, left, top) layers (None skipped) in order onto one image: (image, left, top)."""
+    layers = [l for l in layers if l]
+    x0 = min(math.floor(l) for _, l, _ in layers)
+    y0 = min(math.floor(t) for _, _, t in layers)
+    x1 = max(math.ceil(l + im.width) for im, l, _ in layers)
+    y1 = max(math.ceil(t + im.height) for im, _, t in layers)
+    canvas = Image.new('RGBA', (x1 - x0, y1 - y0), (0, 0, 0, 0))
+    for im, l, t in layers:
+        canvas.alpha_composite(im, (round(l - x0), round(t - y0)))
+    return canvas, x0, y0
+
+
+def even(img, left, top):
+    """Pads a supersampled part to even coordinates, so both parts land on the same pixels once halved."""
+    px, py = left % 2, top % 2
+    if px or py:
+        pad = Image.new('RGBA', (img.width + px, img.height + py), (0, 0, 0, 0))
+        pad.paste(img, (px, py))
+        img, left, top = pad, left - px, top - py
+    return img, left, top
+
+
+def add_flipped(atl, img, left, top, flip):
+    if flip:
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+        left = -(left + img.width)
+    return atl.add_frame(img, round(left), round(top))
+
+
 def bake_character(char_id, zoom, out_dir):
     path = os.path.join(ASSETS, 'preload', 'data', 'characters', char_id + '.json')
     data = json.load(open(path, encoding='utf-8'))
@@ -256,7 +311,9 @@ def bake_character(char_id, zoom, out_dir):
     main_ref = data.get('assetPath', '')
     sources = {}
 
-    def frames_for(anim):
+    def frames_for(anim, split=False):
+        """[(image, left, top, under)]: under is None, or (back, speakers) when the speakers are baked apart; each
+        (image, left, top), back None when nothing is drawn behind them."""
         ref = anim.get('assetPath') or main_ref
         if render in ('animateatlas', 'multianimateatlas'):
             folder = asset_path(ref, '')
@@ -269,9 +326,15 @@ def bake_character(char_id, zoom, out_dir):
             out = []
             for r in refs:
                 got = atlas.render(r, scale * 2)  # supersampled, then halved for smooth edges
-                if got:
-                    img, left, top = got
-                    out.append((downscale(img, 0.5), left / 2, top / 2))
+                if not got:
+                    continue
+                img, left, top = got
+                layers = split_speakers(atlas, r, scale * 2, got) if split and SPEAKERS in atlas.symbols else None
+                if layers and layers[2]:
+                    half = [(downscale(p[0], 0.5), p[1] / 2, p[2] / 2) if p else None for p in layers]
+                    out.append(half[2] + ((half[0], half[1]),))
+                else:
+                    out.append((downscale(img, 0.5), left / 2, top / 2, None))
             return out
         png = asset_path(ref, '.png')
         xml = asset_path(ref, '.txt' if render == 'packer' else '.xml')
@@ -283,7 +346,7 @@ def bake_character(char_id, zoom, out_dir):
         fr = sp.prefix(anim['prefix'])
         if anim.get('frameIndices'):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
-        return [(downscale(img, scale, pixel), fx * scale, fy * scale) for _, img, fx, fy in fr]
+        return [(downscale(img, scale, pixel), fx * scale, fy * scale, None) for _, img, fx, fy in fr]
 
     wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall|shoot[1-4]|combo\d+|drop\d+)$')
     origin = None
@@ -295,7 +358,7 @@ def bake_character(char_id, zoom, out_dir):
     for anim in data['animations']:
         if not wanted.match(anim['name']) or latest[anim['name']] is not anim:
             continue
-        frames = frames_for(anim)
+        frames = frames_for(anim, split=True)
         if not frames:
             continue
         fps = int(anim.get('frameRate', 24))
@@ -306,18 +369,32 @@ def bake_character(char_id, zoom, out_dir):
             step = len(frames) / 8
             fps = max(1, round(fps / step))
             frames = [frames[int(i * step)] for i in range(8)]
-        ids = []
-        for img, left, top in frames:
-            if flip:
-                img = img.transpose(Image.FLIP_LEFT_RIGHT)
-                left = -(left + img.width)
-            ids.append(atl.add_frame(img, round(left), round(top)))
+        # Speakers baked apart (Girlfriend's): "~<name>" holds the speakers drawn under each frame of <name> and
+        # "~~<name>" what goes behind them (her hair). The speakers repeat across her animations, so they are stored
+        # once instead of inside every frame of hers. All or none of an animation's frames are split.
+        split = all(f[3] for f in frames)
+        ids, spk_ids, back_ids = [], [], []
+        for img, left, top, under in frames:
+            if under and not split:
+                img, left, top = merge_layers([under[0], under[1], (img, left, top)])
+            ids.append(add_flipped(atl, img, left, top, flip))
+            if split:
+                spk_ids.append(add_flipped(atl, *under[1], flip))
+                back_ids.append(add_flipped(atl, *under[0], flip) if under[0] else atl.add_frame(EMPTY))
         off = anim.get('offsets') or [0, 0]
-        atl.add_anim(anim['name'], ids, fps, bool(anim.get('looped', False)),
-                     (off[0] * scale, off[1] * scale))
+        loop = bool(anim.get('looped', False))
+        atl.add_anim(anim['name'], ids, fps, loop, (off[0] * scale, off[1] * scale))
+        if split:
+            atl.add_anim('~' + anim['name'], spk_ids, fps, loop, (off[0] * scale, off[1] * scale))
+            if any(f[3][0] for f in frames):
+                atl.add_anim('~~' + anim['name'], back_ids, fps, loop, (off[0] * scale, off[1] * scale))
         if origin is None and anim['name'] in ('idle', 'danceLeft'):
-            img, left, top = atl.frames[ids[0]]
-            origin = (left + img.width / 2, top + img.height)
+            boxes = [atl.frames[ids[0]]] + ([atl.frames[spk_ids[0]]] if split else []) + \
+                    ([atl.frames[back_ids[0]]] if split and frames[0][3][0] else [])
+            x0 = min(l for _, l, _ in boxes)
+            x1 = max(l + im.width for im, l, _ in boxes)
+            y1 = max(t + im.height for im, _, t in boxes)
+            origin = ((x0 + x1) / 2, y1)
     if origin is None:
         print(f'[convert] WARNING {char_id}: no idle animation could be baked, character skipped')
         return False
@@ -332,12 +409,7 @@ def bake_character(char_id, zoom, out_dir):
         fps = int(anim.get('frameRate', 24))
         if len(frames) > 8 and fps >= 24:
             frames, fps = frames[::2], fps // 2
-        ids = []
-        for img, left, top in frames[:40]:
-            if flip:
-                img = img.transpose(Image.FLIP_LEFT_RIGHT)
-                left = -(left + img.width)
-            ids.append(death.add_frame(img, round(left), round(top)))
+        ids = [add_flipped(death, img, left, top, flip) for img, left, top, _ in frames[:40]]
         off = anim.get('offsets') or [0, 0]
         death.add_anim(anim['name'], ids, fps, anim['name'] == 'deathLoop', (off[0] * scale, off[1] * scale))
     goff = data.get('offsets') or [0, 0]
