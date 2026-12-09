@@ -1,0 +1,132 @@
+"""
+Renders frames of an Adobe Animate texture atlas (Animation.json + spritemap1.json/.png, the "BTA" export the
+game's characters use) into plain images, so the 3DS only has to draw one textured quad per frame.
+
+Supported: nested symbol instances (SI) and atlas sprites (ASI) with 2D matrices, graphic loop modes (loop, play
+once, single frame) and frame labels on the main timeline. Colour effects and filters are not used by the base
+game's characters and are ignored.
+"""
+import json
+import os
+
+from PIL import Image
+
+
+def _matrix(mx):
+    """Animate matrix [a, b, c, d, tx, ty] (or a 4x4 M3D list) as a 2x3 affine tuple."""
+    if isinstance(mx, dict):
+        mx = mx.get('M3D', mx)
+    if isinstance(mx, list) and len(mx) == 16:
+        return (mx[0], mx[1], mx[4], mx[5], mx[12], mx[13])
+    return tuple(mx)
+
+
+def _mul(p, c):
+    """Parent * child, both (a, b, c, d, tx, ty) with x' = a*x + c*y + tx, y' = b*x + d*y + ty."""
+    a1, b1, c1, d1, x1, y1 = p
+    a2, b2, c2, d2, x2, y2 = c
+    return (a1 * a2 + c1 * b2, b1 * a2 + d1 * b2,
+            a1 * c2 + c1 * d2, b1 * c2 + d1 * d2,
+            a1 * x2 + c1 * y2 + x1, b1 * x2 + d1 * y2 + y1)
+
+
+IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+class AnimateAtlas:
+    def __init__(self, folder):
+        with open(os.path.join(folder, 'Animation.json'), encoding='utf-8-sig') as f:
+            self.anim = json.load(f)
+        self.sprites = {}
+        sheets = sorted(n for n in os.listdir(folder) if n.startswith('spritemap') and n.endswith('.json'))
+        for name in sheets:
+            with open(os.path.join(folder, name), encoding='utf-8-sig') as f:
+                sm = json.load(f)
+            image = Image.open(os.path.join(folder, name[:-5] + '.png')).convert('RGBA')
+            for entry in sm['ATLAS']['SPRITES']:
+                s = entry['SPRITE']
+                crop = image.crop((s['x'], s['y'], s['x'] + s['w'], s['y'] + s['h']))
+                if s.get('rotated'):
+                    crop = crop.rotate(90, expand=True)
+                self.sprites[s['name']] = crop
+        self.symbols = {s['SN']: s['TL'] for s in self.anim.get('SD', {}).get('S', [])}
+        self.main = self.anim['AN']['TL']
+        self.labels = {}
+        for layer in self.main['L']:
+            for fr in layer['FR']:
+                if fr.get('N'):
+                    self.labels.setdefault(fr['N'], (fr['I'], fr['DU']))
+
+    @staticmethod
+    def _length(timeline):
+        return max((fr['I'] + fr['DU'] for layer in timeline['L'] for fr in layer['FR']), default=1)
+
+    def label_frames(self, prefix):
+        """Main-timeline frame indices of an animation: a frame label, else a symbol played on its own."""
+        if prefix in self.labels:
+            start, length = self.labels[prefix]
+            return [('main', start + i) for i in range(length)]
+        if prefix in self.symbols:
+            return [(prefix, i) for i in range(self._length(self.symbols[prefix]))]
+        return []
+
+    def _draw(self, timeline, frame, matrix, out):
+        for layer in reversed(timeline['L']):  # the first layer is drawn on top
+            for fr in layer['FR']:
+                if fr['I'] <= frame < fr['I'] + fr['DU']:
+                    local = frame - fr['I']
+                    for el in fr['E']:
+                        if 'ASI' in el:
+                            asi = el['ASI']
+                            out.append((asi['N'], _mul(matrix, _matrix(asi['MX']))))
+                        elif 'SI' in el:
+                            si = el['SI']
+                            sym = self.symbols.get(si['SN'])
+                            if sym is None:
+                                continue
+                            n = self._length(sym)
+                            first = si.get('FF', 0)
+                            loop = si.get('LP', 'LP')
+                            if si.get('ST') in ('MC', 'movieclip'):
+                                sub = first % n
+                            elif loop == 'SF':
+                                sub = first
+                            elif loop == 'PO':
+                                sub = min(first + local, n - 1)
+                            else:
+                                sub = (first + local) % n
+                            self._draw(sym, sub, _mul(matrix, _matrix(si.get('MX', IDENTITY))), out)
+                    break
+
+    def render(self, ref, scale):
+        """One frame as (RGBA image, left, top) in animation space scaled by `scale`; None if empty."""
+        timeline = self.main if ref[0] == 'main' else self.symbols[ref[0]]
+        parts = []
+        self._draw(timeline, ref[1], (scale, 0.0, 0.0, scale, 0.0, 0.0), parts)
+        if not parts:
+            return None
+        boxes = []
+        for name, (a, b, c, d, tx, ty) in parts:
+            w, h = self.sprites[name].size
+            xs = [tx, a * w + tx, c * h + tx, a * w + c * h + tx]
+            ys = [ty, b * w + ty, d * h + ty, b * w + d * h + ty]
+            boxes.append((min(xs), min(ys), max(xs), max(ys)))
+        left = int(min(b[0] for b in boxes)) - 1
+        top = int(min(b[1] for b in boxes)) - 1
+        right = int(max(b[2] for b in boxes)) + 2
+        bottom = int(max(b[3] for b in boxes)) + 2
+        canvas = Image.new('RGBA', (right - left, bottom - top), (0, 0, 0, 0))
+        for name, (a, b, c, d, tx, ty) in parts:
+            det = a * d - b * c
+            if abs(det) < 1e-9:
+                continue
+            # PIL wants the inverse mapping: canvas (x, y) -> sprite (u, v).
+            ia, ib, ic, id_ = d / det, -b / det, -c / det, a / det
+            ox, oy = tx - left, ty - top
+            inv = (ia, ic, -(ia * ox + ic * oy), ib, id_, -(ib * ox + id_ * oy))
+            layer = self.sprites[name].transform(canvas.size, Image.AFFINE, inv, resample=Image.BICUBIC)
+            canvas.alpha_composite(layer)
+        box = canvas.getbbox()
+        if not box:
+            return None
+        return canvas.crop(box), left + box[0], top + box[1]

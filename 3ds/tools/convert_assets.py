@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""
+Converts the official game files (the assets submodule) into what the 3DS build reads from the SD card:
+
+  python3 3ds/tools/convert_assets.py                     # tutorial and week 1
+  python3 3ds/tools/convert_assets.py --songs bopeebo,fresh
+  python3 3ds/tools/convert_assets.py --out <folder>      # default: 3ds/build-data/funkin3ds
+
+Output (copy the folder to sdmc:/3ds/funkin3ds/):
+  songs.txt                  one line per song: id|name|difficulties|player|opponent|girlfriend|stage
+  songs/<id>/<diff>.chart    notes, tempo changes and camera events (binary, see source/chart.c)
+  songs/<id>/music.ogg       instrumental mixed with the opponent's vocals (Vorbis, 32 kHz)
+  songs/<id>/voices.ogg      the player's vocals, muted on a miss like in the game
+  gfx/<name>.atl + .N.t3x    texture atlases: characters, stages and the HUD (see source/atlas.c)
+
+Nothing here is committed: the game files stay The Funkin' Crew's and are generated locally from the submodule.
+Everything is pre-scaled to the 3DS top screen (400x240; the game's 1280x720 world at 1/3 times the stage zoom),
+and Adobe Animate characters are baked into plain frames (animate_atlas.py).
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from animate_atlas import AnimateAtlas  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
+ASSETS = os.path.join(ROOT, 'assets')
+DEVKITPRO = os.environ.get('DEVKITPRO', '/opt/devkitpro')
+TEX3DS = os.path.join(DEVKITPRO, 'tools', 'bin', 'tex3ds')
+
+SCREEN_SCALE = 400 / 1280  # game world pixels -> 3DS top screen pixels (same horizontal view as the game)
+PAGE_MAX = 1024           # largest texture the 3DS GPU takes
+DEFAULT_SONGS = ['tutorial', 'bopeebo', 'fresh', 'dadbattle']
+DIFFS = ['easy', 'normal', 'hard']
+DIRS = ['Left', 'Down', 'Up', 'Right']
+
+
+def asset_path(ref, ext):
+    """'shared:characters/bf' -> assets/shared/images/characters/bf<ext>; plain paths default to shared."""
+    lib, _, path = ref.rpartition(':')
+    for library in ([lib] if lib else ['shared', 'preload']):
+        p = os.path.join(ASSETS, library, 'images', path + ext)
+        if os.path.exists(p):
+            return p
+    return None
+
+
+# ------------------------------------------------------------------ atlases
+
+
+class AtlasBuilder:
+    """Collects frames and named animations, packs them into texture pages and writes <name>.atl + pages."""
+
+    def __init__(self, name, fmt='rgba4'):
+        self.name = name
+        self.fmt = fmt
+        self.frames = []   # (image, left, top)
+        self.hashes = {}
+        self.anims = []    # (name, [frame ids], fps, loop, offx, offy)
+        self.meta = {}
+
+    def add_frame(self, img, left=0, top=0):
+        key = hashlib.sha1(img.tobytes() + struct.pack('<ii', left, top) + struct.pack('<ii', *img.size)).digest()
+        if key in self.hashes:
+            return self.hashes[key]
+        self.hashes[key] = len(self.frames)
+        self.frames.append((img, int(left), int(top)))
+        return len(self.frames) - 1
+
+    def add_anim(self, name, ids, fps=24, loop=False, offset=(0, 0)):
+        self.anims.append((name, ids, fps, loop, int(round(offset[0])), int(round(offset[1]))))
+
+    def _pack(self):
+        order = sorted(range(len(self.frames)), key=lambda i: -self.frames[i][0].height)
+        pages, place = [], {}
+        for i in order:
+            w, h = self.frames[i][0].size
+            w, h = w + 2, h + 2  # 1px padding so linear filtering does not bleed
+            if w > PAGE_MAX or h > PAGE_MAX:
+                raise SystemExit(f'[convert] {self.name}: frame {i} is {w}x{h}, larger than a texture page')
+            for p, page in enumerate(pages):
+                spot = page.fit(w, h)
+                if spot:
+                    place[i] = (p,) + spot
+                    break
+            else:
+                pages.append(_Shelf())
+                place[i] = (len(pages) - 1,) + pages[-1].fit(w, h)
+        return pages, place
+
+    def write(self, out_dir):
+        pages, place = self._pack()
+        os.makedirs(out_dir, exist_ok=True)
+        sizes = []
+        for p, page in enumerate(pages):
+            w, h = _pot(page.width), _pot(page.height)
+            sheet = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+            for i, (pp, x, y) in place.items():
+                if pp == p:
+                    sheet.alpha_composite(self.frames[i][0], (x + 1, y + 1))
+            png = os.path.join(out_dir, f'{self.name}.{p}.png')
+            sheet.save(png)
+            subprocess.run([TEX3DS, '-f', self.fmt, '-z', 'none', '-o', os.path.join(out_dir, f'{self.name}.{p}.t3x'), png],
+                           check=True, capture_output=True)
+            os.remove(png)
+            sizes.append((w, h))
+        blob = bytearray(b'FAT1')
+        meta = self.meta
+        blob += struct.pack('<HHH', len(pages), len(self.frames), len(self.anims))
+        blob += struct.pack('<hhhh', meta.get('originX', 0), meta.get('originY', 0), meta.get('camX', 0), meta.get('camY', 0))
+        blob += struct.pack('<HH', meta.get('singSteps', 32), meta.get('danceEvery', 4))  # sing steps in 1/4 step units
+        for w, h in sizes:
+            blob += struct.pack('<HH', w, h)
+        for i, (img, left, top) in enumerate(self.frames):
+            p, x, y = place[i]
+            blob += struct.pack('<BxHHHHhh', p, x + 1, y + 1, img.width, img.height, left, top)
+        for name, ids, fps, loop, ox, oy in self.anims:
+            nb = name.encode()[:23]
+            blob += nb + b'\0' * (24 - len(nb))
+            blob += struct.pack('<HBBhh', len(ids), fps, 1 if loop else 0, ox, oy)
+            blob += struct.pack(f'<{len(ids)}H', *ids)
+        with open(os.path.join(out_dir, f'{self.name}.atl'), 'wb') as f:
+            f.write(blob)
+        px = sum(w * h for w, h in sizes)
+        print(f'[convert] {self.name}: {len(self.frames)} frames, {len(self.anims)} anims, {len(pages)} page(s) {sizes}, '
+              f'{px * (4 if self.fmt == "rgba8" else 2) // 1024} KB of texture')
+
+
+class _Shelf:
+    def __init__(self):
+        self.shelves = []  # [y, height, x]
+        self.width = 0
+        self.height = 0
+
+    def fit(self, w, h):
+        for s in self.shelves:
+            if h <= s[1] and s[2] + w <= PAGE_MAX:
+                x = s[2]
+                s[2] += w
+                self.width = max(self.width, s[2])
+                return x, s[0]
+        y = self.height
+        if y + h > PAGE_MAX:
+            return None
+        self.shelves.append([y, h, w])
+        self.height = y + h
+        self.width = max(self.width, w)
+        return 0, y
+
+
+def _pot(n):
+    p = 8
+    while p < n:
+        p *= 2
+    return p
+
+
+def downscale(img, factor):
+    w, h = max(1, round(img.width * factor)), max(1, round(img.height * factor))
+    return img.resize((w, h), Image.LANCZOS)
+
+
+class Sparrow:
+    def __init__(self, png, xml):
+        self.image = Image.open(png).convert('RGBA')
+        self.frames = []
+        for st in ET.parse(xml).getroot().iter('SubTexture'):
+            a = st.attrib
+            x, y, w, h = (int(float(a[k])) for k in ('x', 'y', 'width', 'height'))
+            crop = self.image.crop((x, y, x + w, y + h))
+            if a.get('rotated') == 'true':
+                crop = crop.rotate(90, expand=True)
+            self.frames.append((a['name'], crop, -int(float(a.get('frameX', 0))), -int(float(a.get('frameY', 0)))))
+
+    def prefix(self, prefix):
+        out = [f for f in self.frames if f[0].startswith(prefix)]
+        return sorted(out, key=lambda f: f[0])
+
+
+# ------------------------------------------------------------------ characters
+
+
+def bake_character(char_id, zoom, out_dir):
+    path = os.path.join(ASSETS, 'preload', 'data', 'characters', char_id + '.json')
+    data = json.load(open(path, encoding='utf-8'))
+    scale = SCREEN_SCALE * zoom * float(data.get('scale', 1.0))
+    flip = bool(data.get('flipX', False))
+    atl = AtlasBuilder('char-' + char_id)
+    render = data.get('renderType', 'sparrow')
+    main_ref = data.get('assetPath', '')
+    sources = {}
+
+    def frames_for(anim):
+        ref = anim.get('assetPath') or main_ref
+        if render in ('animateatlas', 'multianimateatlas'):
+            folder = asset_path(ref, '')
+            if folder is None or not os.path.isdir(folder):
+                return []
+            atlas = sources.setdefault(folder, AnimateAtlas(folder))
+            refs = atlas.label_frames(anim['prefix'])
+            if anim.get('frameIndices'):
+                refs = [refs[i] for i in anim['frameIndices'] if i < len(refs)]
+            out = []
+            for r in refs:
+                got = atlas.render(r, scale * 2)  # supersampled, then halved for smooth edges
+                if got:
+                    img, left, top = got
+                    out.append((downscale(img, 0.5), left / 2, top / 2))
+            return out
+        png, xml = asset_path(ref, '.png'), asset_path(ref, '.xml')
+        if not png or not xml:
+            return []
+        sp = sources.setdefault(png, Sparrow(png, xml))
+        fr = sp.prefix(anim['prefix'])
+        if anim.get('frameIndices'):
+            fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
+        return [(downscale(img, scale), fx * scale, fy * scale) for _, img, fx, fy in fr]
+
+    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer)$')
+    origin = None
+    for anim in data['animations']:
+        if not wanted.match(anim['name']):
+            continue
+        frames = frames_for(anim)
+        if not frames:
+            continue
+        fps = int(anim.get('frameRate', 24))
+        if len(frames) > 8 and fps >= 24:  # long animations at 12 fps: half the texture memory, hardly visible at 240p
+            frames, fps = frames[::2], fps // 2
+        ids = []
+        for img, left, top in frames:
+            if flip:
+                img = img.transpose(Image.FLIP_LEFT_RIGHT)
+                left = -(left + img.width)
+            ids.append(atl.add_frame(img, round(left), round(top)))
+        off = anim.get('offsets') or [0, 0]
+        atl.add_anim(anim['name'], ids, fps, bool(anim.get('looped', False)),
+                     (off[0] * scale, off[1] * scale))
+        if origin is None and anim['name'] in ('idle', 'danceLeft'):
+            img, left, top = atl.frames[ids[0]]
+            origin = (left + img.width / 2, top + img.height)
+    if origin is None:
+        raise SystemExit(f'[convert] {char_id}: no idle animation could be baked')
+    goff = data.get('offsets') or [0, 0]
+    cam = data.get('cameraOffsets') or [0, 0]
+    # The game puts a character's feet (centre bottom of its idle frame) on the stage position, plus its offsets.
+    atl.meta = {'originX': int(round(origin[0] - goff[0] * scale)), 'originY': int(round(origin[1] - goff[1] * scale)),
+                'camX': int(round(cam[0] * scale)), 'camY': int(round(cam[1] * scale)),
+                'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4)}
+    atl.write(out_dir)
+
+
+# ------------------------------------------------------------------ stages
+
+
+def bake_stage(stage_id, out_dir):
+    data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'stages', stage_id + '.json'), encoding='utf-8'))
+    zoom = float(data.get('cameraZoom', 1.0))
+    s = SCREEN_SCALE * zoom
+    atl = AtlasBuilder('stage-' + stage_id, fmt='rgba4')
+    lines = []
+    for prop in sorted(data.get('props', []), key=lambda p: p.get('zIndex', 0)):
+        ref = prop.get('assetPath', '')
+        if prop.get('animType', 'sparrow') != 'sparrow' or ref.startswith('#'):
+            continue
+        png = asset_path(ref, '.png')
+        if not png:
+            continue
+        sc = prop.get('scale', [1, 1])
+        sc = sc if isinstance(sc, list) else [sc, sc]
+        img = Image.open(png).convert('RGBA')
+        if prop.get('animations'):
+            xml = asset_path(ref, '.xml')
+            if xml:
+                img = Sparrow(png, xml).frames[0][1]
+        img = img.resize((max(1, round(img.width * s * sc[0])), max(1, round(img.height * s * sc[1]))), Image.LANCZOS)
+        pos = prop.get('position', [0, 0])
+        scroll = prop.get('scroll', [1, 1])
+        tile = PAGE_MAX - 8  # wider props are cut into tiles that each fit a texture page
+        for x0 in range(0, img.width, tile):
+            fid = atl.add_frame(img.crop((x0, 0, min(img.width, x0 + tile), img.height)), 0, 0)
+            lines.append(f"prop|{fid}|{round(pos[0] * s) + x0}|{round(pos[1] * s)}|{scroll[0]}|{scroll[1]}|{prop.get('zIndex', 0)}")
+    for role, c in data.get('characters', {}).items():
+        pos = c.get('position', [0, 0])
+        cam = c.get('cameraOffsets', [0, 0])
+        lines.append(f"char|{role}|{round(pos[0] * s)}|{round(pos[1] * s)}|{round(cam[0] * s)}|{round(cam[1] * s)}|{c.get('zIndex', 0)}")
+    atl.write(out_dir)
+    with open(os.path.join(out_dir, f'stage-{stage_id}.txt'), 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    return zoom
+
+
+# ------------------------------------------------------------------ HUD
+
+
+def bake_hud(out_dir):
+    atl = AtlasBuilder('hud', fmt='rgba8')
+    note_s = 0.7 * SCREEN_SCALE
+    notes = Sparrow(asset_path('shared:notes', '.png'), asset_path('shared:notes', '.xml'))
+    strum = Sparrow(asset_path('shared:noteStrumline', '.png'), asset_path('shared:noteStrumline', '.xml'))
+
+    def put(name, frames, scale, fps=24, centre=True):
+        ids = []
+        for _, img, fx, fy in frames:
+            img = downscale(img, scale)
+            left, top = (-img.width // 2, -img.height // 2) if centre else (round(fx * scale), round(fy * scale))
+            ids.append(atl.add_frame(img, left, top))
+        atl.add_anim(name, ids, fps)
+
+    for d in DIRS:
+        put('note' + d, notes.prefix('note' + d)[:1], note_s)
+        put('static' + d, strum.prefix('static' + d), note_s)
+        put('press' + d, strum.prefix('press' + d), note_s)
+        put('confirm' + d, strum.prefix('confirm' + d)[:4], note_s)
+    hold = Image.open(asset_path('NOTE_hold_assets', '.png')).convert('RGBA')
+    cw = hold.width // 8
+    for i, d in enumerate(DIRS):
+        for j, part in enumerate(('hold', 'end')):
+            col = hold.crop(((i * 2 + j) * cw, 0, (i * 2 + j + 1) * cw, hold.height))
+            col = downscale(col, note_s)
+            atl.add_anim(part + d, [atl.add_frame(col, -col.width // 2, 0)], 1)
+    popup = os.path.join(ASSETS, 'preload', 'images', 'ui', 'popup', 'funkin')
+    for r in ('sick', 'good', 'bad', 'shit'):
+        img = downscale(Image.open(os.path.join(popup, r + '.png')).convert('RGBA'), 0.65 * SCREEN_SCALE)
+        atl.add_anim(r, [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
+    for n in range(10):
+        img = downscale(Image.open(os.path.join(popup, f'num{n}.png')).convert('RGBA'), 0.45 * SCREEN_SCALE)
+        atl.add_anim(f'num{n}', [atl.add_frame(img, -img.width // 2, -img.height // 2)], 1)
+    bar = Image.open(os.path.join(ASSETS, 'shared', 'images', 'healthBar.png')).convert('RGBA')
+    bar = downscale(bar, SCREEN_SCALE)
+    atl.add_anim('healthBar', [atl.add_frame(bar, -bar.width // 2, -bar.height // 2)], 1)
+    icons = os.path.join(ASSETS, 'preload', 'images', 'icons')
+    for name in sorted(os.listdir(icons)):
+        if not re.match(r'^icon-(bf|dad|gf)\.png$', name):
+            continue
+        img = Image.open(os.path.join(icons, name)).convert('RGBA')
+        half = img.width // 2
+        ids = [atl.add_frame(downscale(img.crop((k * half, 0, (k + 1) * half, img.height)), SCREEN_SCALE),
+                             -round(half * SCREEN_SCALE) // 2, -round(img.height * SCREEN_SCALE) // 2) for k in range(2)]
+        atl.add_anim(name[:-4], ids, 1)
+    atl.write(out_dir)
+
+
+# ------------------------------------------------------------------ songs
+
+
+def convert_song(song_id, out_dir, chars, stages):
+    sdir = os.path.join(ASSETS, 'preload', 'data', 'songs', song_id)
+    meta = json.load(open(os.path.join(sdir, f'{song_id}-metadata.json'), encoding='utf-8'))
+    chart = json.load(open(os.path.join(sdir, f'{song_id}-chart.json'), encoding='utf-8'))
+    play = meta['playData']
+    ch = play['characters']
+    stage = play.get('stage', 'mainStage')
+    dst = os.path.join(out_dir, 'songs', song_id)
+    os.makedirs(dst, exist_ok=True)
+    tc = meta.get('timeChanges') or [{'t': 0, 'bpm': 100}]
+    diffs = [d for d in DIFFS if d in chart['notes']]
+    for d in diffs:
+        notes = sorted(chart['notes'][d], key=lambda n: (n['t'], n['d']))
+        events = [e for e in chart.get('events', []) if e.get('e') == 'FocusCamera']
+        speed = chart['scrollSpeed'].get(d, chart['scrollSpeed'].get('default', 1.0)) if isinstance(chart['scrollSpeed'], dict) else chart['scrollSpeed']
+        blob = bytearray(b'FCH1')
+        blob += struct.pack('<fHII', float(speed), len(tc), len(notes), len(events))
+        for t in tc:
+            blob += struct.pack('<ff', float(t.get('t', 0)), float(t['bpm']))
+        for n in notes:
+            blob += struct.pack('<ffBBxx', float(n['t']), float(n.get('l', 0) or 0), int(n['d']) % 8, 1 if n.get('k') else 0)
+        for e in events:
+            v = e.get('v', 0)
+            target = v.get('char', 0) if isinstance(v, dict) else v
+            blob += struct.pack('<fBxxx', float(e['t']), int(target) & 0xFF)
+        with open(os.path.join(dst, f'{d}.chart'), 'wb') as f:
+            f.write(blob)
+    audio = os.path.join(ASSETS, 'songs', song_id)
+    inst = os.path.join(audio, 'Inst.ogg')
+    opp = [os.path.join(audio, f'Voices-{c}.ogg') for c in play['characters'].get('opponentVocals', [ch['opponent']])]
+    ply = [os.path.join(audio, f'Voices-{c}.ogg') for c in play['characters'].get('playerVocals', [ch['player']])]
+    opp = [p for p in opp if os.path.exists(p)]
+    ply = [p for p in ply if os.path.exists(p)]
+    if not ply and os.path.exists(os.path.join(audio, 'Voices.ogg')):
+        ply = [os.path.join(audio, 'Voices.ogg')]
+    enc = ['-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2']
+    music = [inst] + opp
+    mix = ['-filter_complex', f'amix=inputs={len(music)}:normalize=0'] if len(music) > 1 else []
+    subprocess.run(['ffmpeg', '-v', 'error', '-y'] + sum((['-i', p] for p in music), []) + mix + enc
+                   + [os.path.join(dst, 'music.ogg')], check=True)
+    if ply:
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
+    chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
+    stages.add(stage)
+    size = sum(os.path.getsize(os.path.join(dst, f)) for f in os.listdir(dst))
+    print(f'[convert] song {song_id}: {", ".join(diffs)}, {size // 1024} KB')
+    return '|'.join([song_id, meta.get('songName', song_id), ','.join(diffs), ch['player'], ch['opponent'],
+                     ch.get('girlfriend', 'gf'), stage])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('--songs', default=','.join(DEFAULT_SONGS))
+    ap.add_argument('--out', default=os.path.join(ROOT, '3ds', 'build-data', 'funkin3ds'))
+    args = ap.parse_args()
+    if not os.path.exists(TEX3DS):
+        sys.exit(f'[convert] tex3ds not found at {TEX3DS} (install 3ds-dev)')
+    out = args.out
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    gfx = os.path.join(out, 'gfx')
+    os.makedirs(gfx)
+    chars, stages, lines = set(), set(), []
+    for song in [s for s in args.songs.split(',') if s]:
+        lines.append(convert_song(song, out, chars, stages))
+    zooms = {st: bake_stage(st, gfx) for st in sorted(stages)}
+    zoom = max(zooms.values()) if zooms else 1.0
+    for c in sorted(chars):
+        bake_character(c, zoom, gfx)
+    bake_hud(gfx)
+    with open(os.path.join(out, 'songs.txt'), 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    total = sum(os.path.getsize(os.path.join(dp, n)) for dp, _, fs in os.walk(out) for n in fs)
+    print(f'[convert] done: {out} ({total / 1048576:.1f} MB)')
+
+
+if __name__ == '__main__':
+    main()

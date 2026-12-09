@@ -1,0 +1,9 @@
+# Build output
+build/
+*.3dsx
+*.smdh
+*.elf
+*.map
+# Converted game files (The Funkin' Crew's, generated locally by tools/convert_assets.py)
+build-data/
+tools/__pycache__/
