@@ -17,7 +17,10 @@ static u32 rgba(int r, int g, int b, int a)
   return C2D_Color32(r, g, b, a);
 }
 
-static Atlas art, art2;
+static Atlas art, art2, art3;
+// Freeplay: each song's album (freeplay.txt "album|<song>|<album>").
+static char albumSong[48][32], albumName[48][16];
+static int albumCount;
 static bool musicOn;
 static float menuMs, confirmMs = -1;
 static int lastMenuBeat = -1;
@@ -64,6 +67,7 @@ static void freeArt(void)
 {
   atlasFree(&art);
   atlasFree(&art2);
+  atlasFree(&art3);
 }
 
 static void startConfirm(Scene next)
@@ -432,9 +436,10 @@ static void storyDraw(void)
   C2D_SceneBegin(top);
   // The yellow band with the week's characters, the week's title under it (game layout, 1280x720 at 400/1280).
   C2D_DrawRectSolid(0, 18, 0.1f, TOP_W, 125, w->color);
-  static const float slotX[3] = {53, 153, 253}; // (1280 * 0.25 * (1 + i) - 150) * 400 / 1280
+  // Level.buildProps: prop i at (offsets.x + 1280 * 0.25 * i, offsets.y), its frame's corner there (x 0.3125).
+  static const float slotX[3] = {0, 100, 200};
   for (int k = 0; k < w->propCount && k < 3; k++)
-    animDraw(&weekProps[k], slotX[k] + w->propX[k], 18 + w->propY[k], 0.2f, 1.0f);
+    animDraw(&weekProps[k], slotX[k] + w->propX[k], w->propY[k], 0.2f, 1.0f);
   int t = atlasFind(&art2, "title");
   bool flash = weekFlash >= 0 && (int)(weekFlash / 60) % 2;
   if (t >= 0 && !flash) atlasDrawFrame(&art2, art2.anims[t].frames[0], 200, 165, 0.3f, 1.0f);
@@ -448,24 +453,38 @@ static void storyDraw(void)
 
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
+  // StoryMenuState: the weeks as their title pictures in a column, the selected one lit and the others dimmed;
+  // the tracks to the right; the difficulty between its arrows below.
   for (int i = 0; i < weekCount; i++)
   {
-    int y = 10 + (i - weekSel) * 22 + 60;
+    float y = 60 + (i - weekSel) * 34;
     if (y < -20 || y > 150) continue;
-    u32 c = i == weekSel ? rgba(255, 75, 180, 255) : weekPlayable[i] ? WHITE : rgba(120, 110, 140, 255);
-    text(weeks[i].id, 12, y, 0.55f, c, 0);
+    char tn[40];
+    snprintf(tn, sizeof(tn), "wt-%s", weeks[i].id);
+    int ta = atlasFind(&art, tn);
+    float alpha = i == weekSel ? 1.0f : weekPlayable[i] ? 0.55f : 0.3f;
+    if (ta >= 0)
+    {
+      const AtlasFrame *fr = &art.frames[art.anims[ta].frames[0]];
+      float sc = fr->sub.width > 190 ? 190.0f / fr->sub.width : 1.0f;
+      C2D_ImageTint tint;
+      C2D_AlphaImageTint(&tint, alpha);
+      C2D_DrawImageAt(fr->image, 105 - fr->sub.width * sc / 2, y - fr->sub.height * sc / 2, 0.3f, alpha < 1 ? &tint : NULL, sc, sc);
+    }
+    else
+      text(weeks[i].name, 105, y - 8, 0.5f, i == weekSel ? rgba(255, 75, 180, 255) : WHITE, C2D_AlignCenter);
   }
-  text("TRACKS", 230, 10, 0.5f, rgba(229, 87, 119, 255), C2D_AlignCenter);
+  text("TRACKS", 262, 10, 0.5f, rgba(229, 87, 119, 255), C2D_AlignCenter);
   for (int s = 0; s < w->songCount; s++)
   {
     int idx = findSong(w->songs[s]);
-    text(idx >= 0 ? songs[idx].name : w->songs[s], 230, 32 + s * 18, 0.48f, WHITE, C2D_AlignCenter);
+    text(idx >= 0 ? songs[idx].name : w->songs[s], 262, 32 + s * 18, 0.42f, rgba(229, 87, 119, 255), C2D_AlignCenter);
   }
   char dn[16];
   snprintf(dn, sizeof(dn), "diff-%s", diffName(diffSel));
   int d = atlasFind(&art, dn);
   if (d >= 0) atlasDrawFrame(&art, art.anims[d].frames[0], 160, 180, 0.3f, 1.0f);
-  int la = atlasFind(&art, "arrowleft"), ra = atlasFind(&art, "arrowright");
+  int la = atlasFind(&art, "leftIdle"), ra = atlasFind(&art, "rightIdle");
   if (la >= 0) atlasDrawFrame(&art, art.anims[la].frames[0], 70, 180, 0.3f, 1.0f);
   if (ra >= 0) atlasDrawFrame(&art, art.anims[ra].frames[0], 250, 180, 0.3f, 1.0f);
   drawBottomHint("Up/Down: week  Left/Right: difficulty  A: play  B: back");
@@ -529,6 +548,8 @@ static void freeplayEnter(void)
   bool pico = settings.character == 1;
   atlasLoad(&art, DATA "/gfx", pico ? "freeplay-pico" : "freeplay-bf");
   atlasLoad(&art2, DATA "/gfx", "icons");
+  atlasLoad(&art3, DATA "/gfx", "freeplayui");
+  albumCount = 0;
   animSet(&dj, &art, "djIntro");
   djIntroDone = false;
   freeMs = 0;
@@ -544,7 +565,13 @@ static void freeplayEnter(void)
       field[i] = strchr(field[i - 1], '|');
       if (field[i]) *field[i]++ = 0;
     }
-    if (strcmp(field[0], pico ? "pico" : "bf") == 0)
+    if (strcmp(field[0], "album") == 0 && field[1] && field[2] && albumCount < 48)
+    {
+      snprintf(albumSong[albumCount], sizeof(albumSong[0]), "%s", field[1]);
+      snprintf(albumName[albumCount], sizeof(albumName[0]), "%s", field[2]);
+      albumCount++;
+    }
+    else if (strcmp(field[0], pico ? "pico" : "bf") == 0)
       for (int i = 0; i < 3; i++)
         snprintf(djText[i], sizeof(djText[i]), "%s", field[i + 1] ? field[i + 1] : "");
   }
@@ -603,7 +630,7 @@ static Scene freeplayUpdate(float dt, u32 down)
   return confirmTick(dt, SCENE_FREEPLAY, 1000);
 }
 
-static void drawIcon(const char *who, float x, float y)
+__attribute__((unused)) static void drawIcon(const char *who, float x, float y)
 {
   char name[32];
   snprintf(name, sizeof(name), "icon-%s", who);
@@ -637,21 +664,49 @@ static void freeplayDraw(void)
   C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
   float l, t, w, h;
   if (dj.anim >= 0 && atlasAnimBounds(&art, atlasFind(&art, "djIdle"), &l, &t, &w, &h)) animDraw(&dj, 75 - (l + w / 2), 238 - (t + h), 0.3f, 1.0f);
-  C2D_DrawRectSolid(0, 0, 0.5f, TOP_W, 24, rgba(0, 0, 0, 200));
-  text("FREEPLAY", 6, 3, 0.6f, WHITE, 0);
+  C2D_DrawRectSolid(0, 0, 0.5f, TOP_W, 18, rgba(0, 0, 0, 200));
+  text("FREEPLAY", 6, 1, 0.5f, WHITE, 0);
   if (rowCount)
   {
     SongInfo *s = &songs[rows[freeSel].variant[freeDiff]];
     const char *d = rows[freeSel].diff[freeDiff];
-    char line[64];
-    snprintf(line, sizeof(line), "PERSONAL BEST: %d", scoreGet(s->id, d));
-    text(line, TOP_W - 6, 3, 0.5f, WHITE, C2D_AlignRight);
-    C2D_DrawRectSolid(160, 176, 0.5f, 240, 64, rgba(0, 0, 0, 150));
-    drawIcon(s->opponent, 190, 205);
-    text(s->name, 222, 182, 0.65f, WHITE, 0);
-    bool hard = strcmp(d, "erect") == 0 || strcmp(d, "nightmare") == 0;
-    snprintf(line, sizeof(line), "< %s >", d);
-    text(line, 222, 210, 0.6f, hard ? rgba(255, 120, 200, 255) : rgba(255, 230, 120, 255), 0);
+    char name[24];
+    // FreeplayState's top right (x 0.3125): the HIGH SCORE label (1280 - 420, 70) and its digital numbers.
+    int hs = atlasFind(&art3, "hs");
+    if (hs >= 0) atlasDrawFrameScaled(&art3, art3.anims[hs].frames[0], 300, 18, 0.55f, 1.0f, 0.8f);
+    char digits[12];
+    snprintf(digits, sizeof(digits), "%07d", scoreGet(s->id, d) % 10000000);
+    for (int i = 0; digits[i]; i++)
+    {
+      snprintf(name, sizeof(name), "n%c", digits[i]);
+      int a = atlasFind(&art3, name);
+      if (a >= 0) atlasDrawFrameScaled(&art3, art3.anims[a].frames[0], 312 + i * 11, 27, 0.55f, 1.0f, 0.5f);
+    }
+    // The difficulty picture between the selector arrows, over the DJ's card (DifficultySelector).
+    snprintf(name, sizeof(name), "d%s", d);
+    int da = atlasFind(&art3, name);
+    if (da >= 0) atlasDrawFrameScaled(&art3, art3.anims[da].frames[0], 75, 50, 0.56f, 1.0f, 0.8f);
+    int ar = atlasFind(&art3, "arrow");
+    if (ar >= 0)
+    {
+      const AtlasFrame *fr = &art3.frames[art3.anims[ar].frames[0]];
+      // The selector's arrow points left; the right one is mirrored (a negative scale draws to the right of x).
+      atlasDrawFrameXY(&art3, art3.anims[ar].frames[0], 2, 50 - fr->sub.height / 2, 0.55f, 1.0f, 1.0f);
+      atlasDrawFrameXY(&art3, art3.anims[ar].frames[0], 148 - 2 * fr->sub.width, 50 - fr->sub.height / 2, 0.55f, -1.0f, 1.0f);
+    }
+    // AlbumRoll: the song's album cover and title at the bottom right.
+    for (int i = 0; i < albumCount; i++)
+      if (strcmp(albumSong[i], s->base) == 0)
+      {
+        snprintf(name, sizeof(name), "a%s", albumName[i]);
+        int aa = atlasFind(&art3, name);
+        if (aa >= 0) atlasDrawFrame(&art3, art3.anims[aa].frames[0], 272, 70, 0.55f, 1.0f);
+        snprintf(name, sizeof(name), "t%s", albumName[i]);
+        int ta = atlasFind(&art3, name);
+        if (ta >= 0) atlasDrawFrame(&art3, art3.anims[ta].frames[0], 270, 160, 0.56f, 1.0f);
+        break;
+      }
+    text(s->name, 160, 222, 0.5f, WHITE, 0);
   }
   else
     text("No songs for this character", 280, 110, 0.5f, WHITE, C2D_AlignCenter);

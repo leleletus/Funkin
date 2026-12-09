@@ -1089,8 +1089,67 @@ def bake_freeplay(gfx, out):
         atl.write(gfx)
         data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'players', player + '.json'), encoding='utf-8')).get('freeplayDJ', {})
         texts.append('|'.join([player, data.get('text1', ''), data.get('text2', ''), data.get('text3', '')]))
+    bake_freeplay_ui(gfx, texts)
     with open(os.path.join(out, 'freeplay.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(texts) + '\n')
+
+
+def bake_freeplay_ui(gfx, texts):
+    """FreeplayState's top-right pieces: the HIGH SCORE label with digital numbers, the clear box, the difficulty
+    pictures between the selector arrows, and each album's cover and title (AlbumRoll); "album|<song>|<album>" lines
+    go to freeplay.txt."""
+    img = os.path.join(ASSETS, 'preload', 'images')
+    fp = os.path.join(img, 'freeplay')
+    atl = AtlasBuilder('freeplayui', fmt='rgba4')
+
+    def put(name, im, left=0, top=0):
+        atl.add_anim(name, [atl.add_frame(im, round(left), round(top))], 1)
+
+    hs = Sparrow(os.path.join(fp, 'highscore.png'), os.path.join(fp, 'highscore.xml')).prefix('highscore small instance')
+    if hs:
+        _, im, fx, fy = hs[-1]
+        put('hs', downscale(im, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    dn = Sparrow(os.path.join(img, 'digital_numbers.png'), os.path.join(img, 'digital_numbers.xml'))
+    for d, word in enumerate(['ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE']):
+        fr = dn.prefix(word + ' DIGITAL')
+        if fr:
+            _, im, fx, fy = fr[-1]
+            put(f'n{d}', downscale(im, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    put('clearbox', downscale(Image.open(os.path.join(fp, 'clearBox.png')).convert('RGBA'), SCREEN_SCALE))
+    sel = Sparrow(os.path.join(fp, 'freeplaySelector.png'), os.path.join(fp, 'freeplaySelector.xml')).prefix('arrow pointer loop')
+    if sel:
+        put('arrow', downscale(sel[0][1], SCREEN_SCALE))
+    for d in ('easy', 'normal', 'hard', 'erect', 'nightmare'):
+        png = os.path.join(fp, f'freeplay{d}.png')
+        xml = png[:-4] + '.xml'
+        if os.path.exists(xml):
+            fr = Sparrow(png, xml).frames
+            im = fr[0][1] if fr else None
+        else:
+            im = Image.open(png).convert('RGBA') if os.path.exists(png) else None
+        if im is not None:
+            put('d' + d, downscale(im, SCREEN_SCALE), -im.width * SCREEN_SCALE / 2, -im.height * SCREEN_SCALE / 2)
+    albums = set()
+    songs_dir = os.path.join(ASSETS, 'preload', 'data', 'songs')
+    for song in sorted(os.listdir(songs_dir)):
+        meta = os.path.join(songs_dir, song, f'{song}-metadata.json')
+        if os.path.exists(meta):
+            album = json.load(open(meta, encoding='utf-8'))['playData'].get('album')
+            if album:
+                albums.add(album)
+                texts.append(f'album|{song}|{album}')
+    roll = os.path.join(fp, 'albumRoll')
+    for album in sorted(albums):
+        cover = os.path.join(roll, album + '.png')
+        if os.path.exists(cover):
+            put('a' + album, downscale(Image.open(cover).convert('RGBA'), SCREEN_SCALE * 1.05))
+        title = os.path.join(roll, album + '-text')
+        if os.path.exists(title + '.xml'):
+            fr = Sparrow(title + '.png', title + '.xml').prefix('idle0')
+            if fr:
+                _, im, fx, fy = fr[0]
+                put('t' + album, downscale(im, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    atl.write(gfx)
 
 
 def bake_stickers(gfx, out):
@@ -1203,7 +1262,6 @@ def bake_story(gfx, out):
     arrows = Sparrow(os.path.join(img, 'storymenu', 'ui', 'arrows.png'), os.path.join(img, 'storymenu', 'ui', 'arrows.xml'))
     for f in sorted({n.rstrip('0123456789') for n, *_ in arrows.frames}):
         _sparrow_anim(ui, arrows, f.replace(' ', ''), f, SCREEN_SCALE * 0.9, origin='center')
-    ui.write(gfx)
     lines = []
     order = ['tutorial', 'week1', 'week2', 'week3', 'week4', 'week5', 'week6', 'week7', 'weekend1', 'sserafim']
     for wid in order:
@@ -1215,6 +1273,7 @@ def bake_story(gfx, out):
         title = os.path.join(img, lv['titleAsset'] + '.png')
         if os.path.exists(title):
             _image_anim(atl, 'title', title, SCREEN_SCALE)
+            _image_anim(ui, 'wt-' + wid, title, SCREEN_SCALE * 0.8)  # the week list on the bottom screen
         props = []
         for k, prop in enumerate(lv.get('props', [])):
             png = os.path.join(img, prop['assetPath'] + '.png')
@@ -1231,6 +1290,7 @@ def bake_story(gfx, out):
         bg = lv.get('background', '#F9CF51')
         bg = bg if bg.startswith('#') else '#F9CF51'
         lines.append('|'.join([wid, lv.get('name', wid), bg, ','.join(lv.get('songs', [])), ';'.join(props)]))
+    ui.write(gfx)
     with open(os.path.join(out, 'weeks.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     return [song for line in lines for song in line.split('|')[3].split(',') if song]
