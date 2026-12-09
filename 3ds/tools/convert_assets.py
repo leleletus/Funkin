@@ -339,6 +339,9 @@ def _mul_affine(p, c):
 
 # Nene's A-Bot (nene.hxc / NeneBaseCharacter): the speaker she sits on, added by her script. Its parts go into her
 # atlas as "ab-*" animations, placed in her animation space the way the script places them on her sprite.
+# Layers a character's script hides in its Animate atlas (getAtlasSettings / onSymbolCreate): drawn by nobody and left
+# out of the bounds, like flixel-animate's hidden layers.
+HIDDEN_LAYERS = {'monster': ('HAT',)}
 ABOT_CHARS = {'nene', 'nene-christmas', 'nene-dark', 'nene-tankmen'}
 ABOT_DIR = os.path.join(ASSETS, 'shared', 'images', 'characters', 'abot')
 ABOT_VIZ_X = [0, 59, 56, 66, 54, 52, 51]  # ABotVis: the bars' steps from left to right
@@ -537,7 +540,7 @@ def bake_character(char_id, zoom, out_dir):
             folder = asset_path(ref, '')
             if folder is None or not os.path.isdir(folder):
                 return []
-            atlas = sources.setdefault(folder, AnimateAtlas(folder))
+            atlas = sources.setdefault(folder, AnimateAtlas(folder, HIDDEN_LAYERS.get(char_id, ())))
             refs = atlas.label_frames(anim['prefix'])
             if anim.get('frameIndices'):
                 refs = [refs[i] for i in anim['frameIndices'] if i < len(refs)]
@@ -633,7 +636,7 @@ def bake_character(char_id, zoom, out_dir):
             # flixel-animate: the sprite's frame is the box of the whole main timeline, so Flixel's characterOrigin
             # (centre bottom of the frame) is the centre bottom of that box (checked against the game's own numbers).
             folder = asset_path(main_ref, '')
-            aa = sources.get(folder) or (AnimateAtlas(folder) if folder and os.path.isdir(folder) else None)
+            aa = sources.get(folder) or (AnimateAtlas(folder, HIDDEN_LAYERS.get(char_id, ())) if folder and os.path.isdir(folder) else None)
             if aa is not None:
                 bx0, by0, bx1, by1 = aa.bounds()
                 ox = (bx0 + bx1) / 2 * scale

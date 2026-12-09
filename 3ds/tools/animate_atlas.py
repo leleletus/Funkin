@@ -80,7 +80,9 @@ def _short(o):
 
 
 class AnimateAtlas:
-    def __init__(self, folder):
+    def __init__(self, folder, hidden_layers=()):
+        # Layer name prefixes a character's script hides (monster.hxc: "HAT"); left out of drawing and bounds.
+        self.hidden_layers = tuple(hidden_layers)
         with open(os.path.join(folder, 'Animation.json'), encoding='utf-8-sig') as f:
             self.anim = json.load(f)
         if 'ANIMATION' in self.anim:
@@ -126,6 +128,8 @@ class AnimateAtlas:
         for layer in reversed(layers):  # the first layer is drawn on top
             if layer.get('LT') == 'Clp':
                 continue  # a mask is not drawn, it clips the layers linked to it
+            if self.hidden_layers and str(layer.get('LN', '')).startswith(self.hidden_layers):
+                continue
             sub = []
             self._layer(layer, frame, matrix, sub, mark, inside)
             clip = clippers.get(layer.get('Clpb'))
