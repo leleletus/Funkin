@@ -132,6 +132,9 @@ static float splashMs[4] = {-1, -1, -1, -1};
 // HealthIcon.onStepHit: on every beat the icons grow by 20 % and shrink back over min(2 steps, 0.175 s).
 static float iconBopMs = 1e9f;
 static float charFadeInAt = -1; // stageMs when the characters started fading back in (Spooky Erect's lightning)
+static bool rainy; // Weekend 1's stages: the rain shader is drawn as thin falling streaks over the scene
+
+static void drawRain(void);
 static int trafficLast, trafficEvery = 8; // phillyStreets.hxc changeLights()
 // phillyTrain.hxc: lightColors, a new one every 4 beats; the windows fade during the 4 beats.
 static const u32 PHILLY_COLORS[5] = {0x31A2FD, 0x31FD8C, 0xFB33F5, 0xFBA633, 0xFD4531};
@@ -496,6 +499,15 @@ static bool blazinReact(int kind, bool miss)
 static void singAll(int side, int dir, bool miss, int kind)
 {
   if (side == 0 && blazinReact(kind, miss)) return;
+  // darnell.hxc / pico-playable.hxc: 2hot's can (40-42 Darnell's lightCan, kickCan, kneeCan; 43-44 Pico's cock and
+  // shot, shootMISS when the shot is missed).
+  if (kind >= 40 && kind <= 44)
+  {
+    static const char *CAN_ANIM[5] = {"lightCan", "kickCan", "kneeCan", "cock", "shoot"};
+    Character *c = &chars[kind <= 42 ? 1 : 0];
+    charPlayEvent(c, miss && kind >= 43 ? "shootMISS" : CAN_ANIM[kind - 40]);
+    return;
+  }
   for (int i = 0; i < NCHARS; i++)
   {
     // sserafim-sakura.hxc: her note kinds (Boyfriend's poses and the joint ones) play whoever is set to sing.
@@ -1056,6 +1068,7 @@ bool playEnter(int index, const char *d)
     }
   }
   blazinStage = strcmp(song->stage, "phillyBlazin") == 0;
+  rainy = blazinStage || strncmp(song->stage, "phillyStreets", 13) == 0;
   for (int i = 0; blazinStage && i < 3; i++)
   {
     snprintf(path, sizeof(path), DATA "/sfx/Lightning%d.pcm", i + 1);
@@ -1886,7 +1899,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
   iconBopMs += dt;
   for (int i = 0; i < NCHARS; i++)
     charUpdate(&chars[i], dt);
-  if (sserafim || blazinStage || spooky) sserafimUpdate(dt); // stage script clock and prop fades
+  if (sserafim || blazinStage || spooky || rainy) sserafimUpdate(dt); // stage script clock and prop fades
   if (blazinStage && st.started && (lightningIn -= dt) <= 0)
   {
     lightningIn = 7000 + rand() % 8000;
@@ -2163,6 +2176,23 @@ static void drawDeath(void)
   }
 }
 
+// RuntimeRainShader, cheaply: 64 thin streaks slanted a little, falling across the screen and wrapping around; their
+// positions come from a fixed pseudo-random table, so nothing is stored or allocated.
+static void drawRain(void)
+{
+  float t = stageMs > 0 ? stageMs : (float)st.songPos;
+  for (int i = 0; i < 64; i++)
+  {
+    u32 h = (u32)i * 2654435761u;
+    float speed = 380 + (h >> 24) % 220;              // px per second
+    float x = (float)((h >> 8) % 460) - 30;
+    float y = fmodf((float)((h >> 16) % 240) + t * speed / 1000.0f, 260.0f) - 20;
+    float len = 8 + (h % 9);
+    float sx = x - y * 0.18f;
+    C2D_DrawLine(sx, y, C2D_Color32(210, 220, 235, 0), sx - len * 0.18f, y + len, C2D_Color32(210, 220, 235, 110), 1.0f, 0.44f);
+  }
+}
+
 void playDraw(void)
 {
   if (cutMode != CUT_NONE && cutMode != CUT_DIALOGUE)
@@ -2310,6 +2340,7 @@ void playDraw(void)
     depth += 0.005f;
   }
   atlasShade = 0.0f;
+  if (rainy) drawRain(); // phillyStreets / phillyBlazin's rain shader, as falling streaks
   if (whiteMs >= 0 && whiteLen > 0) // camGame.flash: white, fading over its duration
     C2D_DrawRectSolid(-TOP_W, -TOP_H, 0.45f, TOP_W * 3, TOP_H * 3, C2D_Color32(255, 255, 255, (u8)(255 * (1 - whiteMs / whiteLen))));
   if (flashMs < 400)

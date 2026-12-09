@@ -577,7 +577,7 @@ def bake_character(char_id, zoom, out_dir):
                         # Blazin's fight (pico-blazin / darnell-blazin)
                         r'|block|dodge|fakeout|taunt|punch(High|Low)[12]|hit(High|Low|Spin)|uppercut(Prep|Hit)?|pissed|cringe'
                         # PlayAnimation events and Pico's gun (pico-playable: burpSmile in Guns Pico Mix, cock / shoot)
-                        r'|burp\w*|cock|shoot|shootMISS)$')
+                        r'|burp\w*|cock|shoot|shootMISS|lightCan|kickCan|kneeCan|laugh)$')
     origin = None
     frame_h = 0
     # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
@@ -1756,6 +1756,9 @@ BLAZIN_KINDS = ['punchlow', 'punchlowblocked', 'punchlowdodged', 'punchlowspin',
                 'dodgespin', 'hithigh', 'hitlow', 'hitspin', 'picouppercutprep', 'picouppercut', 'darnelluppercutprep',
                 'darnelluppercut', 'idle', 'fakeout', 'taunt', 'tauntforce', 'reversefakeout']
 NOTE_KINDS.update({'weekend-1-' + k: 10 + i for i, k in enumerate(BLAZIN_KINDS)})
+# 2hot's can: Darnell lights, kicks and knees it (opponent notes), Pico cocks and fires (player notes).
+NOTE_KINDS.update({'weekend-1-lightcan': 40, 'weekend-1-kickcan': 41, 'weekend-1-kneecan': 42, 'weekend-1-cockgun': 43,
+                   'weekend-1-firegun': 44})
 ICON_IDS = set()  # health icons named by SetHealthIcon events
 STYLES = {'funkin'}  # note styles used by the converted songs
 PLAYERS = set()  # characters that play as the player: Stage.hx flips them the other way (flipX = !data.flipX)
