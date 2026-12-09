@@ -167,17 +167,29 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 | Fuentes del juego | Fuente del sistema de la consola |
 | Mods (Polymod, scripts `.hxc`) | Fuera (no hay intérprete de Haxe) |
 
-## Notas de fidelidad (cómo se comprobó)
+## Reglas medidas contra el juego original
 
-- **Bocas de Spaghetti:** la posición se calcula como flixel-animate (`FlxSpriteElement` toma solo la posición del símbolo "mouth" y le suma su rotación; el sprite se dibuja desde la esquina de sus límites, con flipX dentro de su caja, rotado alrededor de su centro y menos su `offset`). Se verificó componiendo las cinco caras en el PC.
-- **Yunjin:** su posición del script más (+28, −60) px del juego, medido para que la puerta de su patada (kick2, cuadro 22) caiga exactamente sobre la puerta fija `truckDoor` (99,8 % de coincidencia). El origen que el juego usa para los personajes de Animate (su hitbox) y el del motor (base del primer cuadro de idle) difieren en eso para ella.
-- **Tintes de color:** en Azahar los tintes con mezcla de color (`C2D_PlainImageTint` con *blend*) no se ven, solo la transparencia. Por eso el oscurecido de Spaghetti es una capa negra y el color del polvo se aplica al convertir. Las luces de colores que laten detrás del camión se ven blancas en Azahar; falta comprobar en la consola real si allí sí toman color.
+Se comprobaron con la build de desarrollo de Switch en Citron: el escenario `REFCAPTURE=<canción>:<variante>:<dificultad>:<segundo>,...` guarda una captura de 1280x720 en `logs/screens/` y escribe en `deep_engine_trace.log` los números reales de cada personaje (`x`, `y`, `width`, `height`, `offset`, `origin`, `scale`, foco de cámara, límites de la línea de tiempo). `3ds/tools/compare_reference.py` superpone esa captura con la de la 3DS en el mismo segundo de la canción (`SHOTS=<segundos>` en `run_azahar_test.sh`). Las reglas, todas en el convertidor y el motor (no hay ajustes a mano), son:
+
+- **Origen de un personaje** (`Stage.addCharacter`): la base centrada de su cuadro. En Sparrow, el cuadro entero con sus márgenes (`frameWidth`, `frameHeight`); en Animate, la caja de toda la línea de tiempo (flixel-animate la usa como cuadro). Esa caja cuenta las máscaras (`Clp`/`Clpb`, recortadas a la máscara) y el desenfoque de los *movie clips* (`F`: `BLF`), como `getWholeBounds`. Coincide con el juego en los 11 personajes medidos.
+- **Offsets globales** (`offsets` del JSON del personaje): cuentan dos veces. Primero `Stage.addCharacter` los suma a `x, y` sin escalar, y luego `Bopper.getScreenPosition` resta `(animOffsets − globalOffsets) × escala` al dibujar. El foco de la cámara solo los cuenta una vez: pies + offsets + `cameraOffsets` − media altura del cuadro. Los personajes que añade el script de un escenario (Yunjin, Chaewon, Eunchae) no reciben el primero.
+- **Escala del escenario para un personaje** (`scale` en `characters` del escenario; Blazin: 1,75): afecta al cuadro, no a los offsets del primer paso. Por eso el formato de atlas es `FAT3`, con los offsets y la altura del cuadro aparte.
+- **Cámara:** `FocusCamera` con punto fijo (`char: -1`), desplazamiento x/y y curva (`INSTANT`, `CLASSIC`, `expo`/`quad`/`sine`...).
+- **"Sick!!" y combo** (`PopUpStuff`, en la cámara del HUD): la calificación centrada en (607, 264) y los números centrados en (631 − 36·n, 376). Blazin los desplaza (480, −50) y Spaghetti no los muestra.
+- **Iconos:** laten en cada pulso (+20 %, vuelven en `min(2 pasos, 0,175 s)`), a ±49 px de la división de la barra.
+- **Voces:** si no existe `Voices-<personaje>`, el juego prueba quitando la última parte del nombre (`bf-car` → `bf`, `pico-playable` → `pico`); el convertidor hace lo mismo.
+- **Resultados** (`ResultState`): el vídeo lleva el fondo, el personaje, el equipo de sonido, el título, las etiquetas y la barra superior con sus `zIndex`; el motor dibuja encima los números con los sprites del juego. La puntuación queda en (70 + 65·i, 610) porque el grupo de sprites suma su propia posición otra vez.
+- **Bocas de Spaghetti:** como `FlxSpriteElement`, que toma solo la posición del símbolo "mouth" y le suma su rotación; el sprite se dibuja desde la esquina de sus límites, con flipX dentro de su caja, rotado alrededor de su centro y menos su `offset`.
+- **Tintes de color:** en Azahar no se ven (solo la transparencia). Por eso los oscurecidos son capas negras, y los colores del polvo y de los números de resultados se aplican al convertir.
+- **Datos por escenario que vienen de scripts** (`STAGE_SCRIPTS` en el convertidor): capas que empiezan ocultas, añadidas o en pantalla, y personajes extra. Están Spaghetti, Blazin y Spooky Erect; al actualizar el juego, ahí se añade lo que traiga un script nuevo.
+
+## Hardware real (New 3DS, 2026-12-09)
+
+La prueba de *Opciones → Performance test* (cada canción y versión en botplay) se pasó en la consola del usuario. Resultados de las 61 versiones: media de **59,7 FPS**, mínimo 57,5 (Dadbattle Erect), ninguna por debajo de 55. CPU: 1,2 ms de media y 9,8 ms en el peor cuadro. GPU: 4,4 ms de media (7,6 como máximo). Audio: 6 % de un núcleo. Textura máxima: 13,7 MB (Spaghetti). El registro está en `3ds/build-data/hw-logs/log-real.txt`, que no se versiona.
 
 ## Siguientes pasos
 
-0. **Cinemática inicial de Spaghetti:** en el juego es una animación dentro del escenario (26 s, `cutscene/cutsceneMain` con GF y Boyfriend levantándose, la cámara moviéndose y `startCutscene.ogg`). Falta componerla como vídeo, igual que los resultados; hoy la canción empieza como al reintentarla (sin la cinemática).
-
-1. **Prueba en la New 3DS real**, con el registro de una canción, una semana y una cinemática, para medir la CPU y el vídeo de verdad.
-2. **Freeplay más fiel:** los álbumes y los rangos de cada canción.
+1. **Lo que falta de algunos scripts:** la lata que vuela en 2hot (`SpraycanAtlasSprite`), los tanquistas que corren en Stress (`TankmanSpriteGroup`, salen de la partitura `picospeaker`) y los shaders de luz de las versiones Erect (solo se imita la oscuridad de Spooky Erect).
+2. **Freeplay:** la cápsula completa (BPM, semana, número de dificultad, rango) y el porcentaje de cada canción.
 3. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
 4. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.
