@@ -653,12 +653,22 @@ static void freeplayDraw(void)
     int y = 90 + (i - freeSel) * 24;
     if (y < -20 || y > 196) continue;
     SongInfo *first = &songs[rows[i].variant[0]];
-    if (i == freeSel) C2D_DrawRectSolid(4, y - 3, 0.2f, BOT_W - 8, 22, rgba(255, 255, 255, 40));
+    // The game's song capsule behind each row (SongMenuItem), the selected one lit.
+    int cap = atlasFind(&art, i == freeSel ? "capsuleSel" : "capsuleUnsel");
+    if (cap >= 0)
+    {
+      // Stretched to the list's width and the row's height.
+      const AtlasFrame *fr = &art.frames[art.anims[cap].frames[0]];
+      float sx = 300.0f / fr->sub.width, sy = 23.0f / fr->sub.height;
+      atlasDrawFrameXY(&art, art.anims[cap].frames[0], 10 - fr->left * sx, y - 4 - fr->top * sy, 0.2f, sx, sy);
+    }
+    else if (i == freeSel)
+      C2D_DrawRectSolid(4, y - 3, 0.2f, BOT_W - 8, 22, rgba(255, 255, 255, 40));
     char name[32];
     snprintf(name, sizeof(name), "icon-%s", first->opponent);
     int ia = atlasFind(&art2, name);
-    if (ia >= 0) atlasDrawFrameScaled(&art2, art2.anims[ia].frames[0], 290, y + 8, 0.3f, 1.0f, 0.45f);
-    text(first->name, 16, y, 0.55f, i == freeSel ? rgba(255, 230, 120, 255) : WHITE, 0);
+    if (ia >= 0) atlasDrawFrameScaled(&art2, art2.anims[ia].frames[0], 286, y + 8, 0.3f, 1.0f, 0.45f);
+    text(first->name, 44, y, 0.55f, i == freeSel ? rgba(255, 255, 255, 255) : rgba(200, 200, 220, 255), 0);
   }
   drawBottomHint("A: play  L/R pad: difficulty  X: character  B: back");
 }

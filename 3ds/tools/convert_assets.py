@@ -642,6 +642,17 @@ def bake_freeplay(gfx, out):
                     im, left, top = got
                     ids.append(atl.add_frame(downscale(im, 0.5), round(left / 2), round(top / 2)))
             atl.add_anim(name, ids, 12, loop)
+        # The song capsules (SongMenuItem), sized for the bottom screen list.
+        cap_name = 'freeplayCapsule_pico' if player == 'pico' else 'freeplayCapsule'
+        cap_png = os.path.join(img, 'freeplayCapsule', 'capsule', cap_name + '.png')
+        if os.path.exists(cap_png):
+            caps = Sparrow(cap_png, cap_png[:-4] + '.xml')
+            for name, prefix in (('capsuleSel', 'mp3 capsule w backing0'), ('capsuleUnsel', 'mp3 capsule w backing NOT SELECTED')):
+                fr = caps.prefix(prefix)
+                if fr:
+                    _, im, fx, fy = fr[0]
+                    im = downscale(im, 300 / im.width)
+                    atl.add_anim(name, [atl.add_frame(im, 0, 0)], 1)
         bg = os.path.join(img, f'freeplayBGweek1-{player}.png')
         if os.path.exists(bg):
             _image_anim(atl, 'bgArt', bg, 0, origin='topleft', size=(300, 188))
