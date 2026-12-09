@@ -8,6 +8,7 @@
 
 #include "chart.h"
 #include "cutscene.h"
+#include "dialogue.h"
 
 #define MAX_PROPS 48
 
@@ -86,9 +87,10 @@ static int lastBeat, lastCountdown;
 static double lastAudioPos;
 static u64 lastAudioTick, startTick;
 static SongInfo *song;
-static enum { CUT_NONE, CUT_START, CUT_END } cutMode;
+static enum { CUT_NONE, CUT_START, CUT_END, CUT_DIALOGUE } cutMode;
 static bool endCutsceneDone;
 static bool startCutscene(const char *when);
+static void openSongAudio(void);
 static int songIndex;
 static char diff[16];
 
@@ -207,6 +209,7 @@ static void charFocus(int who)
 void playExit(void)
 {
   cutsceneStop();
+  dialogueStop();
   if (death != DEATH_NONE) leaveDeath();
   cutMode = CUT_NONE;
   audioClose(0);
@@ -367,6 +370,14 @@ bool playEnter(int index, const char *d)
   cutMode = CUT_NONE;
   endCutsceneDone = false;
   if (startCutscene("start")) logLine("story cutscene before %s", song->id);
+  else if (storyWeek >= 0)
+  {
+    // Week 6: the conversation before the song (the songs' scripts call startConversation).
+    audioClose(0);
+    audioClose(1);
+    if (dialogueStart(song->id)) cutMode = CUT_DIALOGUE;
+    else openSongAudio();
+  }
   st.loadMs = (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC;
   st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes +
                   icons.textureBytes) / 1024;
@@ -659,6 +670,16 @@ static Scene finishSong(void)
 
 Scene playUpdate(float dt, u32 down, u32 held)
 {
+  if (cutMode == CUT_DIALOGUE)
+  {
+    for (int i = 0; i < 3; i++)
+      charUpdate(&chars[i], dt);
+    if (dialogueUpdate(dt, down)) return SCENE_PLAY;
+    cutMode = CUT_NONE;
+    openSongAudio();
+    resetSong(); // the countdown starts after the conversation
+    return SCENE_PLAY;
+  }
   if (cutMode != CUT_NONE)
   {
     if (cutsceneUpdate(dt, down)) return SCENE_PLAY;
@@ -1030,7 +1051,7 @@ static void drawPopup(void)
 
 bool playInCutscene(void)
 {
-  return cutMode != CUT_NONE;
+  return cutMode == CUT_START || cutMode == CUT_END; // video cutscenes draw both screens
 }
 
 static void drawDeath(void)
@@ -1053,7 +1074,7 @@ static void drawDeath(void)
 
 void playDraw(void)
 {
-  if (cutMode != CUT_NONE)
+  if (cutMode != CUT_NONE && cutMode != CUT_DIALOGUE)
   {
     cutsceneDraw();
     return;
@@ -1118,6 +1139,7 @@ void playDraw(void)
   drawNotes();
   drawHealth();
   C2D_ViewReset();
+  if (cutMode == CUT_DIALOGUE) dialogueDraw();
   u32 white = C2D_Color32(255, 255, 255, 255);
   if (!st.started && !st.dead)
   {
@@ -1154,4 +1176,9 @@ float playFirstPlayerNote(void)
   for (u32 i = 0; i < chart.noteCount; i++)
     if (chart.notes[i].lane < 4) return chart.notes[i].time;
   return 0;
+}
+
+bool playInDialogue(void)
+{
+  return cutMode == CUT_DIALOGUE;
 }

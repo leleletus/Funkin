@@ -74,6 +74,13 @@ class AtlasBuilder:
         self.meta = {}
 
     def add_frame(self, img, left=0, top=0):
+        # Crop to the visible pixels (exports often keep transparent margins): less texture memory, and layouts
+        # measure what is really drawn. The frame's position moves with the crop.
+        if img.mode == 'RGBA':
+            box = img.getchannel('A').getbbox()
+            if box and box != (0, 0, img.width, img.height):
+                img = img.crop(box)
+                left, top = left + box[0], top + box[1]
         key = hashlib.sha1(img.tobytes() + struct.pack('<ii', left, top) + struct.pack('<ii', *img.size)).digest()
         if key in self.hashes:
             return self.hashes[key]
@@ -671,6 +678,77 @@ def bake_stickers(gfx, out):
                 f.write(b'SFX1' + struct.pack('<II', 22050, len(pcm) // 2) + pcm)
 
 
+DIALOGUES = ['senpai', 'roses', 'thorns']  # story conversations (startConversation in the songs' scripts)
+
+
+def bake_dialogue(gfx, out, songs):
+    """Week 6 conversations: the boxes and portraits (pixel art) and the lines, for the dialogue before the song."""
+    base = os.path.join(ASSETS, 'preload', 'data', 'dialogue')
+    for conv in DIALOGUES:
+        if conv not in songs:
+            continue
+        data = json.load(open(os.path.join(base, 'conversations', conv + '.json'), encoding='utf-8'))
+        atl = AtlasBuilder('dialogue-' + conv, fmt='rgba4')
+        # Pixel art at its own size; the GPU draws it at 5.4 x 400/1280 with nearest filtering.
+        draw = 5.4 * SCREEN_SCALE
+        atl.meta = {'pixel': True, 'drawScale': draw}
+        boxes, speakers, lines = set(), set(), []
+        for entry in data['dialogue']:
+            boxes.add(entry['box'])
+            speakers.add(entry['speaker'])
+        box_text = {}
+        for b in sorted(boxes):
+            bd = json.load(open(os.path.join(base, 'boxes', b + '.json'), encoding='utf-8'))
+            sp = Sparrow(asset_path(bd['assetPath'], '.png', ['week6']), asset_path(bd['assetPath'], '.xml', ['week6']))
+            sc = float(bd.get('scale', 1)) * SCREEN_SCALE / draw
+            for an in bd['animations']:
+                frames = sp.prefix(an['prefix'])
+                ids = [atl.add_frame(downscale(img, sc, True), round(fx * sc), round(fy * sc)) for _, img, fx, fy in frames[:16]]
+                if ids:
+                    atl.add_anim(f'box-{b}-{an["name"]}', ids, int(an.get('frameRate', 24)), an['name'] in ('speaking', 'idle'))
+            box_text[b] = bd.get('text', {}).get('color', '#3F2021')
+        sides = {}
+        for spk in sorted(speakers):
+            sd = json.load(open(os.path.join(base, 'speakers', spk + '.json'), encoding='utf-8'))
+            sp = Sparrow(asset_path(sd['assetPath'], '.png', ['week6']), asset_path(sd['assetPath'], '.xml', ['week6']))
+            sc = float(sd.get('scale', 1)) * SCREEN_SCALE / draw
+            for an in sd['animations']:
+                frames = sp.prefix(an['prefix'])
+                ids = []
+                for _, img, fx, fy in frames[:12]:
+                    img = downscale(img, sc, True)
+                    if sd.get('flipX'):
+                        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+                    ids.append(atl.add_frame(img, round(fx * sc), round(fy * sc)))
+                if ids:
+                    atl.add_anim(f'sp-{spk}-{an["name"]}', ids, int(an.get('frameRate', 24)), False)
+            sides[spk] = 'L' if (sd.get('offsets') or [0, 0])[0] < 0 else 'R'
+        atl.write(gfx)
+        music = (data.get('music') or {}).get('asset', '')
+        backdrop = (data.get('backdrop') or {}).get('color', '#00000000')
+        text_lines = [f"{backdrop}|{music}"]
+        for entry in data['dialogue']:
+            txt = ' '.join(entry.get('text', [])).replace('|', '/').replace('\n', ' ')
+            text_lines.append('|'.join([entry['speaker'], entry.get('speakerAnimation', 'talk'), entry['box'],
+                                        entry.get('boxAnimation', 'speaking'), sides.get(entry['speaker'], 'L'),
+                                        box_text.get(entry['box'], '#3F2021'), txt]))
+        with open(os.path.join(gfx, f'dialogue-{conv}.txt'), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(text_lines) + '\n')
+        if music:
+            src = os.path.join(ASSETS, 'week6', 'music', music + '.ogg')
+            dst = os.path.join(out, 'music', music + '.ogg')
+            if os.path.exists(src) and not up_to_date(dst, src):
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2', dst],
+                               check=True)
+    for name, rel in (('pixelText', 'week6/sounds/pixelText.ogg'), ('clickText', 'shared/sounds/clickText.ogg')):
+        src = os.path.join(ASSETS, rel)
+        if os.path.exists(src):
+            pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-f', 's16le', '-ac', '1', '-ar', '22050', '-'],
+                                 check=True, capture_output=True).stdout
+            with open(os.path.join(out, 'sfx', name + '.pcm'), 'wb') as f:
+                f.write(b'SFX1' + struct.pack('<II', 22050, len(pcm) // 2) + pcm)
+
+
 def bake_charselect(gfx):
     img = os.path.join(ASSETS, 'preload', 'images', 'charSelect')
     atl = AtlasBuilder('charselect', fmt=ART_FORMAT)
@@ -1105,6 +1183,7 @@ def main():
     bake_credits(out)
     copy_intro_text(out)
     bake_videos(out, wanted)
+    bake_dialogue(gfx, out, wanted)
     if not args.no_results:
         bake_results(out)
     for st in sorted(stages):

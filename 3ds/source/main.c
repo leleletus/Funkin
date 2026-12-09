@@ -369,6 +369,23 @@ static u32 autotestInput(Scene scene, u32 down)
         if (strcmp(weeks[i].id, autotestWeek) == 0) storySelectWeek(i);
       return weekStep++, KEY_A;
     }
+    if (scene == SCENE_PLAY && playInDialogue())
+    {
+      // Read each line for a moment, then A (the first A completes the line, the second goes on).
+      static double lastA;
+      static int dialogueShots;
+      if (nowMs() - lastA > 1800)
+      {
+        lastA = nowMs();
+        if (dialogueShots < 6)
+        {
+          char name[24];
+          snprintf(name, sizeof(name), "dialogue-%d", dialogueShots++);
+          saveScreenshot(name);
+        }
+        return KEY_A;
+      }
+    }
     if (scene == SCENE_RESULTS && inScene > 2500)
     {
       saveScreenshot("week-results");

@@ -7,6 +7,7 @@ void playDraw(void);
 void playExit(void);
 bool playInCutscene(void);
 bool playInDeath(void);
+bool playInDialogue(void);
 float playFirstPlayerNote(void); // autotests
 
 // Read by the performance screen and the autotest log.
