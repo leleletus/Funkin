@@ -43,6 +43,8 @@ mkdir -p "$SD"
 rm -rf "$SD/funkin3ds"
 cp -r "$HERE/build-data/funkin3ds" "$SD/" && cp "$HERE/funkin3ds.3dsx" "$SD/" || exit 1
 echo "$SONG $DIFF $SECONDS_TO_PLAY" > "$SD/funkin3ds/autotest.txt"
+# SETTINGS="downscroll 1" (lines of settings.txt) tests with preferences changed
+[ -n "${SETTINGS:-}" ] && printf "%s\n" "$SETTINGS" > "$SD/funkin3ds/settings.txt"
 rm -f "$LOG"
 
 APPIMAGELAUNCHER_DISABLE=1 setsid "$APPIMAGE" "$SD/funkin3ds.3dsx" > /dev/null 2>&1 &

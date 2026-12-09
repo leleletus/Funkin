@@ -422,15 +422,6 @@ def bake_hud(out_dir):
     bar = Image.open(os.path.join(ASSETS, 'shared', 'images', 'healthBar.png')).convert('RGBA')
     bar = downscale(bar, SCREEN_SCALE)
     atl.add_anim('healthBar', [atl.add_frame(bar, -bar.width // 2, -bar.height // 2)], 1)
-    icons = os.path.join(ASSETS, 'preload', 'images', 'icons')
-    for name in sorted(os.listdir(icons)):
-        if not re.match(r'^icon-(bf|dad|gf)\.png$', name):
-            continue
-        img = Image.open(os.path.join(icons, name)).convert('RGBA')
-        half = img.width // 2
-        ids = [atl.add_frame(downscale(img.crop((k * half, 0, (k + 1) * half, img.height)), SCREEN_SCALE),
-                             -round(half * SCREEN_SCALE) // 2, -round(img.height * SCREEN_SCALE) // 2) for k in range(2)]
-        atl.add_anim(name[:-4], ids, 1)
     atl.write(out_dir)
 
 
@@ -484,7 +475,7 @@ def bake_title(gfx):
     atl.write(gfx)
 
 
-MAIN_ITEMS = [('storymode', 'Story Mode'), ('freeplay', 'Freeplay'), ('credits', 'Credits')]
+MAIN_ITEMS = [('storymode', 'Story Mode'), ('freeplay', 'Freeplay'), ('options', 'Options'), ('credits', 'Credits')]
 
 
 def bake_mainmenu(gfx):
@@ -541,6 +532,32 @@ def bake_story(gfx, out):
         f.write('\n'.join(lines) + '\n')
     return [song for line in lines for song in line.split('|')[3].split(',') if song]
 
+
+def bake_icons(gfx, chars):
+    """Health icons of every converted character: icon-<character id>, two frames (normal, losing)."""
+    folder = os.path.join(ASSETS, 'preload', 'images', 'icons')
+    atl = AtlasBuilder('icons', fmt='rgba4')
+    for c in sorted(chars):
+        path = os.path.join(ASSETS, 'preload', 'data', 'characters', c + '.json')
+        data = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+        icon = (data.get('healthIcon') or {}).get('id', c)
+        pixel = (data.get('healthIcon') or {}).get('isPixel', False)
+        # Like the game's HealthIcon: drop "-suffix" parts until an icon exists (bf-car -> bf), else "face".
+        while not os.path.exists(os.path.join(folder, f'icon-{icon}.png')) and '-' in icon:
+            icon = icon.rsplit('-', 1)[0]
+        png = os.path.join(folder, f'icon-{icon}.png')
+        if not os.path.exists(png):
+            png = os.path.join(folder, 'icon-face.png')
+        img = Image.open(png).convert('RGBA')
+        frames = max(1, img.width // img.height)
+        size = img.height
+        scale = 50 / size  # about 50 px, like the game's 150 px icons at 1/3
+        ids = []
+        for k in range(min(frames, 2)):
+            piece = downscale(img.crop((k * size, 0, (k + 1) * size, size)), scale, pixel)
+            ids.append(atl.add_frame(piece, -piece.width // 2, -piece.height // 2))
+        atl.add_anim('icon-' + c, ids, 1)
+    atl.write(gfx)
 
 def bake_countdown(atl):
     base = os.path.join(ASSETS, 'shared', 'images', 'ui', 'countdown', 'funkin')
@@ -702,6 +719,7 @@ def main():
     # Characters are baked at zoom 1; the engine applies each stage's camera zoom when it draws them.
     for c in sorted(chars):
         bake_character(c, 1.0, gfx)
+    bake_icons(gfx, chars)
     bake_hud(gfx)
     with open(os.path.join(out, 'songs.txt'), 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')

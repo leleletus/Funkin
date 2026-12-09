@@ -157,3 +157,30 @@ void animDraw(const Anim *a, float x, float y, float depth, float alpha)
   const AtlasAnim *an = &a->atlas->anims[a->anim];
   atlasDrawFrame(a->atlas, an->frames[animFrame(a)], x - an->offX, y - an->offY, depth, alpha);
 }
+
+// ------------------------------------------------------------------ settings
+
+Settings settings = {false, true, 0};
+
+void settingsLoad(void)
+{
+  FILE *f = fopen(DATA "/settings.txt", "r");
+  if (!f) return;
+  char key[32];
+  int v;
+  while (fscanf(f, "%31s %d", key, &v) == 2)
+  {
+    if (strcmp(key, "downscroll") == 0) settings.downscroll = v;
+    else if (strcmp(key, "ghostTapping") == 0) settings.ghostTapping = v;
+    else if (strcmp(key, "noteOffset") == 0) settings.noteOffset = v;
+  }
+  fclose(f);
+}
+
+void settingsSave(void)
+{
+  FILE *f = fopen(DATA "/settings.txt", "w");
+  if (!f) return;
+  fprintf(f, "downscroll %d\nghostTapping %d\nnoteOffset %d\n", settings.downscroll, settings.ghostTapping, settings.noteOffset);
+  fclose(f);
+}

@@ -133,15 +133,16 @@ static void titleDraw(void)
 
 // ------------------------------------------------------------------ main menu
 
-static const char *MAIN_ITEMS[3] = {"storymode", "freeplay", "credits"};
-static const Scene MAIN_TARGETS[3] = {SCENE_STORY, SCENE_FREEPLAY, SCENE_CREDITS};
+#define MAIN_COUNT 4
+static const char *MAIN_ITEMS[MAIN_COUNT] = {"storymode", "freeplay", "options", "credits"};
+static const Scene MAIN_TARGETS[MAIN_COUNT] = {SCENE_STORY, SCENE_FREEPLAY, SCENE_OPTIONS, SCENE_CREDITS};
 static int mainSel;
-static Anim mainItems[3];
+static Anim mainItems[MAIN_COUNT];
 static float mainScrollY;
 
 static void setMainItems(void)
 {
-  for (int i = 0; i < 3; i++)
+  for (int i = 0; i < MAIN_COUNT; i++)
   {
     char name[32];
     snprintf(name, sizeof(name), "%s%s", MAIN_ITEMS[i], i == mainSel ? "Selected" : "Idle");
@@ -162,7 +163,7 @@ static Scene mainUpdate(float dt, u32 down)
   {
     if (down & (KEY_DOWN | KEY_UP))
     {
-      mainSel = (mainSel + ((down & KEY_DOWN) ? 1 : 2)) % 3;
+      mainSel = (mainSel + ((down & KEY_DOWN) ? 1 : MAIN_COUNT - 1)) % MAIN_COUNT;
       sfxPlay(sfxScroll, 0.6f);
       setMainItems();
     }
@@ -173,9 +174,9 @@ static Scene mainUpdate(float dt, u32 down)
       return SCENE_TITLE;
     }
   }
-  for (int i = 0; i < 3; i++)
+  for (int i = 0; i < MAIN_COUNT; i++)
     animUpdate(&mainItems[i], dt);
-  mainScrollY += ((mainSel - 1) * 8 - mainScrollY) * (1 - powf(0.001f, dt / 1000));
+  mainScrollY += ((mainSel - 1.5f) * 8 - mainScrollY) * (1 - powf(0.001f, dt / 1000));
   return confirmTick(dt, SCENE_MAINMENU, 900);
 }
 
@@ -187,15 +188,16 @@ static void mainDraw(void)
   bool magenta = confirmMs >= 0 && ((int)(confirmMs / 80) % 2 == 0);
   int bg = atlasFind(&art, magenta ? "menuBGMagenta" : "menuBG");
   if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 200, 120 - mainScrollY, 0.1f, 1.0f);
-  for (int i = 0; i < 3; i++)
+  for (int i = 0; i < MAIN_COUNT; i++)
   {
     if (confirmMs >= 0 && i != mainSel && confirmMs > 100) continue; // the others fade out
     if (confirmMs >= 0 && i == mainSel && (int)(confirmMs / 60) % 2) continue;
-    animDraw(&mainItems[i], 200, 70 + i * 50 - mainScrollY, 0.3f, 1.0f);
+    animDraw(&mainItems[i], 200, 50 + i * 47 - mainScrollY, 0.3f, 1.0f);
   }
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
-  static const char *desc[3] = {"Play the weeks in order,\nwith the story cutscenes' songs.", "Pick any song and difficulty.", "The people who made the game."};
+  static const char *desc[MAIN_COUNT] = {"Play the weeks in order,\nwith their cutscenes.", "Pick any song and difficulty.", "Downscroll, ghost tapping\nand note offset.",
+                                         "The people who made the game."};
   text(desc[mainSel], BOT_W / 2, 80, 0.55f, WHITE, C2D_AlignCenter);
   drawBottomHint("Up/Down: choose   A: select   B: back");
 }
@@ -356,7 +358,7 @@ static int freeSel;
 static void freeplayEnter(void)
 {
   atlasLoad(&art, DATA "/gfx", "mainmenu");
-  atlasLoad(&art2, DATA "/gfx", "hud");
+  atlasLoad(&art2, DATA "/gfx", "icons");
   menuMusic();
   storyWeek = -1;
 }
@@ -487,6 +489,72 @@ static void creditsDraw(void)
   drawBottomHint("Up/Down: scroll   B: back");
 }
 
+// ------------------------------------------------------------------ options
+
+static int optSel;
+
+static void optionsEnter(void)
+{
+  atlasLoad(&art, DATA "/gfx", "mainmenu");
+  menuMusic();
+}
+
+static Scene optionsUpdate(float dt, u32 down)
+{
+  (void)dt;
+  if (down & (KEY_UP | KEY_DOWN))
+  {
+    optSel = (optSel + ((down & KEY_DOWN) ? 1 : 2)) % 3;
+    sfxPlay(sfxScroll, 0.6f);
+  }
+  int dir = (down & (KEY_RIGHT | KEY_A)) ? 1 : (down & KEY_LEFT) ? -1 : 0;
+  if (dir)
+  {
+    if (optSel == 0) settings.downscroll = !settings.downscroll;
+    if (optSel == 1) settings.ghostTapping = !settings.ghostTapping;
+    if (optSel == 2)
+    {
+      settings.noteOffset += dir * 5;
+      if (settings.noteOffset > 300) settings.noteOffset = 300;
+      if (settings.noteOffset < -300) settings.noteOffset = -300;
+    }
+    sfxPlay(sfxScroll, 0.6f);
+  }
+  if (down & KEY_B)
+  {
+    settingsSave();
+    sfxPlay(sfxCancel, 0.6f);
+    return SCENE_MAINMENU;
+  }
+  return SCENE_OPTIONS;
+}
+
+static void optionsDraw(void)
+{
+  C2D_TargetClear(top, rgba(0, 0, 0, 255));
+  C2D_SceneBegin(top);
+  int bg = atlasFind(&art, "menuDesat");
+  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 200, 120, 0.1f, 1.0f);
+  C2D_DrawRectSolid(0, 0, 0.15f, TOP_W, TOP_H, rgba(0xEA, 0x71, 0xFD, 120));
+  text("OPTIONS", 200, 20, 1.0f, WHITE, C2D_AlignCenter);
+  char line[64];
+  const char *names[3] = {"Downscroll", "Ghost Tapping", "Note Offset"};
+  for (int i = 0; i < 3; i++)
+  {
+    if (i == 0) snprintf(line, sizeof(line), "%s:  %s", names[i], settings.downscroll ? "ON" : "OFF");
+    else if (i == 1) snprintf(line, sizeof(line), "%s:  %s", names[i], settings.ghostTapping ? "ON" : "OFF");
+    else snprintf(line, sizeof(line), "%s:  %d ms", names[i], settings.noteOffset);
+    text(line, 200, 80 + i * 40, i == optSel ? 0.85f : 0.7f, i == optSel ? rgba(255, 255, 140, 255) : WHITE, C2D_AlignCenter);
+  }
+  C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
+  C2D_SceneBegin(bottom);
+  static const char *help[3] = {"Notes come from the top and the\nstrumline sits at the bottom.",
+                                "Pressing a key with no note\nis not counted as a miss.",
+                                "Move the notes if they feel early\nor late (positive: later)."};
+  text(help[optSel], BOT_W / 2, 80, 0.55f, WHITE, C2D_AlignCenter);
+  drawBottomHint("Up/Down: choose   Left/Right/A: change   B: save");
+}
+
 // ------------------------------------------------------------------ results
 
 static const char *rankName(const ResultData *r, u32 *color)
@@ -581,6 +649,7 @@ void menuEnter(Scene s)
     case SCENE_STORY: storyEnter(); break;
     case SCENE_FREEPLAY: freeplayEnter(); break;
     case SCENE_CREDITS: creditsEnter(); break;
+    case SCENE_OPTIONS: optionsEnter(); break;
     case SCENE_RESULTS: resultsEnter(); break;
     default: break;
   }
@@ -603,6 +672,7 @@ Scene menuUpdate(Scene s, float dt, u32 down, u32 held)
     case SCENE_STORY: return storyUpdate(dt, down);
     case SCENE_FREEPLAY: return freeplayUpdate(dt, down);
     case SCENE_CREDITS: return creditsUpdate(dt, down, held);
+    case SCENE_OPTIONS: return optionsUpdate(dt, down);
     case SCENE_RESULTS: return resultsUpdate(dt, down);
     default: return s;
   }
@@ -617,6 +687,7 @@ void menuDraw(Scene s)
     case SCENE_STORY: storyDraw(); break;
     case SCENE_FREEPLAY: freeplayDraw(); break;
     case SCENE_CREDITS: creditsDraw(); break;
+    case SCENE_OPTIONS: optionsDraw(); break;
     case SCENE_RESULTS: resultsDraw(); break;
     default: break;
   }

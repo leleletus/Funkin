@@ -246,6 +246,9 @@ static u32 autotestInput(Scene scene, u32 down)
       KEY_SELECT,            // skip to the results
       KEY_A,                 // freeplay
       KEY_B,                 // main menu
+      KEY_DOWN, KEY_A,       // options
+      KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_UP, // note offset +5, back to the top
+      KEY_B,                 // save, main menu
       KEY_DOWN, KEY_A,       // credits
       KEY_B,                 // main menu
       KEY_B,                 // title
@@ -290,6 +293,7 @@ int main(void)
   remove(DATA "/log.txt");
   bool audioOk = audioInit();
   loadLists();
+  settingsLoad();
   if (audioOk) loadSounds();
   logLine("start songs=%d weeks=%d audio=%d linearFree=%luKB", songCount, weekCount, audioOk, (unsigned long)linearFreeKB());
 

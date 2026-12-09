@@ -18,7 +18,10 @@
 #define SCORE_HOLD_PER_SEC 250.0f
 #define HEALTH_HOLD_PER_SEC (0.06f * HEALTH_MAX)
 #define HEALTH_MISS (-0.04f * HEALTH_MAX)
-#define STRUM_Y 25.0f
+#define STRUM_Y_UP 25.0f
+#define STRUM_Y_DOWN 207.0f
+#define STRUM_Y (settings.downscroll ? STRUM_Y_DOWN : STRUM_Y_UP)
+#define SCROLL_DIR (settings.downscroll ? -1.0f : 1.0f)
 
 static const char *DIR_NAMES[4] = {"Left", "Down", "Up", "Right"};
 static const char *SING[4] = {"singLEFT", "singDOWN", "singUP", "singRIGHT"};
@@ -44,7 +47,7 @@ typedef struct
   float scrollX, scrollY, scaleX, scaleY;
 } Prop;
 
-static Atlas hud, stageAtlas;
+static Atlas hud, stageAtlas, icons;
 static Chart chart;
 static Prop props[MAX_PROPS];
 static int propCount;
@@ -62,6 +65,7 @@ static struct
   float age;
 } popup;
 static u32 nextNote, nextEvent;
+static int pauseSel;
 static int lastBeat, lastCountdown;
 static double lastAudioPos;
 static u64 lastAudioTick, startTick;
@@ -181,6 +185,7 @@ void playExit(void)
   chartFree(&chart);
   atlasFree(&stageAtlas);
   atlasFree(&hud);
+  atlasFree(&icons);
   for (int i = 0; i < 3; i++)
     if (chars[i].loaded) atlasFree(&chars[i].atlas);
   memset(chars, 0, sizeof(chars));
@@ -231,6 +236,7 @@ bool playEnter(int index, int d)
   snprintf(path, sizeof(path), DATA "/songs/%s/%s.chart", song->id, diffName(diff));
   if (!chartLoad(&chart, path)) return false;
   atlasLoad(&hud, DATA "/gfx", "hud");
+  atlasLoad(&icons, DATA "/gfx", "icons");
   char name[48];
   snprintf(name, sizeof(name), "stage-%s", song->stage);
   atlasLoad(&stageAtlas, DATA "/gfx", name);
@@ -303,7 +309,8 @@ bool playEnter(int index, int d)
   endCutsceneDone = false;
   if (startCutscene("start")) logLine("story cutscene before %s", song->id);
   st.loadMs = (svcGetSystemTick() - t0) / (float)CPU_TICKS_PER_MSEC;
-  st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes) / 1024;
+  st.textureKB = (stageAtlas.textureBytes + chars[0].atlas.textureBytes + chars[1].atlas.textureBytes + chars[2].atlas.textureBytes + hud.textureBytes +
+                  icons.textureBytes) / 1024;
   logLine("enter play song=%s diff=%s load=%.0fms textures=%luKB linearFree=%luKB", song->id, diffName(diff), st.loadMs,
           (unsigned long)st.textureKB, (unsigned long)linearFreeKB());
   return true;
@@ -363,7 +370,18 @@ static void pressLane(int lane)
       break;
     }
   }
-  if (!best) return; // ghost tapping: no penalty, like the game's default
+  if (!best)
+  {
+    // Without ghost tapping, a press with no note is a miss (HEALTH_GHOST_MISS_PENALTY in the game).
+    if (!settings.ghostTapping && !botplay)
+    {
+      addHealth(HEALTH_MISS);
+      st.score -= 10;
+      sfxPlay(sfxMiss[rand() % 3], 0.4f);
+      charSing(&chars[0], lane, true);
+    }
+    return;
+  }
   float d = best->time - st.songPos;
   int j = judgeNote(d);
   best->hit = 1;
@@ -504,19 +522,36 @@ Scene playUpdate(float dt, u32 down, u32 held)
     return SCENE_PLAY;
   }
   if (st.finished) return finishSong();
-  if (down & KEY_START)
+  if ((down & KEY_START) && !st.paused)
   {
-    st.paused = !st.paused;
-    if (st.started) audioPause(st.paused);
+    st.paused = true;
+    pauseSel = 0;
+    if (st.started) audioPause(true);
+    return SCENE_PLAY;
   }
   if (st.paused)
   {
-    if (down & KEY_A)
+    // Pause menu: Resume, Restart Song, Exit to menu (B or START resume).
+    if (down & (KEY_UP | KEY_DOWN))
+    {
+      pauseSel = (pauseSel + ((down & KEY_DOWN) ? 1 : 2)) % 3;
+      sfxPlay(sfxScroll, 0.6f);
+    }
+    bool resume = (down & (KEY_B | KEY_START)) || ((down & KEY_A) && pauseSel == 0);
+    if (resume)
     {
       st.paused = false;
       if (st.started) audioPause(false);
     }
-    if (down & KEY_B) return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
+    else if ((down & KEY_A) && pauseSel == 1)
+    {
+      audioClose(0);
+      audioClose(1);
+      openSongAudio();
+      resetSong();
+    }
+    else if ((down & KEY_A) && pauseSel == 2)
+      return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
     return SCENE_PLAY;
   }
 
@@ -553,6 +588,7 @@ Scene playUpdate(float dt, u32 down, u32 held)
       double extra = (now - lastAudioTick) / (double)CPU_TICKS_PER_MSEC;
       st.songPos = ap + (extra < 60 ? extra : 60);
     }
+    st.songPos -= settings.noteOffset;
     if (audioFinished()) st.finished = true;
   }
 
@@ -685,15 +721,17 @@ static void drawNotes(void)
   for (u32 i = nextNote; i < chart.noteCount; i++)
   {
     Note *n = &chart.notes[i];
-    float y = STRUM_Y + (n->time - st.songPos) * speed;
-    if (y > TOP_H + 40) break;
+    float y = STRUM_Y + SCROLL_DIR * (n->time - st.songPos) * speed;
+    if (y > TOP_H + 40 || y < -40 - (settings.downscroll ? 0 : 1e9f)) break;
     int l = n->lane & 3;
     float x = strumX(n->lane < 4 ? l : l + 4);
     if (n->length > 0 && n->held >= 0)
     {
       // Hold trail from the strum (once hit) or the note down to its end, then the end cap.
-      float topY = n->hit ? STRUM_Y : y;
-      float bottomY = STRUM_Y + (n->time + n->length - st.songPos) * speed;
+      float startY = n->hit ? STRUM_Y : y;
+      float endY = STRUM_Y + SCROLL_DIR * (n->time + n->length - st.songPos) * speed;
+      float topY = settings.downscroll ? endY : startY;
+      float bottomY = settings.downscroll ? startY : endY;
       char name[16];
       snprintf(name, sizeof(name), "end%s", DIR_NAMES[l]);
       int endF = hudFrame(name, 0);
@@ -701,11 +739,21 @@ static void drawNotes(void)
       int holdF = hudFrame(name, 0);
       float endH = endF >= 0 ? hud.frames[endF].sub.height : 0;
       float w = holdF >= 0 ? hud.frames[holdF].sub.width : 0;
-      float bodyEnd = bottomY - endH;
-      if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.45f, 0.6f);
-      if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.45f, 0.6f);
+      if (!settings.downscroll)
+      {
+        float bodyEnd = bottomY - endH;
+        if (bodyEnd > topY) atlasDrawStretched(&hud, holdF, x - w / 2, topY, w, bodyEnd - topY, 0.45f, 0.6f);
+        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fmaxf(topY, bodyEnd), w, fminf(endH, bottomY - topY), 0.45f, 0.6f);
+      }
+      else
+      {
+        // Upwards: the end cap is on top, drawn flipped.
+        float bodyStart = topY + endH;
+        if (bottomY > bodyStart) atlasDrawStretched(&hud, holdF, x - w / 2, bodyStart, w, bottomY - bodyStart, 0.45f, 0.6f);
+        if (bottomY > topY) atlasDrawStretched(&hud, endF, x - w / 2, fminf(bodyStart, bottomY), w, -fminf(endH, bottomY - topY), 0.45f, 0.6f);
+      }
     }
-    if (n->hit || n->missed || y < -40) continue;
+    if (n->hit || n->missed || y < -40 || y > TOP_H + 40) continue;
     char name[16];
     snprintf(name, sizeof(name), "note%s", DIR_NAMES[l]);
     atlasDrawFrame(&hud, hudFrame(name, 0), x, y, 0.55f, 1.0f);
@@ -714,7 +762,7 @@ static void drawNotes(void)
 
 static void drawHealth(void)
 {
-  float cx = TOP_W / 2.0f, cy = 216.0f;
+  float cx = TOP_W / 2.0f, cy = settings.downscroll ? 22.0f : 216.0f;
   int bar = hudFrame("healthBar", 0);
   atlasDrawFrame(&hud, bar, cx, cy, 0.6f, 1.0f);
   float w = bar >= 0 ? hud.frames[bar].sub.width - 4 : 196, h = bar >= 0 ? hud.frames[bar].sub.height - 3 : 4;
@@ -724,14 +772,23 @@ static void drawHealth(void)
   char icon[32];
   bool losing = st.health < 0.4f, winning = st.health > 1.6f;
   snprintf(icon, sizeof(icon), "icon-%s", song->player);
-  int pi = hudFrame(icon, losing ? 1 : 0);
+  int pa = atlasFind(&icons, icon);
   snprintf(icon, sizeof(icon), "icon-%s", song->opponent);
-  int oi = hudFrame(icon, winning ? 1 : 0);
-  atlasDrawFrame(&hud, oi, split - 13, cy, 0.62f, 1.0f);
-  atlasDrawFrame(&hud, pi, split + 13, cy, 0.62f, 1.0f);
+  int oa = atlasFind(&icons, icon);
+  // The player's icon is drawn mirrored on the right, like the game's.
+  if (oa >= 0)
+  {
+    AtlasAnim *an = &icons.anims[oa];
+    atlasDrawFrame(&icons, an->frames[winning && an->count > 1 ? 1 : 0], split - 16, cy, 0.62f, 1.0f);
+  }
+  if (pa >= 0)
+  {
+    AtlasAnim *an = &icons.anims[pa];
+    atlasDrawFrameXY(&icons, an->frames[losing && an->count > 1 ? 1 : 0], split + 16, cy, 0.62f, -1.0f, 1.0f);
+  }
   char line[64];
   snprintf(line, sizeof(line), "Score: %d", st.score);
-  text(line, cx, 226, 0.42f, C2D_Color32(255, 255, 255, 255), C2D_AlignCenter);
+  text(line, cx, cy + 10, 0.42f, C2D_Color32(255, 255, 255, 255), C2D_AlignCenter);
 }
 
 static void drawPopup(void)
@@ -814,8 +871,13 @@ void playDraw(void)
   }
   if (st.paused)
   {
-    C2D_DrawRectSolid(0, 0, 0.85f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 150));
-    text("PAUSED\nA: resume   B: exit", 200, 90, 0.8f, white, C2D_AlignCenter);
+    C2D_DrawRectSolid(0, 0, 0.85f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 160));
+    static const char *items[3] = {"Resume", "Restart Song", "Exit to menu"};
+    for (int i = 0; i < 3; i++)
+      text(items[i], 40 + (i == pauseSel ? 12 : 0), 70 + i * 34, i == pauseSel ? 1.0f : 0.8f, i == pauseSel ? white : C2D_Color32(170, 170, 170, 255), 0);
+    char info[80];
+    snprintf(info, sizeof(info), "%s - %s", song->name, diffName(diff));
+    text(info, TOP_W - 10, 8, 0.5f, white, C2D_AlignRight);
   }
   if (st.dead)
   {

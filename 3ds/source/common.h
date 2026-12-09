@@ -21,6 +21,7 @@ typedef enum
   SCENE_STORY,
   SCENE_FREEPLAY,
   SCENE_CREDITS,
+  SCENE_OPTIONS,
   SCENE_PLAY,
   SCENE_RESULTS,
   SCENE_QUIT,
@@ -87,3 +88,13 @@ extern int storyWeek, storySong;
 extern ResultData storyTotal;
 extern ResultData lastResult;
 extern int playSong;
+
+// Preferences, kept in sdmc:/3ds/funkin3ds/settings.txt.
+typedef struct
+{
+  bool downscroll, ghostTapping;
+  int noteOffset; // ms, positive = notes later
+} Settings;
+extern Settings settings;
+void settingsLoad(void);
+void settingsSave(void);
