@@ -20,7 +20,8 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
   - los "Hey!" y "cheer" de los eventos, las salpicaduras de nota;
   - los estilos de nota (pixel en la semana 6);
   - el menú de pausa;
-  - los efectos de los scripts de escenario: las ventanas de Philly que cambian de color, el tren de la semana 3 (con el pelo de GF al viento), el coche de la semana 4 y los relámpagos de la semana 2 (con los sustos de Boyfriend y GF).
+  - los efectos de los scripts de escenario: las ventanas de Philly que cambian de color, el tren de la semana 3 (con el pelo de GF al viento), el coche de la semana 4, los relámpagos de la semana 2 (con los sustos de Boyfriend y GF) y los disparos de Pico en Stress;
+  - GF celebra el combo de 50 y llora al perder un combo grande.
 - **Diálogos** de la semana 6 y **cinemáticas en vídeo** de la semana 7 (Ugh, Guns, Stress) y de Weekend 1 (Darnell, 2hot, Blazin).
 - **Game Over** como el original (caída, bucle con "RETRY", confirmación) con su música en las 4 versiones.
 - **Resultados** con la animación del rango en vídeo, su música y las cuentas una a una.
@@ -163,6 +164,7 @@ SHOT_DIR=<carpeta> ...                                    # copia las capturas q
 ## Siguientes pasos
 
 1. **Prueba en la New 3DS real**, con el registro de una canción, una semana y una cinemática, para medir la CPU y el vídeo de verdad.
-2. **Freeplay más fiel:** cápsulas con los álbumes y los rangos.
-3. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
-4. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.
+2. **Memoria de GF:** cada fotograma suyo incluye los altavoces (2,6 MB con sus reacciones); hornear los altavoces aparte lo reduciría a la mitad.
+3. **Freeplay más fiel:** los álbumes y los rangos de cada canción.
+4. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
+5. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.

@@ -478,9 +478,36 @@ static void addHealth(float h)
   }
 }
 
+// BaseCharacter.playComboAnimation / playComboDropAnimation: Girlfriend cheers at combo N when she has a
+// "comboN" animation, and when a combo of at least N breaks she plays the highest "dropN" that fits.
+static void gfComboReact(int combo, bool dropped)
+{
+  Character *c = &chars[2];
+  if (!c->loaded) return;
+  char name[24];
+  if (!dropped)
+  {
+    snprintf(name, sizeof(name), "combo%d", combo);
+    if (atlasFind(&c->atlas, name) >= 0) charPlayEvent(c, name);
+    return;
+  }
+  int best = 0;
+  for (int i = 0; i < c->atlas.animCount; i++)
+  {
+    int n;
+    if (sscanf(c->atlas.anims[i].name, "drop%d", &n) == 1 && combo >= n && n > best) best = n;
+  }
+  if (best)
+  {
+    snprintf(name, sizeof(name), "drop%d", best);
+    charPlayEvent(c, name);
+  }
+}
+
 static void missNote(int dir)
 {
   st.misses++;
+  gfComboReact(st.combo, true);
   st.combo = 0;
   st.score -= 100;
   addHealth(HEALTH_MISS);
@@ -523,6 +550,7 @@ static void pressLane(int lane)
   st.notesHit++;
   st.combo++;
   if (st.combo > st.maxCombo) st.maxCombo = st.combo;
+  gfComboReact(st.combo, false);
   addHealth(HEALTH_BONUS[j]);
   if (j == 0) splashMs[lane] = 0; // note splash on a sick
   popup.rating = RATINGS[j];

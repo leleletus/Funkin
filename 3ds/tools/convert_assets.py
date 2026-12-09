@@ -285,7 +285,7 @@ def bake_character(char_id, zoom, out_dir):
             fr = [fr[i] for i in anim['frameIndices'] if i < len(fr)]
         return [(downscale(img, scale, pixel), fx * scale, fy * scale) for _, img, fx, fy in fr]
 
-    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall|shoot[1-4])$')
+    wanted = re.compile(r'^(idle|danceLeft|danceRight|sing(LEFT|DOWN|UP|RIGHT)(miss)?|hey|cheer|scared|hairBlow|hairFall|shoot[1-4]|combo\d+|drop\d+)$')
     origin = None
     # Like Flixel's animation.add, a later animation with the same name replaces an earlier one (bf-holding-gf
     # defines singUP twice: first as its death loop, then as the real one).
@@ -301,6 +301,11 @@ def bake_character(char_id, zoom, out_dir):
         fps = int(anim.get('frameRate', 24))
         if len(frames) > 8 and fps >= 24:  # long animations at 12 fps: half the texture memory, hardly visible at 240p
             frames, fps = frames[::2], fps // 2
+        # Reactions (scared, hair, combo, drop, hey, cheer) play now and then: at most 8 frames, spread evenly.
+        if not re.match(r'^(idle|danceLeft|danceRight|sing)', anim['name']) and len(frames) > 8:
+            step = len(frames) / 8
+            fps = max(1, round(fps / step))
+            frames = [frames[int(i * step)] for i in range(8)]
         ids = []
         for img, left, top in frames:
             if flip:
