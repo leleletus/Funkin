@@ -852,6 +852,7 @@ SOUNDS = {
     'introGo-pixel': 'shared/sounds/gameplay/countdown/pixel/introGO.ogg',
     'thunder_1': 'week2/sounds/thunder_1.ogg', 'thunder_2': 'week2/sounds/thunder_2.ogg',
     'train_passes': 'week3/sounds/train_passes.ogg',
+    'carPass0': 'week4/sounds/carPass0.ogg', 'carPass1': 'week4/sounds/carPass1.ogg',
 }
 
 

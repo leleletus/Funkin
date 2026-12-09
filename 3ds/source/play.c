@@ -51,6 +51,7 @@ typedef struct
   bool right;
   bool phillyLights;        // phillyTrain.hxc: the windows change colour every 4 beats and fade
   bool train;               // phillyTrain.hxc: the train that passes now and then
+  bool fastCar;             // limoRide.hxc: the car that speeds past
 } Prop;
 
 static Atlas hud, stageAtlas, icons;
@@ -81,6 +82,11 @@ static bool trainStage, trainMoving, trainStarted, trainFinishing;
 static int trainCooldown, trainCars;
 static float trainX, trainMs, trainStepMs;
 static Sfx *trainSfx;
+// limoRide.hxc's fast car (baked at x -12600, y 160): a 10% chance per beat; it drives at (170-220) * 3 px per
+// 60 fps frame at a random height of 350-380, and is ready again 2 s later.
+static bool carStage, carDriving, carCanDrive;
+static float carX, carY, carSpeed, carMs;
+static Sfx *carSfx[2];
 // Game over (GameOverSubState): the stage and the other characters are freed, the player's death atlas is loaded.
 static enum { DEATH_NONE, DEATH_FALL, DEATH_LOOP, DEATH_CONFIRM } death;
 static Atlas deathAtlas;
@@ -232,6 +238,11 @@ void playExit(void)
   }
   sfxFree(trainSfx);
   trainSfx = NULL;
+  for (int i = 0; i < 2; i++)
+  {
+    sfxFree(carSfx[i]);
+    carSfx[i] = NULL;
+  }
   cutsceneStop();
   dialogueStop();
   if (death != DEATH_NONE) leaveDeath();
@@ -277,6 +288,10 @@ static void resetSong(void)
   trainCooldown = 0;
   trainCars = 8;
   trainX = 2000;
+  carDriving = false;
+  carCanDrive = true;
+  carX = -12600;
+  carY = 160;
   flashMs = 1000;
   zoomLength = 0;
   for (int i = 0; i < 4; i++)
@@ -314,6 +329,12 @@ bool playEnter(int index, const char *d)
   charLoad(&chars[1], song->opponent);
   if (strcmp(song->gf, song->opponent) != 0) charLoad(&chars[2], song->gf);
 
+  carStage = strcmp(song->stage, "limoRide") == 0;
+  if (carStage)
+  {
+    carSfx[0] = sfxLoad(DATA "/sfx/carPass0.pcm");
+    carSfx[1] = sfxLoad(DATA "/sfx/carPass1.pcm");
+  }
   trainStage = strcmp(song->stage, "phillyTrain") == 0;
   if (trainStage) trainSfx = sfxLoad(DATA "/sfx/train_passes.pcm");
   spooky = strcmp(song->stage, "spookyMansion") == 0;
@@ -380,6 +401,7 @@ bool playEnter(int index, const char *d)
       p->scaleY = n >= 2 ? b : 1.0f;
       p->phillyLights = strncmp(song->stage, "phillyTrain", 11) == 0 && strcmp(propName, "lights") == 0;
       p->train = strcmp(song->stage, "phillyTrain") == 0 && strcmp(propName, "train") == 0;
+      p->fastCar = strcmp(song->stage, "limoRide") == 0 && strcmp(propName, "fastCar") == 0;
       p->frame = fid;
       p->x = px;
       p->y = py;
@@ -830,6 +852,17 @@ Scene playUpdate(float dt, u32 down, u32 held)
       phillyColor = PHILLY_COLORS[rand() % 5];
       phillyMs = 0;
     }
+    if (carStage && carCanDrive && rand() % 10 == 0)
+    {
+      sfxPlay(carSfx[rand() % 2], 0.7f);
+      carX = -12600;
+      carY = 350 + rand() % 31;
+      carSpeed = (170 + rand() % 51) * 3 * 60.0f; // px per second
+      carDriving = true;
+      carCanDrive = false;
+      carMs = 0;
+      logLine("fast car at %.0f ms", st.songPos);
+    }
     if (trainStage && !trainMoving) trainCooldown++;
     if (trainStage && beat % 8 == 4 && rand() % 10 < 3 && !trainMoving && trainCooldown > 8)
     {
@@ -958,6 +991,16 @@ Scene playUpdate(float dt, u32 down, u32 held)
   for (int i = 0; i < propCount; i++)
     props[i].animMs += dt;
   phillyMs += dt;
+  if (carDriving)
+  {
+    carX += carSpeed * dt / 1000.0f;
+    carMs += dt;
+    if (carMs > 2000)
+    {
+      carDriving = false;
+      carCanDrive = true;
+    }
+  }
   if (trainMoving)
   {
     trainMs += dt;
@@ -1216,6 +1259,12 @@ void playDraw(void)
     Prop *pr = &props[p];
     // Flixel's parallax: the camera's scroll (its top-left corner) times the prop's scroll factor.
     float px = pr->x - (camX - TOP_W / 2) * pr->scrollX, py = pr->y - (camY - TOP_H / 2) * pr->scrollY;
+    if (pr->fastCar)
+    {
+      if (!carDriving) continue;
+      px += (carX + 12600) * TOP_W / 1280.0f * stageZoom;
+      py += (carY - 160) * TOP_W / 1280.0f * stageZoom;
+    }
     if (pr->train)
     {
       if (!trainStarted) continue; // parked off screen until it passes

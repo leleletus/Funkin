@@ -19,7 +19,8 @@ Rama `feature/3ds-port`, empezada el 2026-12-08. Versión reducida del juego com
   - la cámara con sus eventos, el pulso al ritmo y el zoom;
   - los "Hey!" y "cheer" de los eventos, las salpicaduras de nota;
   - los estilos de nota (pixel en la semana 6);
-  - el menú de pausa.
+  - el menú de pausa;
+  - los efectos de los scripts de escenario: las ventanas de Philly que cambian de color, el tren de la semana 3 (con el pelo de GF al viento), el coche de la semana 4 y los relámpagos de la semana 2 (con los sustos de Boyfriend y GF).
 - **Diálogos** de la semana 6 y **cinemáticas en vídeo** de la semana 7 (Ugh, Guns, Stress) y de Weekend 1 (Darnell, 2hot, Blazin).
 - **Game Over** como el original (caída, bucle con "RETRY", confirmación) con su música en las 4 versiones.
 - **Resultados** con la animación del rango en vídeo, su música y las cuentas una a una.
@@ -77,7 +78,7 @@ SONGS=tutorial,bopeebo 3ds/tools/build_all.sh   # solo algunas canciones (rápid
   - `sudo pacman -S --needed 3ds-dev 3ds-libvorbisidec 3ds-libogg`;
   - Python 3 con Pillow;
   - ffmpeg.
-- **Audio:** necesita `sdmc:/3ds/dspfirm.cdc` (se vuelca con la app DSP1). En Azahar basta un archivo de relleno en su SD.
+- **Audio:** necesita `sdmc:/3ds/dspfirm.cdc` (se vuelca con la app DSP1). En Azahar basta un archivo de relleno en su SD. Sin él, el juego no se cuelga: avisa en el título y las canciones corren en silencio con el reloj del sistema.
 
 Al actualizar el juego (nuevo commit del submódulo `assets`), se vuelve a ejecutar `build_all.sh` y todo se regenera.
 
