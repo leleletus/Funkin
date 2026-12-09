@@ -20,7 +20,8 @@ static u64 fpsTick;
 //   <song> <difficulty> <seconds>   plays the song with botplay and logs performance once a second
 //   tour <seconds per screen>       walks every screen (title, menus, story, freeplay, a song, results, credits)
 //   week <week id> <difficulty>     plays a whole story week with botplay
-static enum { AT_NONE, AT_SONG, AT_TOUR, AT_WEEK } autotest;
+//   die <song> <difficulty>         plays without pressing anything: game over, retry, the song loads again
+static enum { AT_NONE, AT_SONG, AT_TOUR, AT_WEEK, AT_DIE } autotest;
 static float autotestSeconds;
 static char autotestWeek[32];
 static double autotestStart, sceneStart;
@@ -212,6 +213,15 @@ static void readAutotest(Scene *scene)
     autotestSeconds = atof(b) > 0 ? atof(b) : 4;
     return;
   }
+  if (strcmp(a, "die") == 0)
+  {
+    autotest = AT_DIE;
+    botplay = false;
+    snprintf(playDiff, sizeof(playDiff), "%s", c[0] ? c : "hard");
+    playSong = findSong(b);
+    *scene = enterScene(*scene, SCENE_PLAY);
+    return;
+  }
   if (strcmp(a, "week") == 0)
   {
     menusSkipIntro();
@@ -269,6 +279,29 @@ static u32 autotestInput(Scene scene, u32 down)
     logLine("SUMMARY tour done");
     autotest = AT_NONE;
     return 0;
+  }
+  if (autotest == AT_DIE)
+  {
+    static double deathSeen;
+    static int phase;
+    if (phase == 0 && playInDeath())
+    {
+      phase = 1;
+      deathSeen = nowMs();
+      logLine("game over reached at %.1fs", (nowMs() - autotestStart) / 1000.0);
+    }
+    if (phase == 1 && nowMs() - deathSeen > 6000)
+    {
+      saveScreenshot("death-loop");
+      phase = 2;
+      return KEY_A; // retry
+    }
+    if (phase == 2 && !playInDeath() && scene == SCENE_PLAY)
+    {
+      logLine("SUMMARY retry loaded the song again, linearFree=%luKB", (unsigned long)linearFreeKB());
+      autotest = AT_NONE;
+    }
+    if (phase == 1 && nowMs() - deathSeen > 1200 && nowMs() - deathSeen < 1300) saveScreenshot("death-fall");
   }
   if (autotest == AT_WEEK)
   {
@@ -335,7 +368,14 @@ int main(void)
     if (scene == SCENE_PLAY)
     {
       playDraw();
-      if (!playInCutscene()) drawPlayBottom();
+      if (playInDeath())
+      {
+        C2D_TargetClear(bottom, C2D_Color32(0, 0, 0, 255));
+        C2D_SceneBegin(bottom);
+        text("A: retry    B: exit", 160, 110, 0.6f, C2D_Color32(200, 200, 200, 255), C2D_AlignCenter);
+      }
+      else if (!playInCutscene())
+        drawPlayBottom();
     }
     else
       menuDraw(scene);
@@ -357,7 +397,7 @@ int main(void)
         fpsSamples++;
         if (fps < minFps) minFps = fps;
       }
-      if (autotest == AT_SONG && scene == SCENE_PLAY && s->started && ((int)((nowMs() - autotestStart) / 1000) % 10) == 0)
+      if (autotest == AT_SONG && scene == SCENE_PLAY && s->started && ((int)((nowMs() - autotestStart) / 1000) % 2) == 0)
       {
         char name[48];
         snprintf(name, sizeof(name), "song-%s-%03d", songs[playSong].id, (int)((nowMs() - autotestStart) / 1000));

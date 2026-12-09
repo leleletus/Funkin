@@ -238,7 +238,8 @@ def bake_character(char_id, zoom, out_dir):
     path = os.path.join(ASSETS, 'preload', 'data', 'characters', char_id + '.json')
     data = json.load(open(path, encoding='utf-8'))
     full = SCREEN_SCALE * zoom * float(data.get('scale', 1.0))
-    flip = bool(data.get('flipX', False))
+    # Stage.addCharacter: the player gets flipX = !data.flipX (Boyfriend's art faces the other way), the others data.flipX.
+    flip = bool(data.get('flipX', False)) != (char_id in PLAYERS)
     pixel = bool(data.get('isPixel', False))
     # Art the game enlarges (pixel characters at 6x) is stored at its own size and scaled by the GPU when drawn.
     scale = min(full, 1.0)
@@ -303,6 +304,25 @@ def bake_character(char_id, zoom, out_dir):
     if origin is None:
         print(f'[convert] WARNING {char_id}: no idle animation could be baked, character skipped')
         return False
+    # Death animations go to their own atlas (death-<id>), loaded only on a game over.
+    death = AtlasBuilder('death-' + char_id, fmt=ART_FORMAT)
+    for anim in data['animations']:
+        if anim['name'] not in ('firstDeath', 'deathLoop', 'deathConfirm'):
+            continue
+        frames = frames_for(anim)
+        if not frames:
+            continue
+        fps = int(anim.get('frameRate', 24))
+        if len(frames) > 8 and fps >= 24:
+            frames, fps = frames[::2], fps // 2
+        ids = []
+        for img, left, top in frames[:40]:
+            if flip:
+                img = img.transpose(Image.FLIP_LEFT_RIGHT)
+                left = -(left + img.width)
+            ids.append(death.add_frame(img, round(left), round(top)))
+        off = anim.get('offsets') or [0, 0]
+        death.add_anim(anim['name'], ids, fps, anim['name'] == 'deathLoop', (off[0] * scale, off[1] * scale))
     goff = data.get('offsets') or [0, 0]
     cam = data.get('cameraOffsets') or [0, 0]
     # The game puts a character's feet (centre bottom of its idle frame) on the stage position, plus its offsets.
@@ -311,6 +331,9 @@ def bake_character(char_id, zoom, out_dir):
                 'singSteps': int(float(data.get('singTime', 8.0)) * 4), 'danceEvery': int(float(data.get('danceEvery', 1)) * 4),
                 'drawScale': draw_scale, 'pixel': pixel}
     atl.write(out_dir)
+    if death.anims:
+        death.meta = dict(atl.meta)
+        death.write(out_dir)
     return True
 
 
@@ -678,7 +701,23 @@ def bake_sounds(out):
     if not up_to_date(os.path.join(music, 'freakyMenu.ogg'), menu_src):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', menu_src, '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2',
                         os.path.join(music, 'freakyMenu.ogg')], check=True)
-    print(f'[convert] sounds: {len(SOUNDS)} effects, {total // 1024} KB of PCM; menu music')
+    # Game over: music, end music and the loss sound, in the game's four versions.
+    go_music = os.path.join(ASSETS, 'shared', 'music', 'gameplay', 'gameover')
+    go_sound = os.path.join(ASSETS, 'shared', 'sounds', 'gameplay', 'gameover')
+    for suffix in ('', '-pico', '-pixel', '-pixel-pico'):
+        for name in ('gameOver', 'gameOverEnd'):
+            src = os.path.join(go_music, f'{name}{suffix}.ogg')
+            dst_music = os.path.join(music, f'{name}{suffix}.ogg')
+            if os.path.exists(src) and not up_to_date(dst_music, src):
+                subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', src, '-c:a', 'libvorbis', '-q:a', '2', '-ar', '32000', '-ac', '2',
+                                dst_music], check=True)
+        src = os.path.join(go_sound, f'fnf_loss_sfx{suffix}.ogg')
+        if os.path.exists(src):
+            pcm = subprocess.run(['ffmpeg', '-v', 'error', '-i', src, '-f', 's16le', '-ac', '1', '-ar', '22050', '-'],
+                                 check=True, capture_output=True).stdout
+            with open(os.path.join(dst, f'loss{suffix}.pcm'), 'wb') as f:
+                f.write(b'SFX1' + struct.pack('<II', 22050, len(pcm) // 2) + pcm)
+    print(f'[convert] sounds: {len(SOUNDS)} effects, {total // 1024} KB of PCM; menu and game over music')
 
 
 def copy_intro_text(out):
@@ -734,6 +773,7 @@ def bake_videos(out, songs):
 
 
 EVENT_TYPES = {'FocusCamera': 0, 'PlayAnimation': 1, 'ZoomCamera': 2, 'SetCameraBop': 3}
+PLAYERS = set()  # characters that play as the player: Stage.hx flips them the other way (flipX = !data.flipX)
 TARGETS = {'bf': 0, 'boyfriend': 0, 'player': 0, 'dad': 1, 'opponent': 1, 'gf': 2, 'girlfriend': 2}
 
 
@@ -807,6 +847,7 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0]):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
+    PLAYERS.add(ch['player'])
     stages.add(stage)
     size = sum(os.path.getsize(os.path.join(dst, f)) for f in os.listdir(dst))
     print(f'[convert] song {entry}: {", ".join(diffs)}, {size // 1024} KB')

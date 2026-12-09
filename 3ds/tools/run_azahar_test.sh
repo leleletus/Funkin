@@ -4,6 +4,7 @@
 #   3ds/tools/run_azahar_test.sh <song> <difficulty> <seconds>
 #   3ds/tools/run_azahar_test.sh tour <seconds per screen> <total seconds>
 #   SECONDS_LIMIT=900 3ds/tools/run_azahar_test.sh week <week id> <difficulty>
+#   SECONDS_LIMIT=120 3ds/tools/run_azahar_test.sh die <song> <difficulty>    (game over, retry)
 #
 # The game saves its own screenshots (both screens, BMP) during autotests; with SHOT_DIR set they are copied there.
 #
@@ -49,7 +50,7 @@ rm -f "$LOG"
 
 APPIMAGELAUNCHER_DISABLE=1 setsid "$APPIMAGE" "$SD/funkin3ds.3dsx" > /dev/null 2>&1 &
 START=$(date +%s)
-if [ "$SONG" = "week" ]; then LIMIT=${SECONDS_LIMIT:-900}; else LIMIT=$((SECONDS_TO_PLAY + 40)); fi
+if [ "$SONG" = "week" ] || [ "$SONG" = "die" ]; then LIMIT=${SECONDS_LIMIT:-900}; else LIMIT=$((SECONDS_TO_PLAY + 40)); fi
 while :; do
   sleep 1
   NOW=$(( $(date +%s) - START ))

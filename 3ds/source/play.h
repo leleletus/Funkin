@@ -6,6 +6,7 @@ Scene playUpdate(float dt, u32 down, u32 held);
 void playDraw(void);
 void playExit(void);
 bool playInCutscene(void);
+bool playInDeath(void);
 
 // Read by the performance screen and the autotest log.
 typedef struct

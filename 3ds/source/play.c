@@ -63,6 +63,13 @@ static float bopMul = 1.0f, hudZoom = 1.0f, bopIntensity = 1.015f;
 static int zoomRate = 4;
 static float camZoom = 1.0f, zoomFrom = 1.0f, zoomTo = 1.0f, zoomStart, zoomLength;
 static float splashMs[4] = {-1, -1, -1, -1};
+// Game over (GameOverSubState): the stage and the other characters are freed, the player's death atlas is loaded.
+static enum { DEATH_NONE, DEATH_FALL, DEATH_LOOP, DEATH_CONFIRM } death;
+static Atlas deathAtlas;
+static int deathAnim;
+static float deathMs;
+static Sfx *lossSfx;
+static void leaveDeath(void);
 static PlayStats st;
 static bool hasVoices;
 static float strumConfirm[8];
@@ -200,6 +207,7 @@ static void charFocus(int who)
 void playExit(void)
 {
   cutsceneStop();
+  if (death != DEATH_NONE) leaveDeath();
   cutMode = CUT_NONE;
   audioClose(0);
   audioClose(1);
@@ -391,7 +399,6 @@ static void addHealth(float h)
   {
     st.health = 0;
     st.dead = true;
-    audioPause(true);
   }
 }
 
@@ -490,6 +497,105 @@ static bool startCutscene(const char *when)
   return true;
 }
 
+static const char *deathSuffix(void)
+{
+  bool pico = strncmp(song->player, "pico", 4) == 0;
+  bool pixel = chars[0].atlas.pixel;
+  return pixel ? (pico ? "-pixel-pico" : "-pixel") : (pico ? "-pico" : "");
+}
+
+static void deathPlay(const char *name)
+{
+  deathAnim = atlasFind(&deathAtlas, name);
+  deathMs = 0;
+}
+
+static void enterDeath(void)
+{
+  char path[96], name[48];
+  const char *suffix = deathSuffix();
+  audioClose(0);
+  audioClose(1);
+  // Free everything the game over screen does not show, then load the death animations.
+  atlasFree(&stageAtlas);
+  for (int i = 1; i < 3; i++)
+    if (chars[i].loaded)
+    {
+      atlasFree(&chars[i].atlas);
+      chars[i].loaded = false;
+    }
+  propCount = 0;
+  snprintf(name, sizeof(name), "death-%s", song->player);
+  atlasLoad(&deathAtlas, DATA "/gfx", name);
+  snprintf(path, sizeof(path), DATA "/sfx/loss%s.pcm", suffix);
+  sfxFree(lossSfx);
+  lossSfx = sfxLoad(path);
+  sfxPlay(lossSfx, 0.8f);
+  deathPlay("firstDeath");
+  charFocus(0);
+  camTargetY -= 10;
+  death = DEATH_FALL;
+  logLine("game over: death atlas %luKB linearFree=%luKB", (unsigned long)(deathAtlas.textureBytes / 1024), (unsigned long)linearFreeKB());
+}
+
+static void deathMusic(const char *name, bool loop)
+{
+  char path[96];
+  snprintf(path, sizeof(path), DATA "/music/%s%s.ogg", name, deathSuffix());
+  audioClose(0);
+  if (audioOpen(0, path))
+  {
+    audioSetLoop(0, loop);
+    audioPlay();
+  }
+}
+
+static void leaveDeath(void)
+{
+  audioClose(0);
+  atlasFree(&deathAtlas);
+  sfxFree(lossSfx);
+  lossSfx = NULL;
+  death = DEATH_NONE;
+}
+
+static Scene deathUpdate(float dt, u32 down)
+{
+  deathMs += dt;
+  float k = 1.0f - powf(0.04f, dt / 1000.0f);
+  camX += (camTargetX - camX) * k;
+  camY += (camTargetY - camY) * k;
+  AtlasAnim *an = deathAnim >= 0 ? &deathAtlas.anims[deathAnim] : NULL;
+  bool done = !an || deathMs * an->fps / 1000.0f >= an->count;
+  if (death == DEATH_FALL && done)
+  {
+    deathPlay("deathLoop");
+    deathMusic("gameOver", true);
+    death = DEATH_LOOP;
+  }
+  if (death != DEATH_CONFIRM && (down & KEY_A))
+  {
+    deathPlay("deathConfirm");
+    deathMusic("gameOverEnd", false);
+    death = DEATH_CONFIRM;
+  }
+  if (death == DEATH_CONFIRM && deathMs > 2700)
+  {
+    int idx = songIndex;
+    char d[16];
+    snprintf(d, sizeof(d), "%s", diff);
+    leaveDeath();
+    if (playEnter(idx, d)) return SCENE_PLAY; // the song is loaded again, like the game's retry
+    return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
+  }
+  if (death != DEATH_CONFIRM && (down & KEY_B))
+  {
+    leaveDeath();
+    return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
+  }
+  return SCENE_PLAY;
+}
+
 // ------------------------------------------------------------------ update
 
 static void fillResult(ResultData *r)
@@ -562,15 +668,8 @@ Scene playUpdate(float dt, u32 down, u32 held)
   }
   if (st.dead)
   {
-    if (down & KEY_A)
-    {
-      resetSong();
-      audioClose(0);
-      audioClose(1);
-      openSongAudio();
-    }
-    if (down & KEY_B) return storyWeek >= 0 ? SCENE_STORY : SCENE_FREEPLAY;
-    return SCENE_PLAY;
+    if (death == DEATH_NONE) enterDeath();
+    return deathUpdate(dt, down);
   }
   if (st.finished) return finishSong();
   if ((down & KEY_START) && !st.paused)
@@ -927,11 +1026,34 @@ bool playInCutscene(void)
   return cutMode != CUT_NONE;
 }
 
+static void drawDeath(void)
+{
+  C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
+  C2D_SceneBegin(top);
+  if (deathAnim >= 0)
+  {
+    AtlasAnim *an = &deathAtlas.anims[deathAnim];
+    int f = (int)(deathMs * an->fps / 1000.0f);
+    f = an->loop ? f % an->count : (f < an->count ? f : an->count - 1);
+    float k = stageZoom * deathAtlas.drawScale;
+    Character *c = &chars[0];
+    float x = c->x - camX + TOP_W / 2 - (deathAtlas.originX + an->offX) * k;
+    float y = c->y - camY + TOP_H / 2 - (deathAtlas.originY + an->offY) * k;
+    float alpha = death == DEATH_CONFIRM && deathMs > 1500 ? fmaxf(0, 1 - (deathMs - 1500) / 1100) : 1.0f;
+    atlasDrawFrameScaled(&deathAtlas, an->frames[f], x, y, 0.5f, alpha, k);
+  }
+}
+
 void playDraw(void)
 {
   if (cutMode != CUT_NONE)
   {
     cutsceneDraw();
+    return;
+  }
+  if (death != DEATH_NONE)
+  {
+    drawDeath();
     return;
   }
   C2D_TargetClear(top, C2D_Color32(0, 0, 0, 255));
@@ -1012,9 +1134,10 @@ void playDraw(void)
     snprintf(info, sizeof(info), "%s - %s", song->name, diff);
     text(info, TOP_W - 10, 8, 0.5f, white, C2D_AlignRight);
   }
-  if (st.dead)
-  {
-    C2D_DrawRectSolid(0, 0, 0.85f, TOP_W, TOP_H, C2D_Color32(0, 0, 0, 170));
-    text("GAME OVER\nA: retry   B: exit", 200, 90, 0.8f, C2D_Color32(255, 80, 80, 255), C2D_AlignCenter);
-  }
+
+}
+
+bool playInDeath(void)
+{
+  return death != DEATH_NONE;
 }
