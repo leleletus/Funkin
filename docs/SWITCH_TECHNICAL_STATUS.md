@@ -118,7 +118,7 @@ Qué se pierde por seguir en SDL2:
 | Función | En Switch | Motivo |
 | :--- | :--- | :--- |
 | Editores (charts, escenarios, animaciones) y haxeui | Apagados | Necesitan ratón y teclado; tampoco existen en móvil. |
-| Vídeo con hxvlc (`FEATURE_VIDEO_PLAYBACK`) | Sustituido | Reproductor propio con FFmpeg (o las hojas PNG en la build pública, hasta el pendiente D). |
+| Vídeo con hxvlc (`FEATURE_VIDEO_PLAYBACK`) | Sustituido | Reproductor propio con FFmpeg: cinemáticas (`NXVideoPlayer`) y `FunkinVideoSprite` para los scripts de los mods (`NXVideoSprite`, INC-68); los vídeos se buscan primero en los mods cargados. |
 | Abrir URLs (`FEATURE_OPEN_URL`) | Apagado | Switch no abre URLs de forma fiable. |
 | Discord RPC, volumen al perder el foco, capturas (`FEATURE_SCREENSHOTS`), arrastrar archivos | Apagados | Solo escritorio. Las capturas se hacen con el botón de la consola. |
 | VSync y "Unlocked Framerate" | Ocultos y forzados a apagado | La pantalla va a 60 Hz y el port controla el ritmo de frames. |

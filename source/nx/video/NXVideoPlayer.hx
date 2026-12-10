@@ -154,6 +154,9 @@ class NXVideoPlayer
    */
   static function nativeVideoPath(videoName:String):Null<String>
   {
+    // A mod's own cutscene (its videos/ folder) comes first, like Polymod's files.
+    var modPath:Null<String> = NXVideoFiles.modVideo(videoName);
+    if (modPath != null) return modPath;
     for (ext in ['.mkv', '.mp4', '.webm'])
     {
       var path:String = nx.NXAssetRoot.cutsceneVideo(videoName + ext);
@@ -740,6 +743,7 @@ class NXVideoPlayer
 
       totalSheets = countAvailableSheets(videoName);
       #if NX_NATIVE_VIDEO
+      NXVideoSprite.stopActive(); // the decoder plays one video at a time: the cutscene takes it
       var nativePath:Null<String> = (NXDevTools.videoBackend() == 'ffmpeg') ? nativeVideoPath(videoName) : null;
       if (totalSheets <= 0 && nativePath == null)
       #else

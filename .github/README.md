@@ -47,7 +47,7 @@ Steps:
 2. Copy it to `/switch/Friday-Night-Funkin/Funkin.nro` on the SD card.
 3. Launch it from the homebrew menu and follow the first-launch screen.
 
-Saves, mods and logs live next to it, in `/switch/Friday-Night-Funkin/` (`saves/`, `mods/`). Mods use the same format as on PC.
+Saves, mods and logs live next to it, in `/switch/Friday-Night-Funkin/` (`saves/`, `mods/`). Mods use the same format as on PC. Mod videos work too (`FunkinVideoSprite` and cutscenes in the mod's `videos/` folder), through the port's own video player; 720p videos play best.
 
 ## First launch: the game files
 
