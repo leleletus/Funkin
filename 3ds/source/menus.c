@@ -4,6 +4,7 @@
 
 #include "cutscene.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,7 +95,7 @@ static void drawBottomHint(const char *hint)
 
 // ------------------------------------------------------------------ title
 
-static Anim logo, gfDance, press;
+static Anim logo, gfDance;
 bool lowMemory;
 static bool gfRight;
 static bool introDone; // the intro plays once, when the game starts
@@ -175,11 +176,11 @@ static void titleEnter(void)
   atlasLoad(&art, DATA "/gfx", "title");
   animSet(&logo, &art, "logo");
   animSet(&gfDance, &art, "danceLeft");
-  animSet(&press, &art, "pressIdle");
   menuMusic();
 }
 
 static float flashMs = 1000;
+static float promptBeatMs = 1000, promptConfirmMs = -1; // TitleState's Switch prompt: beat pulse, confirm bounce
 
 static Scene titleUpdate(float dt, u32 down)
 {
@@ -194,18 +195,20 @@ static Scene titleUpdate(float dt, u32 down)
     }
     return SCENE_TITLE;
   }
+  promptBeatMs += dt;
+  if (promptConfirmMs >= 0) promptConfirmMs += dt;
   if (newBeat())
   {
+    promptBeatMs = 0;
     animRestart(&logo);
     gfRight = !gfRight;
     animSet(&gfDance, &art, gfRight ? "danceRight" : "danceLeft");
   }
   animUpdate(&logo, dt);
   animUpdate(&gfDance, dt);
-  animUpdate(&press, dt);
   if (confirmMs < 0 && (down & (KEY_A | KEY_START)))
   {
-    animSet(&press, &art, "pressConfirm");
+    promptConfirmMs = 0;
     startConfirm(SCENE_MAINMENU);
   }
   if (confirmMs < 0 && (down & KEY_B)) return SCENE_QUIT;
@@ -227,7 +230,11 @@ static void titleDraw(void)
         if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], 200, 60 + i * 38 + 30, 0.5f, 1.0f);
       }
       else
-        text(coolText[i], 200, 50 + i * 38, 1.1f, WHITE, C2D_AlignCenter);
+      {
+        // TitleState.createCoolText: AtlasText BOLD, centred, at y = 200 + 60 * i (a long line is shrunk to fit).
+        float k = fminf(1.0f, 390 / fmaxf(1, fontWidth(FONT_BOLD, coolText[i], 1.0f)));
+        fontDraw(FONT_BOLD, coolText[i], 200, (200 + 60 * i) * 0.3125f + 7.5f, 0.5f, k, WHITE, 1.0f, C2D_AlignCenter);
+      }
     }
     C2D_TargetClear(bottom, rgba(0, 0, 0, 255));
     C2D_SceneBegin(bottom);
@@ -236,9 +243,26 @@ static void titleDraw(void)
   }
   animDraw(&gfDance, 168, 14, 0.2f, 1.0f);
   animDraw(&logo, -12, -12, 0.3f, 1.0f);
-  // The "press" text is centred at the bottom (the official one is placed for a 16:9 screen).
-  float l, t, w, h;
-  if (atlasAnimBounds(&art, atlasFind(&art, "pressIdle"), &l, &t, &w, &h)) animDraw(&press, 200 - (l + w / 2), 214 - (t + h / 2), 0.4f, 1.0f);
+  // TitleState's Switch prompt: "PRESS A TO BEGIN" in AtlasText BOLD, centred at 82 % of the height; on every beat it
+  // goes to 1.05 and back in 0.2 s (circOut), on confirm to 1.25 in 0.15 s (bounceOut).
+  float ps = 1.0f;
+  if (promptConfirmMs >= 0)
+  {
+    float t = fminf(1, promptConfirmMs / 150.0f), b;
+    if (t < 1 / 2.75f) b = 7.5625f * t * t;
+    else if (t < 2 / 2.75f) t -= 1.5f / 2.75f, b = 7.5625f * t * t + 0.75f;
+    else if (t < 2.5f / 2.75f) t -= 2.25f / 2.75f, b = 7.5625f * t * t + 0.9375f;
+    else t -= 2.625f / 2.75f, b = 7.5625f * t * t + 0.984375f;
+    ps = 1 + 0.25f * b;
+  }
+  else if (promptBeatMs < 200)
+  {
+    float t = promptBeatMs / 200.0f - 1;
+    ps = 1.05f - 0.05f * sqrtf(1 - t * t); // circOut from 1.05 to 1.0
+  }
+  const char *prompt = "PRESS A TO BEGIN";
+  float ph = fontHeight(FONT_BOLD, 1.0f);
+  fontDraw(FONT_BOLD, prompt, 200, 0.82f * 720 * 0.3125f + 7.5f + ph * (1 - ps) / 2, 0.4f, ps, WHITE, 1.0f, C2D_AlignCenter);
   if (flashMs < 600) C2D_DrawRectSolid(0, 0, 0.95f, TOP_W, TOP_H, rgba(255, 255, 255, (int)(255 * (1 - flashMs / 600))));
   if (confirmMs >= 0 && confirmMs < 400) C2D_DrawRectSolid(0, 0, 0.9f, TOP_W, TOP_H, rgba(255, 255, 255, (int)(255 * (1 - confirmMs / 400))));
   C2D_TargetClear(bottom, rgba(0, 0, 0, 255));
@@ -507,7 +531,7 @@ static struct
   int diffCount;
   char base[32];
 } rows[MAX_ROWS];
-static int rowCount, freeSel, freeDiff;
+static int rowCount, freeSel;
 
 static void buildRows(void)
 {
@@ -536,17 +560,97 @@ static void buildRows(void)
   if (freeSel >= rowCount) freeSel = 0;
 }
 
-static int rowDefaultDiff(int r)
+// FreeplayState: one difficulty for the whole list (DifficultySelector) and a letter filter (LetterSort); the list
+// shows the songs that have that difficulty and whose name matches the filter.
+static const char *FREE_DIFFS[5] = {"easy", "normal", "hard", "erect", "nightmare"};
+static const char *FILTERS[12] = {"#", "fav", "ALL", "A-B", "C-D", "E-H", "I-L", "M-N", "O-R", "S", "T", "U-Z"};
+#define FILTER_ALL 2
+static int freeDiffIdx = 1, freeFilter = FILTER_ALL;
+static int visible[MAX_ROWS + 1], visibleCount; // rows, -1 for the Random capsule
+static float capScroll; // the capsules' position, easing towards the selection
+
+static int rowVariant(int r, const char *diff)
 {
   for (int d = 0; d < rows[r].diffCount; d++)
-    if (strcmp(rows[r].diff[d], diffName(diffSel)) == 0) return d;
-  return 0;
+    if (strcmp(rows[r].diff[d], diff) == 0) return rows[r].variant[d];
+  return -1;
+}
+
+// FreeplayLetter.regexLetters: "#" a name that does not start with a letter, "A-B" one starting with A or B...
+static bool filterMatch(const char *name, int filter)
+{
+  if (filter == FILTER_ALL) return true;
+  const char *f = FILTERS[filter];
+  char c = (char)toupper((unsigned char)name[0]);
+  if (strcmp(f, "#") == 0) return !isalpha((unsigned char)c);
+  if (strcmp(f, "fav") == 0) return false; // no favourites on this version
+  char lo = f[0], hi = f[1] == '-' ? f[2] : f[0];
+  return c >= lo && c <= hi;
+}
+
+static bool diffAvailable(int d)
+{
+  for (int r = 0; r < rowCount; r++)
+    if (rowVariant(r, FREE_DIFFS[d]) >= 0) return true;
+  return false;
+}
+
+// Rebuilds the list for the difficulty and filter, keeping the selected song when it is still there.
+static void buildVisible(void)
+{
+  const char *keep = visibleCount && freeSel < visibleCount && visible[freeSel] >= 0 ? rows[visible[freeSel]].base : NULL;
+  char kept[32] = "";
+  if (keep) snprintf(kept, sizeof(kept), "%s", keep);
+  // SongMenuItem "Random" is always the first capsule.
+  visibleCount = 0;
+  visible[visibleCount++] = -1;
+  for (int r = 0; r < rowCount; r++)
+    if (rowVariant(r, FREE_DIFFS[freeDiffIdx]) >= 0 && filterMatch(songs[rows[r].variant[0]].name, freeFilter))
+      visible[visibleCount++] = r;
+  freeSel = visibleCount > 1 ? 1 : 0; // the first song, else Random
+  for (int i = 1; i < visibleCount; i++)
+    if (strcmp(rows[visible[i]].base, kept) == 0) freeSel = i;
+  capScroll = freeSel;
 }
 
 static Anim dj;
 static bool djIntroDone;
 static char djText[3][64];
 static float freeMs;
+// The song's preview (FreeplayState.playCurSongPreview): 0.5 s after the selection settles (the Switch build's
+// delay), songs/<id>/preview.ogg fades in over 2 s to 70 % and loops.
+static float previewWait = -1, previewMs = -1;
+
+static void previewSchedule(void)
+{
+  previewWait = 500;
+}
+
+static void previewUpdate(float dt)
+{
+  if (previewWait >= 0 && (previewWait -= dt) < 0)
+  {
+    previewWait = -1;
+    if (!visibleCount || visible[freeSel] < 0) return; // Random: no preview here
+    int v = rowVariant(visible[freeSel], FREE_DIFFS[freeDiffIdx]);
+    if (v < 0) return;
+    char path[96];
+    snprintf(path, sizeof(path), DATA "/songs/%s/preview.ogg", songs[v].id);
+    menusStopMusic();
+    if (audioOpen(0, path))
+    {
+      audioSetLoop(0, true);
+      audioSetVolume(0, 0.0f);
+      audioPlay();
+      previewMs = 0;
+    }
+  }
+  if (previewMs >= 0)
+  {
+    previewMs += dt;
+    audioSetVolume(0, 0.7f * fminf(1, previewMs / 2000));
+  }
+}
 
 static void freeplayEnter(void)
 {
@@ -558,6 +662,7 @@ static void freeplayEnter(void)
   animSet(&dj, &art, "djIntro");
   djIntroDone = false;
   freeMs = 0;
+  previewMs = -1;
   memset(djText, 0, sizeof(djText));
   FILE *f = fopen(DATA "/freeplay.txt", "r");
   char line[200];
@@ -584,39 +689,65 @@ static void freeplayEnter(void)
   menuMusic();
   storyWeek = -1;
   buildRows();
-  if (rowCount && freeDiff >= rows[freeSel].diffCount) freeDiff = rowDefaultDiff(freeSel);
+  for (int d = 0; d < 5; d++)
+    if (strcmp(FREE_DIFFS[d], diffName(diffSel)) == 0 && diffAvailable(d)) freeDiffIdx = d;
+  if (!diffAvailable(freeDiffIdx))
+    for (int d = 0; d < 5; d++)
+      if (diffAvailable(d))
+      {
+        freeDiffIdx = d;
+        break;
+      }
+  visibleCount = 0;
+  buildVisible();
+  previewSchedule();
 }
 
 static Scene freeplayUpdate(float dt, u32 down)
 {
   freeMs += dt;
   animUpdate(&dj, dt);
+  previewUpdate(dt);
   if (!djIntroDone && animDone(&dj))
   {
     animSet(&dj, &art, "djIdle");
     djIntroDone = true;
   }
-  if (confirmMs < 0 && rowCount)
+  // The capsules ease to their places (SongMenuItem lerps towards targetPos).
+  capScroll += (freeSel - capScroll) * (1 - powf(0.6f, dt * 60 / 1000.0f));
+  if (confirmMs < 0)
   {
-    if (down & (KEY_DOWN | KEY_UP))
+    if (visibleCount && (down & (KEY_DOWN | KEY_UP)))
     {
-      const char *keep = rows[freeSel].diff[freeDiff];
-      freeSel = (freeSel + ((down & KEY_DOWN) ? 1 : rowCount - 1)) % rowCount;
-      freeDiff = 0;
-      for (int d = 0; d < rows[freeSel].diffCount; d++)
-        if (strcmp(rows[freeSel].diff[d], keep) == 0) freeDiff = d;
+      freeSel = (freeSel + ((down & KEY_DOWN) ? 1 : visibleCount - 1)) % visibleCount;
       sfxPlay(sfxScroll, 0.6f);
+      previewSchedule();
     }
-    if (down & (KEY_LEFT | KEY_RIGHT))
+    if (down & (KEY_LEFT | KEY_RIGHT)) // DifficultySelector: the next difficulty any song has
     {
-      int n = rows[freeSel].diffCount;
-      freeDiff = (freeDiff + ((down & KEY_RIGHT) ? 1 : n - 1)) % n;
+      int step = (down & KEY_RIGHT) ? 1 : 4;
+      for (int k = 0; k < 5; k++)
+      {
+        freeDiffIdx = (freeDiffIdx + step) % 5;
+        if (diffAvailable(freeDiffIdx)) break;
+      }
+      buildVisible();
       sfxPlay(sfxScroll, 0.6f);
+      previewSchedule();
     }
-    if (down & KEY_A)
+    if (down & (KEY_L | KEY_R)) // LetterSort
     {
-      playSong = rows[freeSel].variant[freeDiff];
-      snprintf(playDiff, sizeof(playDiff), "%s", rows[freeSel].diff[freeDiff]);
+      freeFilter = (freeFilter + ((down & KEY_R) ? 1 : 11)) % 12;
+      buildVisible();
+      sfxPlay(sfxScroll, 0.6f);
+      previewSchedule();
+    }
+    if (visibleCount > 1 && (down & KEY_A))
+    {
+      // Random picks one of the listed songs.
+      int row = visible[freeSel] >= 0 ? visible[freeSel] : visible[1 + rand() % (visibleCount - 1)];
+      playSong = rowVariant(row, FREE_DIFFS[freeDiffIdx]);
+      snprintf(playDiff, sizeof(playDiff), "%s", FREE_DIFFS[freeDiffIdx]);
       animSet(&dj, &art, "djConfirm");
       djIntroDone = true;
       startConfirm(SCENE_PLAY);
@@ -624,23 +755,68 @@ static Scene freeplayUpdate(float dt, u32 down)
     if (down & KEY_X)
     {
       sfxPlay(sfxConfirm, 0.5f);
+      menusStopMusic();
       return SCENE_CHARSELECT;
     }
   }
   if (confirmMs < 0 && (down & KEY_B))
   {
     sfxPlay(sfxCancel, 0.6f);
+    menusStopMusic(); // the preview gives way to the menu music again
     return SCENE_MAINMENU;
   }
   return confirmTick(dt, SCENE_FREEPLAY, 1000);
 }
 
-__attribute__((unused)) static void drawIcon(const char *who, float x, float y)
+// Draws the art3 picture <name> with its top-left offset at (x, y) in the game's 1280 x 720 units.
+#define FP_K 0.3125f
+static void fpPut(const char *name, float x, float y, float depth, float alpha, float scale)
 {
-  char name[32];
-  snprintf(name, sizeof(name), "icon-%s", who);
-  int a = atlasFind(&art2, name);
-  if (a >= 0) atlasDrawFrameScaled(&art2, art2.anims[a].frames[0], x, y, 0.4f, 1.0f, 1.3f);
+  int a = atlasFind(&art3, name);
+  if (a >= 0) atlasDrawFrameScaled(&art3, art3.anims[a].frames[0], x * FP_K, y * FP_K + 7.5f, depth, alpha, scale);
+}
+
+// SongMenuItem at the group position (x, y): capsule, pixel icon, name, BPM and difficulty rating.
+static void drawCapsule(int row, float x, float y, bool selected, float depth)
+{
+  int cap = atlasFind(&art3, "capS");
+  float capW = cap >= 0 ? art3.frames[art3.anims[cap].frames[0]].sub.width / (FP_K * 0.8f) : 600;
+  if (row < 0) // the Random capsule: its name and the empty labels
+  {
+    fpPut(selected ? "capS" : "capU", x, y, depth, 1.0f, 1.0f);
+    fontDraw(FONT_CAPSULE, "Random", (x + capW * 0.26f) * FP_K, (y + 45) * FP_K + 7.5f, depth + 0.002f, 1.0f, WHITE, selected ? 1.0f : 0.6f, 0);
+    fpPut("bpmtext", x, y, depth + 0.001f, 1.0f, 1.0f);
+    fpPut("difftext", x, y, depth + 0.001f, 1.0f, 1.0f);
+    return;
+  }
+  int v = rowVariant(row, FREE_DIFFS[freeDiffIdx]);
+  if (v < 0) return;
+  const SongInfo *s = &songs[v];
+  fpPut(selected ? "capS" : "capU", x, y, depth, 1.0f, 1.0f);
+  // PixelatedIcon of the song's opponent: its id loses "-parts" until an icon exists (mom-car -> mom).
+  char icon[40];
+  snprintf(icon, sizeof(icon), "px%s", s->opponent);
+  while (atlasFind(&art3, icon) < 0 && strrchr(icon, '-')) *strrchr(icon, '-') = 0;
+  fpPut(icon, x, y, depth + 0.001f, 1.0f, 1.0f);
+  fontDraw(FONT_CAPSULE, s->name, (x + capW * 0.26f) * FP_K, (y + 45) * FP_K + 7.5f, depth + 0.002f, 1.0f, WHITE, selected ? 1.0f : 0.6f, 0);
+  fpPut("bpmtext", x, y, depth + 0.001f, 1.0f, 1.0f);
+  fpPut("difftext", x, y, depth + 0.001f, 1.0f, 1.0f);
+  char digits[8], name[4];
+  snprintf(digits, sizeof(digits), "%03d", (int)(s->bpm + 0.5f) % 1000);
+  for (int i = 0; i < 3; i++)
+  {
+    snprintf(name, sizeof(name), "S%c", digits[i]);
+    fpPut(name, x + 185 + i * 11, y + 88.5f, depth + 0.001f, 1.0f, 1.0f);
+  }
+  int rating = 0;
+  for (int d = 0; d < s->diffCount; d++)
+    if (strcmp(s->diffs[d], FREE_DIFFS[freeDiffIdx]) == 0) rating = s->rating[d];
+  snprintf(digits, sizeof(digits), "%02d", rating % 100);
+  for (int i = 0; i < 2; i++)
+  {
+    snprintf(name, sizeof(name), "B%c", digits[i]);
+    fpPut(name, x + 466 + i * 30, y + 32, depth + 0.001f, 1.0f, 1.0f);
+  }
 }
 
 static void freeplayDraw(void)
@@ -654,38 +830,81 @@ static void freeplayDraw(void)
   int card = atlasFind(&art, "card");
   if (card >= 0) atlasDrawFrame(&art, art.anims[card].frames[0], 0, 0, 0.15f, 1.0f);
   C2D_DrawRectSolid(0, 138, 0.16f, 150, 23, pico ? rgba(0x9A, 0xD2, 0x3C, 255) : rgba(0xFE, 0xDA, 0x00, 255));
-  // The card's texts scroll inside the card only: GPU scissor (the top screen's buffer is 240x400, rotated, so
-  // screen x runs along the buffer's height from the bottom).
-  float scroll = fmodf(freeMs * 0.04f, 200.0f);
+  // backcard-bf.hxc's BGScrollingTexts (5by7): y, size, colour and speed (px per frame at 60 fps, + to the left);
+  // they scroll inside the card only: GPU scissor (the top screen's buffer is 240x400, rotated, so screen x runs
+  // along the buffer's height from its end).
+  static const struct { int text; float y, size; u32 color; float speed; } SCROLL[6] = {
+    {1, 160, 43, 0xFFF383, 6.8f}, {0, 220, 60, 0xFF9963, -3.8f}, {2, 285, 43, 0xFFFFFF, 3.5f},
+    {0, 335, 60, 0xFF9963, -3.8f}, {1, 397, 43, 0xFFF383, 6.8f}, {0, 445, 60, 0xFEA400, -3.8f}};
   C2D_Flush();
   C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, TOP_W - 150, TOP_H, TOP_W);
-  for (int k = -1; k < 2; k++)
+  for (int i = 0; i < 6; i++)
   {
-    text(djText[0], k * 200 - scroll, 28, 1.0f, rgba(255, 255, 255, 140), 0);
-    text(djText[1], k * 200 + scroll - 100, 141, 0.45f, rgba(120, 60, 0, 255), 0);
-    text(djText[2], k * 200 - scroll * 0.7f, 166, 0.5f, rgba(255, 255, 255, 110), 0);
+    const char *t = djText[SCROLL[i].text];
+    if (!t[0]) continue;
+    float k = SCROLL[i].size / 48.0f, w = fontWidth(FONT_SCROLL, t, k) + 20;
+    float off = fmodf(freeMs / (1000.0f / 60) * SCROLL[i].speed * FP_K, w);
+    if (off < 0) off += w;
+    u32 c = SCROLL[i].color;
+    for (float x = -off; x < 150; x += w)
+      fontDraw(FONT_SCROLL, t, x, SCROLL[i].y * FP_K + 7.5f, 0.17f, k, rgba((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 255), 1.0f, 0);
   }
   C2D_Flush();
   C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
   float l, t, w, h;
   if (dj.anim >= 0 && atlasAnimBounds(&art, atlasFind(&art, "djIdle"), &l, &t, &w, &h)) animDraw(&dj, 75 - (l + w / 2), 238 - (t + h), 0.3f, 1.0f);
-  C2D_DrawRectSolid(0, 0, 0.5f, TOP_W, 18, rgba(0, 0, 0, 200));
-  text("FREEPLAY", 6, 1, 0.5f, WHITE, 0);
-  if (rowCount)
+  // The capsules: SongMenuItem.intendedX / intendedY around the selection (x 270 + 60 sin(i), y 120 + i * (height
+  // x 0.8 + 10)).
+  int cap = atlasFind(&art3, "capS");
+  float capH = cap >= 0 ? art3.frames[art3.anims[cap].frames[0]].sub.height / FP_K : 100;
+  for (int i = 0; i < visibleCount; i++)
   {
-    SongInfo *s = &songs[rows[freeSel].variant[freeDiff]];
-    const char *d = rows[freeSel].diff[freeDiff];
+    float idx = i - capScroll;
+    if (idx < -2 || idx > 4) continue;
+    drawCapsule(visible[i], 270 + 60 * sinf(idx), idx * (capH + 10) + 120, i == freeSel, 0.4f + 0.01f * (i == freeSel));
+  }
+  // The black band at the top (overhangStuff) with "FREEPLAY" and the OST's name (VCR OSD Mono, 48 px).
+  C2D_DrawRectSolid(0, 0, 0.5f, TOP_W, 64 * FP_K + 7.5f, rgba(0, 0, 0, 255));
+  fontDraw(FONT_VCR, "FREEPLAY", 8 * FP_K, 8 * FP_K + 7.5f, 0.51f, 1.5f, WHITE, 1.0f, 0);
+  fontDraw(FONT_VCR, "OFFICIAL OST", (1280 - 8) * FP_K, 8 * FP_K + 7.5f, 0.51f, 1.5f, WHITE, 1.0f, C2D_AlignRight);
+  // LetterSort at (400, 75): five letters 80 apart (the sides at 0.8 and darker), separators and arrows.
+  for (int i = 0; i < 5; i++)
+  {
+    char name[8];
+    snprintf(name, sizeof(name), "L%s", FILTERS[(freeFilter + i - 2 + 12) % 12]);
+    fpPut(name, 400 + 25 + i * 80, 75 + 25, 0.52f, i == 2 ? 1.0f : 1.0f - fabsf(i - 2) / 6, i == 2 ? 1.0f : 0.8f);
+    if (i < 4) fpPut("sep", 400 + i * 80 + 60, 75 + 20, 0.52f, 0.7f, 1.0f);
+  }
+  int mini = atlasFind(&art3, "mini");
+  if (mini >= 0)
+  {
+    const AtlasFrame *fr = &art3.frames[art3.anims[mini].frames[0]];
+    atlasDrawFrameXY(&art3, art3.anims[mini].frames[0], (400 - 20) * FP_K + fr->sub.width, (75 + 15) * FP_K + 7.5f, 0.52f, -1.0f, 1.0f);
+    fpPut("mini", 400 + 380, 75 + 15, 0.52f, 1.0f, 1.0f);
+  }
+  if (visibleCount && visible[freeSel] >= 0)
+  {
+    int v = rowVariant(visible[freeSel], FREE_DIFFS[freeDiffIdx]);
+    const SongInfo *s = &songs[v];
+    const char *d = FREE_DIFFS[freeDiffIdx];
     char name[24];
-    // FreeplayState's top right (x 0.3125): the HIGH SCORE label (1280 - 420, 70) and its digital numbers.
-    int hs = atlasFind(&art3, "hs");
-    if (hs >= 0) atlasDrawFrameScaled(&art3, art3.anims[hs].frames[0], 300, 18, 0.55f, 1.0f, 0.8f);
+    // The top right: HIGH SCORE (1280 - 420, 70), its digital numbers (1280 - 353, 60), the clear box
+    // (1280 - 115, 65) and the clear percentage (1280 - 95, 87).
+    fpPut("hs", 1280 - 420, 70, 0.55f, 1.0f, 1.0f);
     char digits[12];
     snprintf(digits, sizeof(digits), "%07d", scoreGet(s->id, d) % 10000000);
     for (int i = 0; digits[i]; i++)
     {
       snprintf(name, sizeof(name), "n%c", digits[i]);
-      int a = atlasFind(&art3, name);
-      if (a >= 0) atlasDrawFrameScaled(&art3, art3.anims[a].frames[0], 312 + i * 11, 27, 0.55f, 1.0f, 0.5f);
+      fpPut(name, 1280 - 353 + i * 45, 60, 0.55f, 1.0f, 0.4f); // ScoreNum: 45 apart at 0.4
+    }
+    fpPut("clearbox", 1280 - 115, 65, 0.55f, 1.0f, 1.0f);
+    snprintf(digits, sizeof(digits), "%d", scoreClear(s->id, d));
+    float cx = 1280 - 95 + (strlen(digits) == 1 ? 15 : 0);
+    for (int i = 0; digits[i]; i++)
+    {
+      snprintf(name, sizeof(name), "c%c", digits[i]);
+      fpPut(name, cx + i * 30, 87, 0.56f, 1.0f, 1.0f);
     }
     // The difficulty picture between the selector arrows, over the DJ's card (DifficultySelector).
     snprintf(name, sizeof(name), "d%s", d);
@@ -705,41 +924,32 @@ static void freeplayDraw(void)
       {
         snprintf(name, sizeof(name), "a%s", albumName[i]);
         int aa = atlasFind(&art3, name);
-        if (aa >= 0) atlasDrawFrame(&art3, art3.anims[aa].frames[0], 272, 70, 0.55f, 1.0f);
+        if (aa >= 0) atlasDrawFrame(&art3, art3.anims[aa].frames[0], 272, 70, 0.45f, 1.0f);
         snprintf(name, sizeof(name), "t%s", albumName[i]);
         int ta = atlasFind(&art3, name);
-        if (ta >= 0) atlasDrawFrame(&art3, art3.anims[ta].frames[0], 270, 160, 0.56f, 1.0f);
+        if (ta >= 0) atlasDrawFrame(&art3, art3.anims[ta].frames[0], 270, 160, 0.46f, 1.0f);
         break;
       }
-    text(s->name, 160, 222, 0.5f, WHITE, 0);
   }
-  else
-    text("No songs for this character", 280, 110, 0.5f, WHITE, C2D_AlignCenter);
+  // Bottom screen: the list is the top screen's capsules; here only the selected song and the controls.
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
-  for (int i = 0; i < rowCount; i++)
+  if (visibleCount && visible[freeSel] >= 0)
   {
-    int y = 90 + (i - freeSel) * 24;
-    if (y < -20 || y > 196) continue;
-    SongInfo *first = &songs[rows[i].variant[0]];
-    // The game's song capsule behind each row (SongMenuItem), the selected one lit.
-    int cap = atlasFind(&art, i == freeSel ? "capsuleSel" : "capsuleUnsel");
-    if (cap >= 0)
+    const SongInfo *s = &songs[rowVariant(visible[freeSel], FREE_DIFFS[freeDiffIdx])];
+    fontDraw(FONT_CAPSULE, s->name, BOT_W / 2, 40, 0.4f, 1.2f, WHITE, 1.0f, C2D_AlignCenter);
+    char line[96];
+    if (s->artist[0])
     {
-      // Stretched to the list's width and the row's height.
-      const AtlasFrame *fr = &art.frames[art.anims[cap].frames[0]];
-      float sx = 300.0f / fr->sub.width, sy = 23.0f / fr->sub.height;
-      atlasDrawFrameXY(&art, art.anims[cap].frames[0], 10 - fr->left * sx, y - 4 - fr->top * sy, 0.2f, sx, sy);
+      snprintf(line, sizeof(line), "by %s", s->artist);
+      fontDraw(FONT_VCR, line, BOT_W / 2, 80, 0.4f, 1.0f, WHITE, 1.0f, C2D_AlignCenter);
     }
-    else if (i == freeSel)
-      C2D_DrawRectSolid(4, y - 3, 0.2f, BOT_W - 8, 22, rgba(255, 255, 255, 40));
-    char name[32];
-    snprintf(name, sizeof(name), "icon-%s", first->opponent);
-    int ia = atlasFind(&art2, name);
-    if (ia >= 0) atlasDrawFrameScaled(&art2, art2.anims[ia].frames[0], 286, y + 8, 0.3f, 1.0f, 0.45f);
-    text(first->name, 44, y, 0.55f, i == freeSel ? rgba(255, 255, 255, 255) : rgba(200, 200, 220, 255), 0);
+    snprintf(line, sizeof(line), "%s   %s   %.0f BPM", FREE_DIFFS[freeDiffIdx], FILTERS[freeFilter], s->bpm);
+    fontDraw(FONT_VCR, line, BOT_W / 2, 110, 0.4f, 1.0f, WHITE, 0.8f, C2D_AlignCenter);
   }
-  drawBottomHint("A: play  L/R pad: difficulty  X: character  B: back");
+  else
+    fontDraw(FONT_VCR, visibleCount > 1 ? "Random song" : "No songs here", BOT_W / 2, 80, 0.4f, 1.0f, WHITE, 1.0f, C2D_AlignCenter);
+  drawBottomHint("A: play  Left/Right: difficulty  L/R: letters  X: character  B: back");
 }
 
 // ------------------------------------------------------------------ character select
@@ -769,7 +979,8 @@ static Scene charselectUpdate(float dt, u32 down)
     {
       settings.character = charSel;
       settingsSave();
-      freeSel = freeDiff = 0;
+      freeSel = 0;
+      freeFilter = FILTER_ALL;
       startConfirm(SCENE_FREEPLAY);
     }
     if (down & KEY_B)
@@ -974,9 +1185,16 @@ static const char *RANK_MUSIC[5] = {"resultsSHIT", "resultsNORMAL", "resultsNORM
 static float resultsMs;
 static bool resultsVideo;
 
+// ResultState's top bar marquee (resultsBarDraw): since the cycle started / since it started scrolling (-1: not yet).
+static float barCycleMs = -1, barScrollMs = -1;
+static bool barFirstCycle = true;
+
 static void resultsEnter(void)
 {
   resultsMs = 0;
+  barCycleMs = 0;
+  barScrollMs = -1;
+  barFirstCycle = true;
   Rank rank = rankOf(&lastResult);
   const char *who = lastResult.pico ? "pico" : "bf";
   char name[48], path[96];
@@ -1005,6 +1223,64 @@ static void resultDigits(const char *prefix, const char *digits, float x, float 
   }
 }
 
+// ResultState's top bar marquee (see resultsDraw): one cycle = slide in, wait, scroll until the name is past x 100.
+
+static void resultsBarDraw(const ResultData *r, int target, float K)
+{
+  const float angle = -4.4f, rad = angle * (float)M_PI / 180, smallShowsAt = 95.0f / 24 * 1000;
+  float now = resultsMs;
+  // Scrolling starts 2.5 s after the small percentage shows (first cycle, at full speed) or 3 s after a new cycle.
+  if (barScrollMs < 0 && (barFirstCycle ? now >= smallShowsAt + 2500 : barCycleMs >= 3000)) barScrollMs = 0;
+  char dn[24];
+  snprintf(dn, sizeof(dn), "d%s", r->diff);
+  int da = atlasFind(&art, dn);
+  float dw = da >= 0 ? art.frames[art.anims[da].frames[0]].sub.width / K : 0;
+  const float spacing = -15;
+  float nameW = fontWidthSpaced(FONT_RESULTS, r->title, 1.0f / K, spacing * K); // game px (the font is baked x K)
+  // Distance scrolled (game px): 60 px/s, ramped up over 0.7 s (quadIn) except on the first cycle.
+  float dist = 0;
+  if (barScrollMs >= 0)
+  {
+    float t = barScrollMs / 1000.0f;
+    dist = barFirstCycle ? 60 * t : (t < 0.7f ? 60 * t * t * t / (3 * 0.49f) : 60 * (0.7f / 3 + (t - 0.7f)));
+  }
+  float dx = -cosf(rad) * dist, dy = -sinf(rad) * dist;
+  float diffX = 555 + dx, smallX = 555 + dw + 60 + dx, nameX = smallX + 94;
+  if (barScrollMs >= 0 && nameX + nameW < 100)
+  {
+    barFirstCycle = false; // timerThenSongName(): down again, scroll in 3 s
+    barCycleMs = 0;
+    barScrollMs = -1;
+    return;
+  }
+  // Slide down from above: expoOut over 0.5 s after each item's delay.
+  #define SLIDE(delay, h) ({ float st = (barCycleMs - (delay)) / 500.0f; st <= 0 ? -(h) : st >= 1 ? 0.0f : -(h) * powf(2.0f, -10 * st); })
+  float fudge = -(nameW * 0.5f) * sinf(rad) - 10;
+  float diffY = 123 + dy + SLIDE(800, 160), smallY = 118 + dy + SLIDE(850, 160), nameY = 98 - fudge + dy + SLIDE(900, 200);
+  #undef SLIDE
+  // FlxRect clips at x 520: only the bar's right part shows them (the buffer is rotated: screen x runs from its end).
+  C2D_Flush();
+  C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, 0, TOP_H, TOP_W - (int)(520 * K));
+  if (da >= 0) atlasDrawFrame(&art, art.anims[da].frames[0], diffX * K, diffY * K + 7.5f, 0.7f, 1.0f);
+  if (now >= smallShowsAt)
+  {
+    int pa = atlasFind(&art, "cpcts");
+    if (pa >= 0) atlasDrawFrame(&art, art.anims[pa].frames[0], (smallX + 40) * K, smallY * K + 7.5f, 0.7f, 1.0f);
+    char digits[8];
+    snprintf(digits, sizeof(digits), "%d", target);
+    int n = strlen(digits), off = n == 1 ? 1 : n == 3 ? -1 : 0;
+    for (int i = 0; i < n; i++)
+    {
+      char name[8] = {'k', digits[i], 0};
+      int a = atlasFind(&art, name);
+      if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (smallX + 32 * (i + off) - 24) * K, (smallY - 4 * (i + off)) * K + 7.5f, 0.7f, 1.0f);
+    }
+  }
+  fontDrawTurned(FONT_RESULTS, r->title, nameX * K, nameY * K + 7.5f, 0.7f, 1.0f, spacing * K, angle, 1.0f);
+  C2D_Flush();
+  C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+}
+
 // TallyCounter: counts up over 0.5 s once its timer (0.3 s apart from 1.2 s) fires.
 static int tallyAt(int value, int index)
 {
@@ -1016,6 +1292,8 @@ static int tallyAt(int value, int index)
 static Scene resultsUpdate(float dt, u32 down)
 {
   resultsMs += dt;
+  if (barCycleMs >= 0) barCycleMs += dt;
+  if (barScrollMs >= 0) barScrollMs += dt;
   if (resultsVideo) cutsceneUpdate(dt, 0);
   if (resultsMs > 500 && (down & (KEY_A | KEY_B | KEY_START)))
   {
@@ -1072,8 +1350,9 @@ static void resultsDraw(void)
   int target = r->totalNotes ? (int)(100.0f * (r->sick + r->good) / r->totalNotes + 0.5f) : 0;
   if (target > 100) target = 100;
   const float K = 0.3125f;
-  float ct = (resultsMs / 1000.0f - 2.6f) / (58.0f / 24.0f);
-  float after = (resultsMs / 1000.0f - 2.6f - 58.0f / 24.0f); // seconds since the count ended
+  // startRankTallySequence runs at 37 / 24 s.
+  float ct = (resultsMs / 1000.0f - 37.0f / 24) / (58.0f / 24.0f);
+  float after = (resultsMs / 1000.0f - 37.0f / 24 - 58.0f / 24.0f); // seconds since the count ended
   float bigAlpha = after < 0.75f ? 1.0f : fmaxf(0.0f, 1.0f - (after - 0.75f) / 0.5f);
   if (ct > 0 && bigAlpha > 0)
   {
@@ -1090,33 +1369,13 @@ static void resultsDraw(void)
       if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (830 + 72 * (i + off)) * K, (290 + 72) * K + 7.5f, 0.7f, bigAlpha);
     }
   }
-  // The top bar (ResultState): the difficulty at (555, 123), then the small clear percentage 60 to its right (its text
-  // 40 in, the digits 32 apart from -24, 4 higher each) and the song's name 94 further, sliding down from above.
-  char dn[24];
-  snprintf(dn, sizeof(dn), "d%s", r->diff);
-  int da = atlasFind(&art, dn);
-  float dw = da >= 0 ? art.frames[art.anims[da].frames[0]].sub.width / K : 0;
-  float barT = resultsMs / 1000.0f - 0.8f;
-  float slide = barT <= 0 ? 1.0f : barT >= 0.5f ? 0.0f : powf(2.0f, -10.0f * barT / 0.5f); // expoOut from above
-  float dy = -60.0f * slide;
-  if (da >= 0) atlasDrawFrame(&art, art.anims[da].frames[0], 555 * K, 123 * K + 7.5f + dy, 0.7f, 1.0f);
-  float sx = 555 + dw + 60, sy = 118;
-  if (after >= 1.25f)
-  {
-    int pa = atlasFind(&art, "cpcts");
-    if (pa >= 0) atlasDrawFrame(&art, art.anims[pa].frames[0], (sx + 40) * K, sy * K + 7.5f, 0.7f, 1.0f);
-    snprintf(digits, sizeof(digits), "%d", target);
-    int n = strlen(digits), off = n == 1 ? 1 : n == 3 ? -1 : 0;
-    for (int i = 0; i < n; i++)
-    {
-      char name[8] = {'k', digits[i], 0};
-      int a = atlasFind(&art, name);
-      if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], (sx + 32 * (i + off) - 24) * K, (sy - 4 * (i + off)) * K + 7.5f, 0.7f, 1.0f);
-    }
-  }
-  float tx = (sx + 94) * K, ts = 0.45f, tw = textWidth(r->title, ts);
-  if (tw > TOP_W - 4 - tx) ts = fmaxf(0.28f, ts * (TOP_W - 4 - tx) / tw); // long names shrink to fit
-  text(r->title, tx, 97 * K + 7.5f + dy, ts, WHITE, 0);
+  // The top bar (ResultState): the difficulty at (555, 123), the small clear percentage 60 to its right (its text 40
+  // in, the digits 32 apart from -24, 4 higher each) and "<song> by <artist>" 94 further, in the results lettering
+  // (49 x 61 cells, letterSpacing -15, turned -4.4 degrees). timerThenSongName slides them down from above (0.8,
+  // 0.85, 0.9 s, 0.5 s expoOut); they scroll together at 60 px/s along the angle, cut at x 520 (the masks), from
+  // 2.5 s after the small percentage shows (95 / 24 s); once the name is past x 100 they come down again and start
+  // scrolling 3 s later, speeding up over 0.7 s (quadIn).
+  resultsBarDraw(r, target, K);
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
   char line[64];

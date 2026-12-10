@@ -45,6 +45,9 @@ typedef struct
   char id[40], name[48], player[24], opponent[24], gf[24], stage[32];
   char variation[16], base[32]; // "default", "erect", "pico"...; base: the song's id without the variation
   char noteStyle[16];           // "funkin", "pixel"
+  char artist[40];             // metadata's artist (the results screen's "<song> by <artist>")
+  float bpm;                    // the first BPM (Freeplay's capsule)
+  u8 rating[MAX_DIFFS];         // playData.ratings per difficulty, in the order of diffs (Freeplay's big number)
   int diffCount;
   char diffs[MAX_DIFFS][12];
 } SongInfo;
@@ -63,7 +66,7 @@ typedef struct
 {
   int score, misses, sick, good, bad, shit, maxCombo, totalNotes;
   bool cleared, pico;
-  char title[48], diff[16]; // the song (or the week in Story Mode) and the difficulty, for the results screen
+  char title[96], diff[16]; // "<song> by <artist>" (or the week in Story Mode) and the difficulty, for the results screen
 } ResultData;
 
 extern C3D_RenderTarget *top, *bottom;
@@ -81,6 +84,25 @@ const char *diffName(int d);
 int findSong(const char *id);
 void text(const char *s, float x, float y, float size, u32 color, u32 flags);
 float textWidth(const char *s, float size);
+
+// The game's own fonts (fonts.atl, convert_assets.py bake_fonts), at the game's size x 0.3125 for scale 1:
+//   FONT_BOLD     AtlasText BOLD: menus, the title's lines and prompt (upper case, letters wobble at 24 fps)
+//   FONT_DEFAULT  AtlasText DEFAULT
+//   FONT_VCR      vcr.ttf 32 px with a black outline (score, pause, story tracks)
+//   FONT_CAPSULE  5by7.ttf 32 px with a blue glow (Freeplay capsules)
+//   FONT_RESULTS  ResultState's song name lettering
+//   FONT_SCROLL   5by7.ttf 48 px, plain (Freeplay's scrolling texts, tinted by color)
+// x, y is the top-left of the line (or its top-centre / top-right with C2D_AlignCenter / C2D_AlignRight); color
+// tints the white letters (0xFFFFFFFF keeps them as they are), alpha fades them.
+typedef enum { FONT_BOLD, FONT_DEFAULT, FONT_VCR, FONT_CAPSULE, FONT_RESULTS, FONT_SCROLL, FONT_COUNT } Font;
+void fontsInit(void);
+float fontWidth(Font font, const char *s, float scale);
+float fontHeight(Font font, float scale);
+void fontDraw(Font font, const char *s, float x, float y, float depth, float scale, u32 color, float alpha, u32 flags);
+// One line with extra space between letters (FlxBitmapText.letterSpacing, in the font's own pixels x scale) and turned
+// by angle degrees around its start (x, y: the line's top-left before turning).
+void fontDrawTurned(Font font, const char *s, float x, float y, float depth, float scale, float spacing, float angle, float alpha);
+float fontWidthSpaced(Font font, const char *s, float scale, float spacing);
 u32 linearFreeKB(void);
 // Waits until the GPU has finished drawing: call before freeing textures outside the drawing of a frame.
 void gpuIdle(void);
@@ -88,7 +110,8 @@ void logLine(const char *fmt, ...);
 
 // Best scores, kept in sdmc:/3ds/funkin3ds/scores.txt.
 int scoreGet(const char *id, const char *diff);
-void scoreSubmit(const char *id, const char *diff, int score);
+void scoreSubmit(const char *id, const char *diff, int score, int clear); // keeps the best of each
+int scoreClear(const char *id, const char *diff);                         // best clear percentage (Freeplay)
 
 // A sprite animation from an atlas.
 typedef struct

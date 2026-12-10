@@ -1,5 +1,6 @@
 #include "common.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -81,7 +82,7 @@ void logLine(const char *fmt, ...)
 static struct
 {
   char id[40], diff[16];
-  int score;
+  int score, clear; // best score and best clear percentage (Save's song scores: score and accuracy)
 } scores[MAX_SCORES];
 static int scoreCount = -1;
 
@@ -90,8 +91,14 @@ static void scoresLoad(void)
   scoreCount = 0;
   FILE *f = fopen(WDATA "/scores.txt", "r");
   if (!f) return;
-  while (scoreCount < MAX_SCORES && fscanf(f, "%39s %15s %d", scores[scoreCount].id, scores[scoreCount].diff, &scores[scoreCount].score) == 3)
-    scoreCount++;
+  char line[96];
+  // "<song> <difficulty> <score> [<clear %>]" (older files have no percentage)
+  while (scoreCount < MAX_SCORES && fgets(line, sizeof(line), f))
+  {
+    scores[scoreCount].clear = 0;
+    if (sscanf(line, "%39s %15s %d %d", scores[scoreCount].id, scores[scoreCount].diff, &scores[scoreCount].score, &scores[scoreCount].clear) >= 3)
+      scoreCount++;
+  }
   fclose(f);
 }
 
@@ -103,7 +110,15 @@ int scoreGet(const char *id, const char *diff)
   return 0;
 }
 
-void scoreSubmit(const char *id, const char *diff, int score)
+int scoreClear(const char *id, const char *diff)
+{
+  if (scoreCount < 0) scoresLoad();
+  for (int i = 0; i < scoreCount; i++)
+    if (strcmp(scores[i].diff, diff) == 0 && strcmp(scores[i].id, id) == 0) return scores[i].clear;
+  return 0;
+}
+
+void scoreSubmit(const char *id, const char *diff, int score, int clear)
 {
   if (scoreCount < 0) scoresLoad();
   int i = 0;
@@ -115,14 +130,16 @@ void scoreSubmit(const char *id, const char *diff, int score)
     snprintf(scores[i].id, sizeof(scores[i].id), "%s", id);
     snprintf(scores[i].diff, sizeof(scores[i].diff), "%s", diff);
     scores[i].score = 0;
+    scores[i].clear = 0;
     scoreCount++;
   }
-  if (score <= scores[i].score) return;
-  scores[i].score = score;
+  if (score <= scores[i].score && clear <= scores[i].clear) return;
+  if (score > scores[i].score) scores[i].score = score;
+  if (clear > scores[i].clear) scores[i].clear = clear;
   FILE *f = fopen(WDATA "/scores.txt", "w");
   if (!f) return;
   for (int k = 0; k < scoreCount; k++)
-    fprintf(f, "%s %s %d\n", scores[k].id, scores[k].diff, scores[k].score);
+    fprintf(f, "%s %s %d %d\n", scores[k].id, scores[k].diff, scores[k].score, scores[k].clear);
   fclose(f);
 }
 
@@ -199,4 +216,148 @@ void settingsSave(void)
 bool songIsPico(const SongInfo *s)
 {
   return strncmp(s->player, "pico", 4) == 0;
+}
+
+// ------------------------------------------------------------------ the game's fonts
+
+static Atlas fontAtlas;
+static s16 fontGlyph[FONT_COUNT][128]; // atlas animation per character, -1: none
+static float fontSpace[FONT_COUNT], fontLine[FONT_COUNT];
+static const char FONT_PREFIX[FONT_COUNT] = {'b', 'd', 'v', 'c', 'r', 'f'};
+
+void fontsInit(void)
+{
+  if (!atlasLoad(&fontAtlas, DATA "/gfx", "fonts")) return;
+  for (int f = 0; f < FONT_COUNT; f++)
+  {
+    char name[8];
+    for (int c = 0; c < 128; c++)
+    {
+      snprintf(name, sizeof(name), "%c%d", FONT_PREFIX[f], c);
+      fontGlyph[f][c] = c > 32 ? atlasFind(&fontAtlas, name) : -1;
+    }
+    snprintf(name, sizeof(name), "%c_", FONT_PREFIX[f]);
+    int sp = atlasFind(&fontAtlas, name);
+    fontSpace[f] = sp >= 0 ? fontAtlas.anims[sp].offX : 8;
+    fontLine[f] = sp >= 0 ? fontAtlas.anims[sp].offY : 12;
+  }
+}
+
+// AtlasText BOLD only has capital letters (its caseAllowed is Upper).
+static int fontChar(Font font, char ch)
+{
+  int c = (unsigned char)ch;
+  if (font == FONT_BOLD && c >= 'a' && c <= 'z') c -= 32;
+  if (c >= 128 || fontGlyph[font][c] < 0)
+  {
+    // A missing letter takes the other case (the results lettering has no lower case "i"... and so on).
+    if (c >= 'a' && c <= 'z' && fontGlyph[font][c - 32] >= 0) c -= 32;
+    else if (c >= 'A' && c <= 'Z' && fontGlyph[font][c + 32] >= 0) c += 32;
+  }
+  return c < 128 ? c : '?';
+}
+
+float fontHeight(Font font, float scale)
+{
+  return fontLine[font] * scale;
+}
+
+static float fontLineWidth(Font font, const char *s, float scale)
+{
+  float w = 0;
+  for (; *s && *s != '\n'; s++)
+  {
+    int c = fontChar(font, *s);
+    int a = fontGlyph[font][c];
+    w += (a >= 0 ? fontAtlas.anims[a].offX : fontSpace[font]) * scale;
+  }
+  return w;
+}
+
+float fontWidth(Font font, const char *s, float scale)
+{
+  float w = 0;
+  while (*s)
+  {
+    float lw = fontLineWidth(font, s, scale);
+    if (lw > w) w = lw;
+    while (*s && *s != '\n') s++;
+    if (*s) s++;
+  }
+  return w;
+}
+
+void fontDraw(Font font, const char *s, float x, float y, float depth, float scale, u32 color, float alpha, u32 flags)
+{
+  if (!fontAtlas.frameCount || alpha <= 0) return;
+  // Every letter of a wobbling font shows the same frame (AtlasText plays them all at 24 fps).
+  int tick = (int)(osGetTime() * 24 / 1000);
+  C2D_ImageTint tint;
+  bool white = (color & 0xFFFFFF) == 0xFFFFFF;
+  C2D_PlainImageTint(&tint, (color & 0x00FFFFFF) | ((u32)(alpha * 255) << 24), white ? 0.0f : 1.0f);
+  // Coloured text multiplies the white letters by the colour (FlxText.color); outlines stay dark.
+  if (!white) C2D_SetTintMode(C2D_TintMult);
+  float lineY = y;
+  while (*s)
+  {
+    float w = fontLineWidth(font, s, scale);
+    float cx = (flags & C2D_AlignCenter) ? x - w / 2 : (flags & C2D_AlignRight) ? x - w : x;
+    for (; *s && *s != '\n'; s++)
+    {
+      int a = fontGlyph[font][fontChar(font, *s)];
+      if (a < 0)
+      {
+        cx += fontSpace[font] * scale;
+        continue;
+      }
+      const AtlasAnim *an = &fontAtlas.anims[a];
+      if (an->count)
+      {
+        const AtlasFrame *fr = &fontAtlas.frames[an->frames[tick % an->count]];
+        C2D_DrawImageAt(fr->image, cx + fr->left * scale, lineY + (an->offY + fr->top) * scale, depth, &tint, scale, scale);
+      }
+      cx += an->offX * scale;
+    }
+    if (*s) s++;
+    lineY += fontLine[font] * scale;
+  }
+  if (!white) C2D_SetTintMode(C2D_TintSolid);
+}
+
+float fontWidthSpaced(Font font, const char *s, float scale, float spacing)
+{
+  float w = 0;
+  for (; *s && *s != '\n'; s++)
+  {
+    int a = fontGlyph[font][fontChar(font, *s)];
+    w += ((a >= 0 ? fontAtlas.anims[a].offX : fontSpace[font]) + spacing) * scale;
+  }
+  return w;
+}
+
+void fontDrawTurned(Font font, const char *s, float x, float y, float depth, float scale, float spacing, float angle, float alpha)
+{
+  if (!fontAtlas.frameCount || alpha <= 0) return;
+  float rad = angle * (float)M_PI / 180, c = cosf(rad), sn = sinf(rad), pen = 0;
+  C2D_ImageTint tint;
+  C2D_AlphaImageTint(&tint, alpha);
+  int tick = (int)(osGetTime() * 24 / 1000);
+  for (; *s && *s != '\n'; s++)
+  {
+    int a = fontGlyph[font][fontChar(font, *s)];
+    if (a < 0)
+    {
+      pen += (fontSpace[font] + spacing) * scale;
+      continue;
+    }
+    const AtlasAnim *an = &fontAtlas.anims[a];
+    if (an->count)
+    {
+      const AtlasFrame *fr = &fontAtlas.frames[an->frames[tick % an->count]];
+      // The letter's centre in the line, turned around the line's start.
+      float lx = pen + (fr->left + fr->sub.width / 2.0f) * scale, ly = (an->offY + fr->top + fr->sub.height / 2.0f) * scale;
+      C2D_DrawImageAtRotated(fr->image, x + lx * c - ly * sn, y + lx * sn + ly * c, depth, rad, &tint, scale, scale);
+    }
+    pen += (an->offX + spacing) * scale;
+  }
 }

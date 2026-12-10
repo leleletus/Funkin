@@ -90,12 +90,12 @@ static int splitFields(char *line, char **fields, int max)
 static void loadLists(void)
 {
   char line[512];
-  char *fields[10];
+  char *fields[13];
   FILE *f = fopen(DATA "/songs.txt", "r");
   while (f && songCount < MAX_SONGS && fgets(line, sizeof(line), f))
   {
     line[strcspn(line, "\r\n")] = 0;
-    int n = splitFields(line, fields, 10);
+    int n = splitFields(line, fields, 13);
     if (n < 7) continue;
     SongInfo *s = &songs[songCount++];
     memset(s, 0, sizeof(*s));
@@ -110,6 +110,16 @@ static void loadLists(void)
     snprintf(s->noteStyle, sizeof(s->noteStyle), "%s", n > 9 ? fields[9] : "funkin");
     for (char *tok = strtok(fields[2], ","); tok && s->diffCount < MAX_DIFFS; tok = strtok(NULL, ","))
       snprintf(s->diffs[s->diffCount++], sizeof(s->diffs[0]), "%s", tok);
+    snprintf(s->artist, sizeof(s->artist), "%s", n > 10 ? fields[10] : "");
+    s->bpm = n > 11 ? (float)atof(fields[11]) : 100;
+    for (char *tok = n > 12 ? strtok(fields[12], ",") : NULL; tok; tok = strtok(NULL, ","))
+    {
+      char d[16];
+      int r;
+      if (sscanf(tok, "%15[^:]:%d", d, &r) != 2) continue;
+      for (int k = 0; k < s->diffCount; k++)
+        if (strcmp(s->diffs[k], d) == 0) s->rating[k] = (u8)r;
+    }
   }
   if (f) fclose(f);
 
@@ -552,6 +562,7 @@ int main(void)
 #ifdef ROMFS_DATA
   romfsInit(); // the installable / all-in-one version carries the game's data in its RomFS
 #endif
+  fontsInit(); // the game's own fonts (after the RomFS is mounted)
   mkdir("sdmc:/3ds", 0777);
   mkdir(WDATA, 0777); // scores, settings and logs
   remove(WDATA "/log.txt");

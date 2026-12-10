@@ -8,6 +8,8 @@ Converts the official game files (the assets submodule) into what the 3DS build 
 
 Output (copy the folder to sdmc:/3ds/funkin3ds/):
   songs.txt                  one line per song version: id|name|difficulties|player|opponent|girlfriend|stage|variation|song|note style
+                             |artist|bpm|difficulty:rating,...
+  songs/<id>/preview.ogg     the instrumental's preview for Freeplay
   songs/<id>/<diff>.chart    notes, tempo changes and camera events (binary, see source/chart.c)
   songs/<id>/music.ogg       instrumental mixed with the opponent's vocals (Vorbis, 32 kHz)
   songs/<id>/voices.ogg      the player's vocals, muted on a miss like in the game
@@ -252,7 +254,12 @@ class Sparrow:
         self.image = Image.open(png).convert('RGBA')
         self.frames = []
         self.sizes = {}
-        for st in ET.parse(xml).getroot().iter('SubTexture'):
+        # Flixel's parser takes a bare "&" or "<" in a frame name (fonts/default.xml: "&0000", "<0000"); ElementTree
+        # does not, so the names are escaped first.
+        import html
+        with open(xml, encoding='utf-8') as f:
+            source = re.sub(r'name="([^"]*)"', lambda m: 'name="' + html.escape(html.unescape(m.group(1)), quote=False) + '"', f.read())
+        for st in ET.fromstring(source).iter('SubTexture'):
             a = st.attrib
             x, y, w, h = (int(float(a[k])) for k in ('x', 'y', 'width', 'height'))
             crop = self.image.crop((x, y, x + w, y + h))
@@ -1425,20 +1432,95 @@ def bake_title(gfx):
     _sparrow_anim(atl, gf, 'danceLeft', 'gfDance', s * 0.85, indices=[30] + list(range(0, 15)))
     _sparrow_anim(atl, gf, 'danceRight', 'gfDance', s * 0.85, indices=list(range(15, 30)))
     _image_anim(atl, 'ngLogo', os.path.join(img, 'newgrounds_logo.png'), s * 0.55)
-    text = AnimateAtlas(os.path.join(img, 'title-screen-text'))
-    for name, label in (('pressIdle', 'Idle'), ('pressConfirm', 'Confirm')):
-        refs = text.label_frames(label)[::3]  # the "press" text pulses slowly; 8 fps is enough
-        ids = []
-        for r in refs:
-            got = text.render(r, s * 2)
-            if got:
-                im, left, top = got
-                ids.append(atl.add_frame(downscale(im, 0.5), round(left / 2), round(top / 2)))
-        atl.add_anim(name, ids, 8, True)
+    # The prompt is TitleState's Switch one ("PRESS A TO BEGIN" in the bold font, drawn by the engine), not the
+    # "Press Enter to Begin" animation.
     atl.write(gfx)
 
 
+
+
 MAIN_ITEMS = [('storymode', 'Story Mode'), ('freeplay', 'Freeplay'), ('options', 'Options'), ('credits', 'Credits')]
+
+
+# AtlasText (funkin.ui.AtlasText): characters whose frames are named after a word instead of the character itself.
+ATLAS_TEXT_NAMES = {'&': '-andpersand-', "'": '-apostraphie-', '\\': '-back slash-', ',': '-comma-', '-': '-dash-',
+                    '"': '-end quote-', '!': '-exclamation point-', '/': '-forward slash-', '>': '-greater than-',
+                    '<': '-less than-', '*': '-multiply x-', '.': '-period-', '?': '-question mark-'}
+RESULTS_FONT_LETTERS = 'AaBbCcDdEeFfGgHhiIJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz:1234567890().-'
+
+
+def bake_fonts(gfx):
+    """The game's fonts as one atlas (fonts.atl) for the engine's text: per font a prefix and one animation per
+    character, "<prefix><code>" (decimal), whose offX is the advance and offY the drop from the line's top; "<prefix>_"
+    holds the space's advance (offX) and the line height (offY). Sizes are the game's at the 3DS scale.
+      b  AtlasText BOLD (fonts/bold: menus, the title's intro lines and its Switch prompt), upper case, 4 frames at
+         24 fps; letters stand on a common bottom line, a space is 40 px (AtlasText)
+      d  AtlasText DEFAULT (fonts/default: option values)
+      v  vcr.ttf at 32 px, white with a black outline (FlxText OUTLINE: score, pause, story tracks)
+      c  5by7.ttf at 32 px, white with a blue glow (Freeplay capsules, CapsuleText)
+      f  5by7.ttf at 48 px, plain white (Freeplay's scrolling texts, BGScrollingText)
+      r  ResultState's song name (resultScreen/tardlingSpritesheet, 49 x 61 cells)"""
+    from PIL import ImageFont, ImageFilter
+    s = SCREEN_SCALE
+    atl = AtlasBuilder('fonts', fmt='rgba4')
+    img = os.path.join(ASSETS, 'preload', 'images', 'fonts')
+
+    def put(prefix, code, frames, advance, drop, fps=24):
+        atl.add_anim(f'{prefix}{code}', [atl.add_frame(*f) for f in frames], fps, True, (round(advance), round(drop)))
+
+    for prefix, name, space in (('b', 'bold', 40), ('d', 'default', 40)):
+        sp = Sparrow(os.path.join(img, name + '.png'), os.path.join(img, name + '.xml'))
+        max_h = max(sp.sizes.get(n, im.size)[1] for n, im, _, _ in sp.frames)
+        for code in range(33, 127):
+            ch = chr(code)
+            frames = sp.prefix(ATLAS_TEXT_NAMES.get(ch, ch))
+            frames = [f for f in frames if f[0][len(ATLAS_TEXT_NAMES.get(ch, ch)):].isdigit()]
+            if not frames:
+                continue
+            fw, fh = sp.sizes.get(frames[0][0], frames[0][1].size)
+            put(prefix, code, [(downscale(im, s), round(fx * s), round(fy * s)) for _, im, fx, fy in frames[:4]],
+                fw * s, (max_h - fh) * s)
+        atl.add_anim(prefix + '_', [], 24, False, (round(space * s), round(max_h * s)))
+
+    fonts = os.path.join(ASSETS, 'fonts')
+    for prefix, file, size, glow in (('v', 'vcr.ttf', 32, None), ('c', '5by7.ttf', 32, (0x00, 0xCC, 0xFF)), ('f', '5by7.ttf', 48, False)):
+        path = os.path.join(fonts, file)
+        if not os.path.exists(path):
+            continue
+        font = ImageFont.truetype(path, max(6, round(size * s)))
+        ascent, descent = font.getmetrics()
+        for code in range(32, 127):
+            ch = chr(code)
+            advance = font.getlength(ch)
+            if ch == ' ':
+                atl.add_anim(prefix + '_', [], 24, False, (round(advance), ascent + descent + 2))
+                continue
+            w, h = round(advance) + 4, ascent + descent + 4
+            glyph = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+            from PIL import ImageDraw
+            d = ImageDraw.Draw(glyph)
+            if glow:  # CapsuleText: a blurred copy in the style's colour behind the white letters
+                d.text((2, 2), ch, font=font, fill=glow + (255,))
+                glyph = glyph.filter(ImageFilter.GaussianBlur(1.2))
+                d = ImageDraw.Draw(glyph)
+                d.text((2, 2), ch, font=font, fill=(255, 255, 255, 255))
+            elif glow is False:  # BGScrollingText: plain letters, coloured by the engine
+                d.text((2, 2), ch, font=font, fill=(255, 255, 255, 255))
+            else:
+                d.text((2, 2), ch, font=font, fill=(255, 255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0, 255))
+            if glyph.getbbox():
+                put(prefix, code, [(glyph, -2, -2)], advance, 0, 1)
+
+    sheet = asset_path('resultScreen/tardlingSpritesheet', '.png', ['shared'])
+    if sheet:
+        im = Image.open(sheet).convert('RGBA')
+        cols = im.width // 49
+        for i, ch in enumerate(RESULTS_FONT_LETTERS):
+            cell = im.crop(((i % cols) * 49, (i // cols) * 61, (i % cols) * 49 + 49, (i // cols) * 61 + 61))
+            if cell.getbbox():
+                put('r', ord(ch), [(downscale(cell, s), 0, 0)], 49 * s, 0, 1)
+        atl.add_anim('r_', [], 24, False, (round(49 * s), round(61 * s)))
+    atl.write(gfx)
 
 
 def bake_mainmenu(gfx):
@@ -1555,7 +1637,73 @@ def bake_freeplay_ui(gfx, texts):
             if fr:
                 _, im, fx, fy = fr[0]
                 put('t' + album, downscale(im, SCREEN_SCALE), fx * SCREEN_SCALE, fy * SCREEN_SCALE)
+    bake_freeplay_capsules(atl, fp)
     atl.write(gfx)
+
+
+# LetterSort's filters (FreeplayLetter.regexLetters) and the sortedLetters labels that draw them.
+FREEPLAY_FILTERS = ['#', 'fav', 'ALL', 'A-B', 'C-D', 'E-H', 'I-L', 'M-N', 'O-R', 'S', 'T', 'U-Z']
+
+
+def bake_freeplay_capsules(atl, fp):
+    """SongMenuItem's pieces at the top screen's scale, placed in the capsule group's own coordinates (x 0.3125):
+    the capsule (selected / not, scaled 0.8 around its centre), the "BPM" and "DIFFICULTY" labels, the big (rating) and
+    small (BPM) numbers, each opponent's pixel icon (PixelatedIcon: x2 around (100, centre), so at (60, 19)); and
+    LetterSort's filters (sortedLetters), separator and arrow, and the completion digits (fonts/freeplay-clear)."""
+    s = SCREEN_SCALE
+
+    def put(name, im, left=0, top=0):
+        atl.add_anim(name, [atl.add_frame(im, round(left), round(top))], 1)
+
+    cap = os.path.join(fp, 'freeplayCapsule')
+    sp = Sparrow(os.path.join(cap, 'capsule', 'freeplayCapsule.png'), os.path.join(cap, 'capsule', 'freeplayCapsule.xml'))
+    for name, prefix in (('capS', 'mp3 capsule w backing0'), ('capU', 'mp3 capsule w backing NOT SELECTED')):
+        fr = sp.prefix(prefix)
+        if fr:
+            fname, im, fx, fy = fr[0]
+            fw, fh = sp.sizes.get(fname, im.size)
+            k = s * 0.8  # scaled around the frame's centre: the corner moves by (1 - 0.8) / 2 of the frame
+            put(name, downscale(im, k), (fw * 0.1 + fx * 0.8) * s, (fh * 0.1 + fy * 0.8) * s)
+    for name, file, x, y in (('bpmtext', 'bpmtext.png', 144, 87), ('difftext', 'difficultytext.png', 414, 87)):
+        put(name, downscale(Image.open(os.path.join(cap, file)).convert('RGBA'), s), x * s, y * s)
+    words = ['ZERO', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE']
+    for prefix, file in (('B', 'bignumbers'), ('S', 'smallnumbers')):
+        num = Sparrow(os.path.join(cap, file + '.png'), os.path.join(cap, file + '.xml'))
+        for d, word in enumerate(words):
+            fr = num.prefix(word)
+            if fr:
+                _, im, fx, fy = fr[0]
+                put(f'{prefix}{d}', downscale(im, s), fx * s, fy * s)
+    icons = os.path.join(fp, 'icons')
+    for png in sorted(os.listdir(icons)):
+        if not png.endswith('pixel.png'):
+            continue
+        xml = os.path.join(icons, png[:-4] + '.xml')
+        if os.path.exists(xml):
+            fr = Sparrow(os.path.join(icons, png), xml).prefix('idle0')
+            im = fr[0][1] if fr else None
+        else:
+            im = Image.open(os.path.join(icons, png)).convert('RGBA')
+        if im is not None:
+            big = im.resize((im.width * 2, im.height * 2), Image.NEAREST)  # PixelatedIcon: x2, nearest
+            put('px' + png[:-len('pixel.png')], downscale(big, s, pixel=True), 60 * s, (35 - im.height / 2) * s)
+    letters = AnimateAtlas(os.path.join(fp, 'sortedLetters'))
+    for f in FREEPLAY_FILTERS:
+        label = f.replace('-', '')
+        refs = letters.label_frames(label + ' move') or letters.label_frames(label.lower() + ' move')
+        got = letters.render(refs[0], s) if refs else None
+        if got:
+            im = got[0]
+            put('L' + f, im, -im.width / 2, -im.height / 2)  # centred on the letter's place
+    for name, file in (('sep', 'seperator.png'), ('mini', 'miniArrow.png')):
+        put(name, downscale(Image.open(os.path.join(fp, file)).convert('RGBA'), s))
+    clear = Sparrow(os.path.join(ASSETS, 'preload', 'images', 'fonts', 'freeplay-clear.png'),
+                    os.path.join(ASSETS, 'preload', 'images', 'fonts', 'freeplay-clear.xml'))
+    for d in range(10):
+        fr = clear.prefix(f'{d}0')
+        if fr:
+            _, im, fx, fy = fr[0]
+            put(f'c{d}', downscale(im, s), fx * s, fy * s)
 
 
 def bake_stickers(gfx, out):
@@ -2309,6 +2457,20 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0], recipe=True):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
         remember(os.path.join(dst, 'voices.ogg'), ply[0])
+    # FreeplayState.playCurSongPreview: the instrumental from previewStart to previewEnd (fractions of the song,
+    # 0 to 0.2 by default; a start past 1 or after the end falls back to the defaults), mono and light.
+    preview = os.path.join(dst, 'preview.ogg')
+    start, end = float(play.get('previewStart', 0) or 0), float(play.get('previewEnd', 0.2) or 0.2)
+    if start >= end or start > 1:
+        start = 0.0
+    if end <= start or end > 1:
+        end = 0.2
+    if not up_to_date(preview, inst, recipe=True):
+        length = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', inst],
+                                      check=True, capture_output=True, text=True).stdout.strip() or 0)
+        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-ss', f'{start * length:.2f}', '-t', f'{(end - start) * length:.2f}', '-i', inst,
+                        '-c:a', 'libvorbis', '-q:a', '0', '-ar', '32000', '-ac', '1', preview], check=True)
+        remember(preview, inst)
     if ch.get('girlfriend') in set(ABOT_CHARS) | {'nene-pixel'} or ch['opponent'] in ABOT_CHARS:
         abot_track(inst, dst)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
@@ -2321,8 +2483,12 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     size = sum(os.path.getsize(os.path.join(dst, f)) for f in os.listdir(dst))
     print(f'[convert] song {entry}: {", ".join(diffs)}, {size // 1024} KB')
     STYLES.add(play.get('noteStyle', 'funkin'))
+    # Freeplay's capsule and the results screen: the artist, the BPM and each difficulty's rating (playData.ratings).
+    ratings = play.get('ratings') or {}
+    bpm = (meta.get('timeChanges') or [{}])[0].get('bpm', 100)
     return '|'.join([entry, meta.get('songName', song_id), ','.join(diffs), ch['player'], ch['opponent'],
-                     ch.get('girlfriend', 'gf'), stage, variation or 'default', song_id, play.get('noteStyle', 'funkin')])
+                     ch.get('girlfriend', 'gf'), stage, variation or 'default', song_id, play.get('noteStyle', 'funkin'),
+                     meta.get('artist', ''), f'{float(bpm):g}', ','.join(f'{d}:{int(ratings.get(d, 0))}' for d in diffs)])
 
 
 def song_variations(song_id):
@@ -2373,6 +2539,7 @@ def main():
             if line:
                 lines.append(line)
     bake_title(gfx)
+    bake_fonts(gfx)
     bake_mainmenu(gfx)
     bake_charselect(gfx)
     bake_freeplay(gfx, out)

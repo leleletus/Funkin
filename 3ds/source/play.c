@@ -87,7 +87,7 @@ typedef struct
   bool phillyLights;        // phillyTrain.hxc: the windows change colour every 4 beats and fade
   bool train;               // phillyTrain.hxc: the train that passes now and then
   bool fastCar;             // limoRide.hxc: the car that speeds past
-  char name[20];
+  char name[40];             // the stage's prop name (sserafim.hxc and phillyStreets.hxc look them up)
   float alpha;              // stage scripts fade props in and out (0: not drawn)
   float fadeFrom, fadeStart, fadeLen; // a fade to 0 (cubeInOut) from fadeFrom, over fadeLen ms of stageMs
   u32 tint;                 // non-zero: the prop is tinted this colour (RGB)
@@ -1617,7 +1617,7 @@ bool playEnter(int index, const char *d)
       memset(p, 0, sizeof(*p));
       p->anim = p->animRight = -1;
       p->alpha = 1.0f;
-      char propName[20] = "";
+      char propName[40] = ""; // long enough for "phillyHighwayLights_lightmap"
       lineTail(line, 11, propName, sizeof(propName), &p->alpha);
       snprintf(p->name, sizeof(p->name), "%s", propName);
       // sserafim.hxc: the lights are added (blend 12) and, like the black cover, not darkened.
@@ -1626,6 +1626,8 @@ bool playEnter(int index, const char *d)
       p->additive = (sserafim && (strcmp(propName, "truckLight1") == 0 || strcmp(propName, "backLightColor") == 0)) ||
                     (pn > 9 && strcmp(propName + pn - 9, "_lightmap") == 0);
       p->unshaded = sserafim && (strncmp(propName, "truckLight", 10) == 0 || strncmp(propName, "backLight", 9) == 0);
+      // phillyStreets.hxc's addProp: every "_lightmap" layer is added at 60 % (blend ADD, alpha 0.6).
+      if (pn > 9 && strcmp(propName + pn - 9, "_lightmap") == 0) p->alpha *= 0.6f;
       int n = sscanf(line, "prop|%*d|%*d|%*d|%*f|%*f|%*d|%f|%f", &a, &b);
       p->scaleX = n >= 2 ? a : 1.0f;
       p->scaleY = n >= 2 ? b : 1.0f;
@@ -2046,7 +2048,9 @@ static void fillResult(ResultData *r)
   r->totalNotes = st.notesHit + st.misses;
   r->cleared = st.finished && !st.dead;
   r->pico = songIsPico(song);
-  snprintf(r->title, sizeof(r->title), "%s", song->name);
+  // PlayState's results title: "<song> by <artist>" (Story Mode: the week, below).
+  if (song->artist[0]) snprintf(r->title, sizeof(r->title), "%s by %s", song->name, song->artist);
+  else snprintf(r->title, sizeof(r->title), "%s", song->name);
   snprintf(r->diff, sizeof(r->diff), "%s", diff);
 }
 
@@ -2073,7 +2077,9 @@ static Scene finishSong(void)
   }
   ResultData r;
   fillResult(&r);
-  if (!botplay) scoreSubmit(song->id, diff, r.score);
+  // ResultState's clear percentage: (sick + good) / total notes.
+  int clear = r.totalNotes ? (int)(100.0f * (r.sick + r.good) / r.totalNotes + 0.5f) : 0;
+  if (!botplay) scoreSubmit(song->id, diff, r.score, clear > 100 ? 100 : clear);
   if (storyWeek >= 0)
   {
     addResult(&storyTotal, &r);
@@ -2085,7 +2091,7 @@ static Scene finishSong(void)
     }
     char key[40];
     snprintf(key, sizeof(key), "week:%s", w->id);
-    if (!botplay) scoreSubmit(key, diff, storyTotal.score);
+    if (!botplay) scoreSubmit(key, diff, storyTotal.score, 0);
     snprintf(storyTotal.title, sizeof(storyTotal.title), "%s", w->name);
     snprintf(storyTotal.diff, sizeof(storyTotal.diff), "%s", diff);
     storyTotal.pico = songIsPico(song);
