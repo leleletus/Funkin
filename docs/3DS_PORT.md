@@ -69,6 +69,8 @@ Este es el único que lee los datos oficiales de V-Slice tal cual, así que se r
 
 ## Instalar en la 3DS (resumen)
 
+**Releases públicas:** en el repositorio aparte [leleletus/Funkin-3DS](https://github.com/leleletus/Funkin-3DS) (desde la `v0.1.0`, 2026-12-10), con la CIA ligera y el `.3dsx` sin datos del juego; así Universal-Updater y el actualizador de Switch (que leen la última release de su repositorio) no se mezclan. Se copia desde esta rama con `git archive feature/3ds-port 3ds docs/3DS_PORT.md`. La CIA completa (con los datos dentro) no se publica: la licencia de los archivos oficiales prohíbe distribuirlos.
+
 Los datos del juego **no son los archivos originales copiados tal cual**: la 3DS no puede leer los PNG de 1280x720, los atlas de Adobe Animate, los charts JSON ni el audio del juego de PC. `3ds/tools/convert_assets.py` (lo llama `build_all.sh`) los genera desde el submódulo `assets` oficial: texturas `.t3x` a 1/3 de tamaño para la pantalla de 400x240 agrupadas en atlas `.atl`, personajes de Animate horneados en fotogramas, charts `.chart` binarios, música en Vorbis de 32 kHz (instrumental + voz rival en `music.ogg`, voz del jugador en `voices.ogg`), efectos `.pcm`/`.ogg` y cinemáticas `.mpg`. Son unos 1000 archivos y ~330 MB, no se suben a GitHub (son de The Funkin' Crew) y cada uno los genera en su PC.
 
 Hay dos formas de llevarlo a la consola; las dos usan los mismos datos:
