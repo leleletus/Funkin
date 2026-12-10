@@ -398,15 +398,32 @@ def guard_file(path, base_text):
 
 # ------------------------------------------------------------------ main
 
+def upstream_base():
+    """Newest official tag merged into HEAD: a tag of the official repository (contained in upstream/main or
+    upstream/develop), not one of the port's release tags."""
+    official = set()
+    for branch in ('upstream/main', 'upstream/develop'):
+        try:
+            official.update(git('tag', '--merged', branch).split())
+        except Exception:
+            pass
+    for tag in git('tag', '--merged', 'HEAD', '--sort=-creatordate').split():
+        if tag in official and re.match(r'^v\d+\.\d+\.\d+$', tag):
+            return tag
+    return 'v0.8.7'
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--base', default='v0.8.7')
+    ap.add_argument('--base', default=None, help='official tag to compare with (default: the newest one merged into HEAD)')
     ap.add_argument('--summary', action='store_true')
     ap.add_argument('--switch-against', metavar='REV',
                     help='instead, compare the Switch view of every changed Haxe file with the same file at REV')
     ap.add_argument('--guard', nargs='+', metavar='FILE',
                     help='wrap the regions of these files that change other platforms in #if switch ... #else ... #end')
     args = ap.parse_args()
+    if args.base is None:
+        args.base = upstream_base()
 
     if args.switch_against:
         global SWITCH_VALUE

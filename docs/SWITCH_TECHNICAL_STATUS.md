@@ -168,6 +168,8 @@ Activas: Polymod (mods), FunkVis, Lag Adjustment, Newgrounds, menú de depuraci�
 
 ## 7. Procedimiento para la próxima versión oficial
 
+`tools/nx-tools/update_upstream.py` hace los pasos mecánicos y se para donde hay que decidir: `status` (versiones oficiales nuevas y librerías con pines distintos), `merge <tag>` (rama nueva y fusión; si hay conflictos, los lista y explica qué conservar), `build` (librerías, build de pruebas sin assets y comprobación de aislamiento) y `test` (Citron: `REGRESSION_SUITE` y `FULL_GAME_QUICK`). No sube ni publica nada. Los pasos a mano:
+
 1. `git fetch upstream --tags` y `gh release list -R FunkinCrew/Funkin`. Leer el `CHANGELOG.md` de la versión nueva y anotarla en `SWITCH_UPSTREAM_CHANGES.md` (qué aplica a Switch y qué no). Ojo: hay versiones solo para Android (0.8.5 y 0.8.7), y GitHub marca como "Latest" la última de escritorio.
 2. Comparar `hmm.json` de la etiqueta nueva con el de la rama (tabla de la sección 2). Si cambian los pines de lime, openfl, flixel o hxcpp, listar sus commits nuevos y buscar API que el juego empiece a usar.
 3. Rama nueva desde la rama del port y `git merge vX.Y.Z`. Resolver conflictos conservando todos los bloques de Switch, y anotar en el mensaje de la fusión cada archivo en conflicto y cómo se resolvió.

@@ -142,7 +142,7 @@ Notes:
 | `tools/nx-tools/` | Build, packaging, deployment and test tools. |
 | `docs/SWITCH_*.md` | Tracker of builds and incidents, technical status, upstream changes per version and session guide (in Spanish). |
 
-Updating to a new V-Slice version is a merge of the official tag plus a check that the isolation checker still reports zero changes outside Switch; the procedure is in `docs/SWITCH_TECHNICAL_STATUS.md`.
+Updating to a new V-Slice version is a merge of the official tag plus a check that the isolation checker still reports zero changes outside Switch. `tools/nx-tools/update_upstream.py` runs it step by step (`status`, `merge <tag>`, `build`, `test`) and stops with instructions where a person has to decide; the full procedure is in `docs/SWITCH_TECHNICAL_STATUS.md`. Patches to lime and OpenFL live in this repository (`source/nx/macro/NXLibraryPatches.hx` and `project.hxp`) and fail the build if the library code they target changes.
 
 ## Status and roadmap
 
