@@ -28,7 +28,7 @@ TITLE = "Friday Night Funkin' (unofficial port)"
 AUTHOR = 'FunkinNX port'
 
 # Everything the asset-less RomFS may contain (paths relative to the RomFS root).
-ALLOWED = re.compile(r'^(manifest/[A-Za-z0-9_-]+\.json|nx/assets-manifest\.tsv|LICENSE\.md|CHANGELOG\.md|assets/fonts/Noto(Sans|Serif|Mono)-Regular\.ttf)$')
+ALLOWED = re.compile(r'^(manifest/[A-Za-z0-9_-]+\.json|nx/assets-manifest\.tsv|nx/release\.txt|LICENSE\.md|CHANGELOG\.md|assets/fonts/Noto(Sans|Serif|Mono)-Regular\.ttf)$')
 
 # OpenFL's default fonts (SIL Open Font License, not FunkinCrew files): lime reads them from the asset root, which is the
 # SD card in this build, so the installer copies them there before the fonts are registered. Its own screen needs them.
@@ -45,6 +45,8 @@ def main():
     ap.add_argument('--out', default=None, help='output .nro (default: Funkin-sd.nro next to the build)')
     ap.add_argument('--version', help='version shown in the homebrew menu (default: the game version)')
     ap.add_argument('--debug', action='store_true', help='package a -debug build (export/debug/switch), for Citron diagnostics')
+    ap.add_argument('--update-repo', help='owner/name of the GitHub repository whose releases this build updates from '
+                    '(with --version, written to nx/release.txt for nx.installer.NXUpdater; publish_release.py passes it)')
     args = ap.parse_args()
     bin_dir = os.path.join(ROOT, 'export', 'debug', 'switch', 'bin') if args.debug else BIN
     if args.out is None:
@@ -79,6 +81,12 @@ def main():
 
     subprocess.run([sys.executable, os.path.join(HERE, 'gen_asset_manifest.py'), '--manifests', manifests, '--out',
                     os.path.join(staging, 'nx', 'assets-manifest.tsv')], check=True)
+    if args.version and args.update_repo:
+        # The self-update check (NXUpdater) compares this version with the repository's latest release. Builds
+        # without it (tests) never update themselves.
+        port_version = args.version.split(' ')[0]
+        with open(os.path.join(staging, 'nx', 'release.txt'), 'w', encoding='utf-8') as f:
+            f.write(f'version {port_version}\nrepo {args.update_repo}\n')
 
     for dirpath, _, files in os.walk(staging):
         for name in files:

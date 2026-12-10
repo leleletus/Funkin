@@ -22,8 +22,8 @@ import openfl.text.TextFormat;
  *    check by file sizes; if something is missing, a screen offers to download it from The Funkin' Crew's official
  *    GitHub repository (raw.githubusercontent.com, the exact commit of this version), or to copy it from a computer.
  *    Every downloaded file is checked against the SHA-256 of the manifest before it takes its final name.
- * 3. When everything is in place, the game relaunches itself (hbloader), so it starts clean with the fonts and
- *    libraries of the SD card. Without a relaunch (Citron, some forwarders) it asks to reopen the game.
+ * 3. When everything is in place, it asks to close and reopen the game, which then starts clean with the files of the
+ *    SD card (relaunching through hbloader in the same process is not reliable on the console, see NXUpdater).
  *
  * Native part: nx_install_core.h (manifest, checks, state) and nx_install_download.h (libcurl).
  */
@@ -92,16 +92,8 @@ static int nxinst_online(void)
   return result;
 }
 
-static int nxinst_relaunch(void)
-{
-  extern char **__system_argv;
-  extern int __system_argc;
-  char args[1024];
-  if (!envHasNextLoad() || __system_argc < 1 || __system_argv[0] == NULL) return 0;
-  snprintf(args, sizeof(args), "\\"%s\\"", __system_argv[0]);
-  return R_SUCCEEDED(envSetNextLoad(__system_argv[0], args));
-}
 ')
+@:allow(nx.installer.NXUpdater)
 class NXInstaller
 {
   static inline final MANIFEST:String = 'romfs:/nx/assets-manifest.tsv';
@@ -142,9 +134,11 @@ class NXInstaller
   /**
    * Calls `ready` at once if the game files are complete; otherwise shows the installer first.
    */
-  public static function run(stage:Stage, ready:Void->Void):Void
+  public static function run(stage:Stage, start:Void->Void):Void
   {
     NXInstaller.stage = stage;
+    // With the game files in place, the self-update check runs next (NXUpdater), then the game starts.
+    var ready:Void->Void = () -> NXUpdater.run(stage, start);
     onReady = ready;
     registerRomfsFonts();
     var assets:String = assetsDir();
@@ -271,7 +265,10 @@ class NXInstaller
     {
       try
       {
-        var font:Null<openfl.text.Font> = openfl.text.Font.fromFile('romfs:/assets/fonts/' + name);
+        // From memory: with a path, FreeType keeps the file open for the whole run, and NXUpdater unmounts the
+        // RomFS before replacing the .nro; exit() would then close a file of a filesystem that no longer exists.
+        var bytes:haxe.io.Bytes = sys.io.File.getBytes('romfs:/assets/fonts/' + name);
+        var font:Null<openfl.text.Font> = openfl.text.Font.fromBytes(openfl.utils.ByteArray.fromBytes(bytes));
         if (font == null || font.fontName == null) continue;
         openfl.text.Font.registerFont(font);
         if (name == 'NotoSans-Regular.ttf') screenFont = font.fontName;
@@ -306,11 +303,42 @@ class NXInstaller
     return field;
   }
 
+  /** False once the screen is gone (NXUpdater leaving it): the game then gets the buttons alone. */
+  static var inputEnabled:Bool = true;
+
+  /**
+   * Removes the screen and stops listening to the buttons (when the game starts in the same run, after NXUpdater).
+   */
+  static function hideScreen():Void
+  {
+    inputEnabled = false;
+    stage.removeEventListener(Event.ENTER_FRAME, onFrame);
+    stage.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
+    Gamepad.onConnect.remove(watchGamepad);
+    if (screen != null && screen.parent != null) screen.parent.removeChild(screen);
+    for (label in labels)
+      if (label.image.bitmapData != null) label.image.bitmapData.dispose();
+    labels = [];
+    screen = null;
+  }
+
   static function watchGamepad(gamepad:Gamepad):Void
   {
     gamepad.onButtonDown.add(function(button:GamepadButton)
     {
-      // SDL reports the Switch's right face button (A) as B, and the bottom one (B) as A.
+      if (!inputEnabled) return;
+      // SDL reports the Switch's right face button (A) as B, the bottom one (B) as A and the top one (X) as Y.
+      if (NXUpdater.active)
+      {
+        switch (button)
+        {
+          case GamepadButton.B: NXUpdater.onConfirm();
+          case GamepadButton.A: NXUpdater.onLater();
+          case GamepadButton.Y: NXUpdater.onSkip();
+          default:
+        }
+        return;
+      }
       switch (button)
       {
         case GamepadButton.B: onConfirm();
@@ -322,6 +350,13 @@ class NXInstaller
 
   static function onKey(event:KeyboardEvent):Void
   {
+    if (!inputEnabled) return;
+    if (NXUpdater.active)
+    {
+      if (event.keyCode == 13) NXUpdater.onConfirm(); // Enter
+      else if (event.keyCode == 27) NXUpdater.onLater(); // Escape
+      return;
+    }
     if (event.keyCode == 13) onConfirm(); // Enter
     else if (event.keyCode == 27) onExit(); // Escape
   }
@@ -459,17 +494,9 @@ class NXInstaller
     drawBar(1);
     var rate:Float = untyped __cpp__('nxinst_progress.bytes_per_second');
     log('download: done in ${Math.round(haxe.Timer.stamp() - downloadStarted)} s (${formatBytes(rate)}/s average), install state written');
-    if (untyped __cpp__('nxinst_relaunch() != 0'))
-    {
-      log('relaunch: hbloader will start the game again');
-      mode = 'relaunch';
-      title.text = 'Game files ready';
-      body.text = 'Starting...';
-      footer.text = '';
-      lime.system.System.exit(0);
-      return;
-    }
-    log('relaunch: not available (no hbloader next load), asking to reopen the game');
+    // No relaunch through hbloader (envSetNextLoad): a .nro started that way in this same process crashed during its
+    // start on the console (NXUpdater, 2026-12-10). The player opens the game again.
+    log('install: asking to reopen the game');
     mode = 'restart';
     note.visible = false;
     percentText.text = '100 %';

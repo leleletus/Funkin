@@ -129,8 +129,8 @@ def build(args, version):
         step('Public build without assets')
         run(['haxelib', 'run', 'lime', 'build', 'switch', '-release', '-DHXCPP_COMPILE_THREADS=4', '-DNX_SD_ASSETS'],
             dry=args.dry_run)
-        run([sys.executable, os.path.join(HERE, 'package_sd_build.py'), '--version', f'{version} ({game_version()})'],
-            dry=args.dry_run)
+        run([sys.executable, os.path.join(HERE, 'package_sd_build.py'), '--version', f'{version} ({game_version()})',
+             '--update-repo', REPO], dry=args.dry_run)
     nro = os.path.join(BIN, 'Funkin-sd.nro')
     elf = os.path.join(BIN, 'Funkin.elf')
     if args.dry_run:
@@ -188,10 +188,14 @@ def publish(args, tag, version, notes_path, nro, tag_exists):
     # The release asset is always called Funkin.nro (the store package points at that name).
     stage = os.path.join(ROOT, 'export', 'release', 'switch', 'release', tag)
     asset = os.path.join(stage, 'Funkin.nro')
+    checksum = os.path.join(stage, 'Funkin.nro.sha256')
     if not args.dry_run:
         os.makedirs(stage, exist_ok=True)
         shutil.copy2(nro, asset)
         print(f'  Funkin.nro: {os.path.getsize(asset) / 1048576:.1f} MB, sha256 {sha256(asset)}')
+        # The game's self-update checks the download against this when GitHub's API gives no digest for the asset.
+        with open(checksum, 'w', encoding='utf-8') as f:
+            f.write(f'{sha256(asset)}  Funkin.nro\n')
 
     legacy = LEGACY_TAG_RE.match(tag)
     if legacy:
@@ -201,10 +205,10 @@ def publish(args, tag, version, notes_path, nro, tag_exists):
     exists = subprocess.run(['gh', 'release', 'view', tag, '--repo', REPO], cwd=ROOT,
                             capture_output=True).returncode == 0
     if exists:
-        run(['gh', 'release', 'upload', tag, asset, '--repo', REPO, '--clobber'], dry=args.dry_run)
+        run(['gh', 'release', 'upload', tag, asset, checksum, '--repo', REPO, '--clobber'], dry=args.dry_run)
         run(['gh', 'release', 'edit', tag, '--repo', REPO, '--notes-file', notes_path], dry=args.dry_run)
     else:
-        run(['gh', 'release', 'create', tag, asset, '--repo', REPO, '--title', title, '--notes-file', notes_path,
+        run(['gh', 'release', 'create', tag, asset, checksum, '--repo', REPO, '--title', title, '--notes-file', notes_path,
              '--latest'], dry=args.dry_run)
     return asset
 

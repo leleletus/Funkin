@@ -18,6 +18,7 @@ The `.nro` contains **no game assets**. On first launch it downloads the officia
 - [Installing](#installing)
 - [Mods](#mods)
 - [First launch: the game files](#first-launch-the-game-files)
+- [Updates](#updates)
 - [Building](#building)
 - [Testing](#testing)
 - [How the port is organized](#how-the-port-is-organized)
@@ -27,6 +28,7 @@ The `.nro` contains **no game assets**. On first launch it downloads the officia
 ## Features
 
 - **V-Slice 0.8.7** with every week, Weekend 1, the Erect and Pico mixes, Freeplay, Story Mode, Character Select, the results screen and Polymod mods.
+- **Self-update**: at launch the game checks this repository's latest release and offers to install it; the new `.nro` is verified before it replaces the old one, and the next launch runs it.
 - **Asset installer**: a small `.nro` (about 80 MB) that downloads the official files from GitHub, resumes after a lost connection or a closed game, and verifies every file before keeping it.
 - **Cutscenes from the official video files**, decoded on a free CPU core by a minimal LGPL build of FFmpeg (H.264, HEVC and VP9; MP4 and Matroska) and converted on the GPU.
 - **Audio driver for Switch** that replaces SDL2's, which can stall for good when its thread runs late; audio recovers after HOME, sleep and long sessions.
@@ -69,9 +71,19 @@ When the official files are missing, the game shows what it needs (size and numb
 
 - Files come only from `raw.githubusercontent.com/FunkinCrew/funkin.assets/<commit>/…`, for the exact version of the game. Nothing else on the console is touched: the files go to `/switch/Friday-Night-Funkin/assets/`.
 - Each file is written as `.part`, checked against the SHA-256 listed in the build, and only then renamed. A lost connection is retried automatically; closing the game keeps everything downloaded so far, and the next launch continues from there.
-- When everything is in place, the game restarts itself through the homebrew menu and loads normally. Later launches skip the check (a few milliseconds).
+- When everything is in place, the game asks to be closed and opened again, and then loads normally. Later launches skip the check (a few milliseconds).
 
 **Without internet on the console:** on a computer, download the archive of the official repository at the commit shown on screen (`github.com/FunkinCrew/funkin.assets/archive/<commit>.zip`), extract it and copy everything inside its folder to `/switch/Friday-Night-Funkin/assets/`, so that `assets/preload/` exists. The game checks the files on the next launch.
+
+## Updates
+
+Release builds check this repository's latest GitHub release at launch (only when the console is online; at most 7 seconds, otherwise the game just starts). When a newer version exists, a screen shows its notes and size:
+
+- **A** downloads it, **B** plays the current version this time, **X** stops asking for that version (saved in `/switch/Friday-Night-Funkin/update.cfg`; a later version asks again).
+- The new `Funkin.nro` is written next to the running one as `Funkin.nro.new` and checked against the SHA-256 that GitHub publishes for the release asset. Only then is it swapped in; the previous `.nro` is kept as `Funkin.nro.old` until the next launch, so a failed or interrupted update never leaves the console without a working game.
+- The game then asks to be closed (**A**); the next launch is the new version. The game files in `assets/` and the mods are not touched.
+
+Builds without a release version (development and test builds) never check, unless `nx_devtools.cfg` sets `update_version` and `update_repo` to test the whole flow.
 
 ## Building
 
