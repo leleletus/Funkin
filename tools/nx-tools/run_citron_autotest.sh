@@ -17,13 +17,16 @@ SMOKE=0
 BENCH=0
 [ "$SCENARIO" = "VIDEO_BENCH" ] && BENCH=1
 
-CITRON_BIN="/home/djvemo/Applications/citron_nightly-308bc267c-linux-x86_64-use-nopgo_f1ac8aeaee5c67403a7d350daea956eb.AppImage"
-NRO_PATH="/home/djvemo/Funkin/export/release/switch/bin/Funkin.nro"
-SDMC_DIR="/home/djvemo/.local/share/citron/sdmc/switch/Friday-Night-Funkin"
+# Overridable: NX_CITRON_BIN (Citron AppImage; default: the newest ~/Applications/citron*.AppImage), NX_CITRON_NRO (the
+# .nro to run, e.g. a frozen copy so the build can go on meanwhile) and NX_CITRON_SDMC (the game's folder on Citron's SD).
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+CITRON_BIN="${NX_CITRON_BIN:-$(ls -t "$HOME"/Applications/citron*.AppImage 2>/dev/null | head -1)}"
+NRO_PATH="${NX_CITRON_NRO:-$REPO_ROOT/export/release/switch/bin/Funkin.nro}"
+SDMC_DIR="${NX_CITRON_SDMC:-$HOME/.local/share/citron/sdmc/switch/Friday-Night-Funkin}"
 CFG_FILE="$SDMC_DIR/autotest.cfg"
 LOG_FILE="$SDMC_DIR/logs/deep_engine_trace.log"
 if [ "$BENCH" = "1" ]; then
-    NRO_PATH="/home/djvemo/Funkin/tools/nx-tools/videobench/Funkin-videobench-citron.nro"
+    NRO_PATH="$REPO_ROOT/tools/nx-tools/videobench/Funkin-videobench-citron.nro"
     LOG_FILE="$SDMC_DIR/logs/videobench.log"
 fi
 
@@ -40,6 +43,13 @@ if [ ! -f "$NRO_PATH" ]; then
 fi
 
 mkdir -p "$SDMC_DIR/logs"
+
+# Test options on Citron's SD: the repository's nx_devtools.cfg with video_simd=false (Citron's dynarmic lacks a NEON
+# instruction of FFmpeg's HEVC decoder, so 2Hot's cutscene crashed it). Only written when the file is missing.
+if [ ! -f "$SDMC_DIR/nx_devtools.cfg" ] && [ -f "$REPO_ROOT/tools/nx-tools/nx_devtools.cfg" ]; then
+    sed 's/^video_simd=true/video_simd=false/' "$REPO_ROOT/tools/nx-tools/nx_devtools.cfg" > "$SDMC_DIR/nx_devtools.cfg"
+    echo "[AUTOTEST-RUNNER] Wrote $SDMC_DIR/nx_devtools.cfg (video_simd=false for Citron)"
+fi
 
 # 1. Limpiar marcas de AUTOTEST previas en el log para evitar falsos positivos
 if [ -f "$LOG_FILE" ]; then

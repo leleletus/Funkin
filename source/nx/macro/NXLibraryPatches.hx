@@ -165,7 +165,8 @@ class NXLibraryPatches
     var checkDecode:Bool = !Context.defined('nx_legacy_image_decode');
     var checkUpload:Bool = !Context.defined('nx_legacy_texture_upload');
     var checkLodBias:Bool = !Context.defined('nx_stock_lod_bias');
-    if (!checkDecode && !checkUpload && !checkLodBias) return null;
+    var checkMask:Bool = !Context.defined('nx_stock_mask_shader');
+    if (!checkDecode && !checkUpload && !checkLodBias && !checkMask) return null;
     // onGenerate runs once with every type that will be generated (onAfterTyping can be called again with only the
     // types added by other macros, which does not include lime.graphics.Image).
     Context.onGenerate(function(types) {
@@ -174,6 +175,7 @@ class NXLibraryPatches
       var textureFound:Bool = false;
       var texturePatched:Bool = false;
       var lodBiasPatched:Bool = false;
+      var maskShaders:Map<String, Bool> = ['openfl.display._internal.Context3DMaskShader' => false, 'openfl.display._internal.Context3DAlphaMaskShader' => false];
       for (type in types)
       {
         switch (type)
@@ -185,6 +187,21 @@ class NXLibraryPatches
             {
               found = true;
               patched = cls.meta.has(':nxPatched');
+            }
+            else if (maskShaders.exists(path))
+            {
+              // Patched = the header from project.hxp is there and the stock sources still expand #pragma header.
+              // OpenFL keeps the shader metadata on the constructor.
+              var ctor = cls.constructor != null ? cls.constructor.get() : null;
+              var pragma:Bool = false;
+              if (ctor != null)
+                for (entry in ctor.meta.get())
+                  if (entry.name == ':glVertexSource' && entry.params.length == 1)
+                    pragma = Std.string(ExprTools.getValue(entry.params[0])).indexOf('#pragma header') != -1;
+              var headers:Bool = ctor != null && ctor.meta.has(':glVertexHeader') && ctor.meta.has(':glFragmentHeader');
+              if (headers && !pragma)
+                Context.fatalError('NXLibraryPatches: $path no longer uses #pragma header in its vertex source; the mask header patch (project.hxp) would declare everything twice. Remove it.', Context.currentPos());
+              maskShaders.set(path, headers && pragma);
             }
             else if (path == 'openfl.display3D.textures.TextureBase')
             {
@@ -204,6 +221,14 @@ class NXLibraryPatches
       {
         Context.fatalError('NXLibraryPatches: openfl.display3D.textures.TextureBase was ${textureFound ? "typed without the banded upload patch" : "not found"}. Check configureCustomMacros in project.hxp.',
           Context.currentPos());
+      }
+      if (checkMask)
+      {
+        for (path => patchedMask in maskShaders)
+        {
+          if (!patchedMask)
+            Context.fatalError('NXLibraryPatches: $path was typed without the mask shader headers (or not found). Check configureCustomMacros in project.hxp.', Context.currentPos());
+        }
       }
       if (checkLodBias && (!textureFound || !lodBiasPatched))
       {

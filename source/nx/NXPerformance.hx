@@ -200,6 +200,7 @@ class NXPerformance
     applyResolutionMode(Preferences.switchResolutionMode);
     updatePerfHud();
     NXTextureMemory.init();
+    NXGpuChipset.probe();
     #if NX_DEV_TOOLS
     // Test builds: log touchscreen events to learn whether they reach the game (touch controls are mobile-only upstream).
     lime.ui.Touch.onStart.add(function(touch:lime.ui.Touch) {

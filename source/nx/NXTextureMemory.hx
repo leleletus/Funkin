@@ -79,7 +79,11 @@ class NXTextureMemory
     var merged:Int = releaseMergedAtlases();
     var orphans:Int = releaseOrphanGeneratedGraphics();
     if (merged > 0 || orphans > 0) funkin.FunkinMemory.purgeStageCache(null);
-    if (Std.isOfType(state, PlayState)) flushDeferredGpuFrees();
+    if (Std.isOfType(state, PlayState))
+    {
+      flushDeferredGpuFrees();
+      NXMemoryGuard.onSongLoadStart();
+    }
   }
 
   /**
@@ -222,6 +226,8 @@ class NXTextureMemory
     // Upload the freshly built stage / characters / note style now (we are still in the loading frame)
     // and drop their CPU copies before the first gameplay frame.
     if (PlayState.instance != null && releaseAfterCreate) releaseCpuCopies(true, 'enter ${PlayState.instance.currentSong?.id}');
+    // A song that leaves no room for itself goes back to the menu with an explanation instead of closing the game.
+    if (PlayState.instance != null) NXMemoryGuard.checkAfterLoad();
   }
 
   static function onPostDraw():Void

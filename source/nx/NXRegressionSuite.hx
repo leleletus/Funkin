@@ -476,6 +476,191 @@ class NXRegressionSuite
   }
 
   /**
+   * FULL_GAME: the final check of a build on the console, every chart the game has, played to the end with botplay.
+   * 1. Story Mode, every week in menu order (official and modded) at its hardest difficulty (Erect/Nightmare where the
+   *    week has it), cutscenes included, dialogues skipped after 2 s.
+   * 2. Freeplay: every song, variation (Pico, Boyfriend, Erect...) and its hardest difficulty that part 1 did not play.
+   * 3. The first and the last week again, after all those loads (memory and garbage collector after hours of play).
+   * A failed chart is logged and the run goes on, so one log shows every problem. Each chart logs a [FULLGAME] line
+   * (play time, average FPS, frames over 33 ms, worst frame, heap in use after loading); a summary closes the run.
+   * FULL_GAME_QUICK: the same list with 3 s of each song (every chart loads; about an hour in Citron).
+   */
+  public static function startFullGame(quick:Bool = false):Void
+  {
+    NXDevTools.setBotplay(true);
+    captureSongFrames = true;
+    fullLength = !quick;
+    skipConversations = true;
+    continueOnFail = true;
+    playedCharts = [];
+    chartReports = [];
+    steps = [];
+    var levels:Array<String> = LevelRegistry.instance.listSortedLevelIds();
+    for (levelId in levels) addFullGameWeek(levelId, 'Story Mode');
+    steps.push(
+      {
+        name: 'Freeplay: build the list of the charts Story Mode did not play',
+        covers: "Full game",
+        timeout: 60,
+        enter: () -> addFreeplayCharts(),
+        poll: () -> true
+      });
+    if (levels.length > 0)
+    {
+      addFullGameWeek(levels[0], 'Again');
+      if (levels.length > 1) addFullGameWeek(levels[levels.length - 1], 'Again');
+    }
+    results = [];
+    index = -1;
+    running = true;
+    trace('[AUTOTEST] FULL_GAME: ${levels.length} weeks, then Freeplay');
+    NXDeepTrace.logMemorySnapshot('FULL_GAME BASELINE', false);
+    nextStep();
+  }
+
+  static function addFullGameWeek(levelId:String, label:String):Void
+  {
+    var level = LevelRegistry.instance.fetchEntry(levelId);
+    if (level == null) return;
+    var difficulties:Array<String> = level.getDifficulties();
+    if (difficulties.length == 0) return;
+    var difficulty:String = difficulties[difficulties.length - 1];
+    var songs:Int = level.getSongs().length;
+    steps.push(
+      {
+        name: '$label: week $levelId on $difficulty ($songs songs)',
+        covers: "Full game",
+        timeout: 900.0 * songs + 120.0,
+        enter: () -> launchStory(levelId, difficulty),
+        poll: () -> playStoryWeek(levelId, 1)
+      });
+    steps.push(
+      {
+        name: 'Memory after $levelId',
+        covers: "Memory",
+        timeout: 20,
+        enter: () -> {},
+        poll: () -> logCheckpoint('after $levelId')
+      });
+  }
+
+  /**
+   * Inserts one step per chart left (song, variation, hardest difficulty of that variation) right after this one.
+   */
+  static function addFreeplayCharts():Void
+  {
+    var added:Array<RegressionStep> = [];
+    var ids:Array<String> = SongRegistry.instance.listEntryIds();
+    ids.sort((a, b) -> a < b ? -1 : (a > b ? 1 : 0));
+    for (songId in ids)
+    {
+      var song:Null<Song> = SongRegistry.instance.fetchEntry(songId);
+      if (song == null) continue;
+      for (variation in song.variations)
+      {
+        var difficulties:Array<String> = song.listDifficulties(variation, null, true, false);
+        if (difficulties.length == 0) continue;
+        var difficulty:String = difficulties[difficulties.length - 1];
+        if (playedCharts.exists('$songId:$variation:$difficulty')) continue;
+        added.push(
+          {
+            name: 'Freeplay: $songId ($variation, $difficulty)',
+            covers: "Full game",
+            timeout: 900,
+            enter: () -> launchFreeplayChart(songId, variation, difficulty),
+            poll: () -> playFreeplayChart(songId)
+          });
+      }
+    }
+    for (i in 0...added.length)
+      steps.insert(index + 1 + i, added[i]);
+    trace('[AUTOTEST] FULL_GAME: ${added.length} Freeplay charts to play; ${steps.length} steps in all');
+  }
+
+  static function launchFreeplayChart(songId:String, variation:String, difficulty:String):Void
+  {
+    NXVideoPlayer.stop();
+    resetWeekTracking();
+    PlayStatePlaylist.reset();
+    PlayStatePlaylist.isStoryMode = false;
+    var song:Null<Song> = SongRegistry.instance.fetchEntry(songId, {variation: variation});
+    if (song == null) throw 'Song $songId ($variation) not found';
+    LoadingState.loadPlayState({targetSong: song, targetDifficulty: difficulty, targetVariation: variation}, true);
+  }
+
+  /**
+   * One Freeplay chart: played to the end, Results accepted, done once the game left the song.
+   */
+  static function playFreeplayChart(songId:String):Null<Bool>
+  {
+    var visual:Null<Bool> = checkPendingVisual();
+    if (visual == false) return false;
+    if (findResults() != null)
+    {
+      if (now() - mark > 1.5)
+      {
+        tapAccept();
+        mark = now();
+      }
+      failReason = 'Results open, accepting';
+      return null;
+    }
+    if (weekSongs.length > 0 && PlayState.instance == null && !Std.isOfType(FlxG.state, LoadingState)) return now() - mark > 1.0 ? true : null;
+    if (PlayState.instance == null) mark = now();
+    return driveStorySong(1);
+  }
+
+  /** FULL_GAME: a failed step is logged and the run goes on. */
+  static var continueOnFail:Bool = false;
+
+  /** "song:variation:difficulty" of every chart played so far. */
+  static var playedCharts:Map<String, Bool> = [];
+
+  static var chartReports:Array<String> = [];
+  static var chartLabel:String = "";
+  static var chartPlayTime:Float = 0.0;
+  static var chartFrames:Int = 0;
+  static var chartSlowFrames:Int = 0;
+  static var chartWorstFrame:Float = 0.0;
+  static var chartMemory:String = "";
+
+  /** Called every frame while a step runs: frame statistics of the chart being played. */
+  static function sampleChart():Void
+  {
+    var ps = PlayState.instance;
+    if (ps == null || chartLabel == "" || ps.subState != null || !songPlaying()) return;
+    var elapsed:Float = FlxG.elapsed;
+    @:privateAccess var raw:Float = FlxG.game._elapsedMS / 1000.0;
+    if (raw > 0) elapsed = raw;
+    chartPlayTime += elapsed;
+    chartFrames++;
+    if (elapsed > 0.0335) chartSlowFrames++;
+    if (elapsed > chartWorstFrame) chartWorstFrame = elapsed;
+  }
+
+  static function startChartReport(ps:PlayState):Void
+  {
+    flushChartReport();
+    chartLabel = '${ps.currentSong.id} (${ps.currentVariation}, ${ps.currentDifficulty})';
+    playedCharts.set('${ps.currentSong.id}:${ps.currentVariation}:${ps.currentDifficulty}', true);
+    chartPlayTime = 0.0;
+    chartFrames = 0;
+    chartSlowFrames = 0;
+    chartWorstFrame = 0.0;
+    chartMemory = '${Math.round(NXMemoryGuard.lastUsedPercent * 10) / 10} %';
+  }
+
+  static function flushChartReport():Void
+  {
+    if (chartLabel == "") return;
+    var fps:Float = chartPlayTime > 0 ? chartFrames / chartPlayTime : 0;
+    var line:String = '$chartLabel: ${Math.round(chartPlayTime)} s played, ${Math.round(fps * 10) / 10} FPS average, $chartSlowFrames frames over 33 ms, worst ${Math.round(chartWorstFrame * 1000)} ms, heap after loading $chartMemory';
+    chartReports.push(line);
+    NXDeepTrace.writeEntry('PERF', '[FULLGAME] $line');
+    chartLabel = "";
+  }
+
+  /**
    * CUTSCENE_SKIP: every kind of cutscene handled exactly like upstream, with real SDL button presses:
    * - Video cutscenes (Weekend 1, Week 7): A does nothing; + opens the pause menu, "Restart Cutscene" plays it
    *   again from the start, "Skip Cutscene" skips it.
@@ -1436,6 +1621,7 @@ class NXRegressionSuite
     #end
     var step = steps[index];
     var elapsed:Float = now() - stepStart;
+    if (continueOnFail) sampleChart();
 
     var result:Null<Bool> = null;
     try
@@ -1466,6 +1652,15 @@ class NXRegressionSuite
     {
       results.push('FAIL  ${index + 1}. ${step.name} [${step.covers}] -> $failReason');
       trace('[AUTOTEST] [STEP ${index + 1}/${steps.length}] [FAIL] ${step.name} [${step.covers}]: $failReason');
+      if (continueOnFail)
+      {
+        // FULL_GAME: log it and go on with the next chart (its enter loads the next song from wherever this one stopped).
+        NXDeepTrace.logMemorySnapshot('FAILED step ${index + 1}', false);
+        flushChartReport();
+        NXVideoPlayer.stop();
+        nextStep();
+        return;
+      }
       finish(false);
     }
   }
@@ -1501,6 +1696,17 @@ class NXRegressionSuite
   static function finish(success:Bool):Void
   {
     running = false;
+    if (continueOnFail)
+    {
+      flushChartReport();
+      continueOnFail = false;
+      var failed:Int = results.filter(r -> StringTools.startsWith(r, 'FAIL')).length;
+      success = success && failed == 0;
+      trace('[AUTOTEST] ===== FULL_GAME: ${chartReports.length} charts played, $failed failed steps =====');
+      for (line in chartReports)
+        trace('[AUTOTEST] [FULLGAME] $line');
+      NXDeepTrace.logMemorySnapshot('FULL_GAME END', false);
+    }
     NXVideoPlayer.testDeclinePrefetch = false;
     trace('[AUTOTEST] ===== REGRESSION_SUITE SUMMARY =====');
     for (line in results)
@@ -1645,7 +1851,7 @@ class NXRegressionSuite
   // Step implementations
   // ---------------------------------------------------------------------------
 
-  static function launchStory(levelId:String):Void
+  static function launchStory(levelId:String, difficulty:String = "hard"):Void
   {
     var level = LevelRegistry.instance.fetchEntry(levelId);
     if (level == null) throw 'Level $levelId not found';
@@ -1657,13 +1863,13 @@ class NXRegressionSuite
     var targetSong:Song = SongRegistry.instance.fetchEntry(targetSongId, {variation: Constants.DEFAULT_VARIATION});
     PlayStatePlaylist.campaignId = level.id;
     PlayStatePlaylist.campaignTitle = level.getTitle();
-    PlayStatePlaylist.campaignDifficulty = "hard";
+    PlayStatePlaylist.campaignDifficulty = difficulty;
     funkin.Highscore.talliesLevel = new funkin.Highscore.Tallies();
     LoadingState.loadPlayState(
       {
         targetSong: targetSong,
-        targetDifficulty: "hard",
-        targetVariation: targetSong.getFirstValidVariation("hard")
+        targetDifficulty: difficulty,
+        targetVariation: targetSong.getFirstValidVariation(difficulty)
       }, true);
   }
 
@@ -2308,6 +2514,7 @@ class NXRegressionSuite
       songVisualRequested = false;
       cutsceneMark = -1.0;
       trace('[AUTOTEST] Entered "${ps.currentSong.id}" on stage "${ps.currentStageId}"');
+      if (continueOnFail) startChartReport(ps);
     }
 
     if (skipConversations && ps.currentConversation != null)

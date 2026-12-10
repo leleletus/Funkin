@@ -16,6 +16,7 @@ The `.nro` contains **no game assets**. On first launch it downloads the officia
 
 - [Features](#features)
 - [Installing](#installing)
+- [Mods](#mods)
 - [First launch: the game files](#first-launch-the-game-files)
 - [Building](#building)
 - [Testing](#testing)
@@ -29,7 +30,7 @@ The `.nro` contains **no game assets**. On first launch it downloads the officia
 - **Asset installer**: a small `.nro` (about 80 MB) that downloads the official files from GitHub, resumes after a lost connection or a closed game, and verifies every file before keeping it.
 - **Cutscenes from the official video files**, decoded on a free CPU core by a minimal LGPL build of FFmpeg (H.264, HEVC and VP9; MP4 and Matroska) and converted on the GPU.
 - **Audio driver for Switch** that replaces SDL2's, which can stall for good when its thread runs late; audio recovers after HOME, sleep and long sessions.
-- **Memory management for the console's heap**: large-block region, banded texture uploads, single-copy image decoding and per-stage cache purges, tested week by week against the console's memory budget.
+- **Memory management for the console's heap**: large-block region, banded texture uploads, single-copy image decoding and per-stage cache purges, tested week by week against the console's memory budget. Native ASTC textures for mods, and a check that stops a song that would not fit instead of closing the game.
 - **Clocks**: GPU at 460.8 MHz in handheld and 768 MHz docked (the highest speeds Nintendo allows games), with a CPU boost while loading.
 - **Switch controls**: Nintendo button layout and names in menus, HD Rumble, and an options page for Switch settings.
 
@@ -47,7 +48,20 @@ Steps:
 2. Copy it to `/switch/Friday-Night-Funkin/Funkin.nro` on the SD card.
 3. Launch it from the homebrew menu and follow the first-launch screen.
 
-Saves, mods and logs live next to it, in `/switch/Friday-Night-Funkin/` (`saves/`, `mods/`). Mods use the same format as on PC. Mod videos work too (`FunkinVideoSprite` and cutscenes in the mod's `videos/` folder), through the port's own video player; 720p videos play best.
+Saves, mods and logs live next to it, in `/switch/Friday-Night-Funkin/` (`saves/`, `mods/`).
+
+## Mods
+
+Mods use the same format as on PC: copy the mod's folder to `/switch/Friday-Night-Funkin/mods/<mod>/`.
+
+- **Videos** work (`FunkinVideoSprite` in scripts and cutscenes in the mod's `videos/` folder) through the port's own player. 720p plays best; 1080p at 60 fps can skip frames.
+- **Memory.** The Switch has about 3 GB for everything, textures included, while a PC has separate video memory. Mods made for PC can load far more textures than that: one song of vs. Sonic.exe needs 1.3 GB of textures. When a song leaves no room after loading (80 % of the memory in use, or a texture that did not fit), the game does not start it and explains why, instead of closing.
+- **ASTC textures (4 times less memory).** On a computer, run
+  ```bash
+  python3 tools/nx-tools/convert_mod_textures.py <mod folder>          # 4x4 blocks: best quality
+  python3 tools/nx-tools/convert_mod_textures.py <mod folder> --block 6x6   # 9 times less, for very heavy mods
+  ```
+  and copy the folder again. It writes a `.astc` file next to each large PNG (the PNGs stay, so the same folder still works on PC) and the Switch loads it instead, in the GPU's native compressed format. `--dry-run` shows the memory before and after without converting anything, `--remove` deletes what it wrote. Menus and UI keep their PNGs. The encoder is [astcenc](https://github.com/ARM-software/astc-encoder) (pass `--astcenc <path>` if it is not installed with the project's haxelibs).
 
 ## First launch: the game files
 
@@ -137,11 +151,12 @@ Done:
 - V-Slice 0.8.7 merged and validated in Citron (regression suite, Weekend 1, memory budget, audio stalls, soak).
 - Asset-less `.nro` with downloader and verifier.
 - Native cutscenes from the official video files.
+- Mods with videos, native ASTC textures and the memory check for heavy mods.
 
 In progress / planned:
 
 - Console validation of the installer (with and without internet, interrupted downloads).
-- ASTC textures generated on the console after the download, to cut memory and loading times.
+- ASTC for the official files, generated on the console after the download, and an automatic converter for mods on the console.
 - Performance: internal resolution, garbage collector pauses and animation CPU cost in the heaviest songs.
 - Touch controls in handheld mode, like the mobile version.
 - Lime 8.3 / SDL3 on Switch (branch `feature/switch-lime83-sdl3`), to follow upstream's newer input and library features.

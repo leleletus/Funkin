@@ -1102,6 +1102,7 @@ class Project extends HXProject
       config.set("switch.ip", SWITCH_IP);
       if (isSwitchNativeVideo()) configureSwitchNativeVideo();
       if (isSwitchSdAssets()) configureSwitchSdAssets();
+      configureSwitchGpuChipset();
     }
   }
 
@@ -1187,6 +1188,19 @@ class Project extends HXProject
     // Switch: no GL_TEXTURE_LOD_BIAS in sampler state changes; the context is OpenGL ES, where it raises GL_INVALID_ENUM
     // (the 0x500 seen every frame). -Dnx_stock_lod_bias keeps OpenFL's call.
     if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.glesSamplerState())', 'openfl.display3D.textures.TextureBase')");
+    // Switch: OpenFL's mask shaders. The fork starts their sources with #pragma header, but they extend the plain Shader,
+    // which has no header, so the GL program had no declarations and the game closed the first time a mask was drawn
+    // (INC-70). These are the declarations of the official OpenFL 9.5.2 sources, as headers on the constructor (where
+    // OpenFL's ShaderMacro reads the shader metadata) that it puts in place of the pragma. NXLibraryPatches.requirePatched checks both classes.
+    if (isSwitch())
+    {
+      for (maskShader in ['Context3DMaskShader', 'Context3DAlphaMaskShader'])
+      {
+        var target:String = 'openfl.display._internal.' + maskShader;
+        addHaxeMacro("addMetadata('@:glVertexHeader(\"attribute vec4 openfl_Position; attribute vec2 openfl_TextureCoord; varying vec2 openfl_TextureCoordv; uniform mat4 openfl_Matrix;\")', '" + target + "', 'new')");
+        addHaxeMacro("addMetadata('@:glFragmentHeader(\"varying vec2 openfl_TextureCoordv; uniform sampler2D openfl_Texture;\")', '" + target + "', 'new')");
+      }
+    }
   }
 
   function configureOutputDir()
@@ -1838,6 +1852,22 @@ class Project extends HXProject
    * links it. The libraries go through lime's switch.libs, which prefixes each entry with -l; GNU ld applies -L
    * options to every -l wherever they appear, so the library folder rides along with the first entry.
    */
+  /**
+   * Native ASTC textures on Switch (INC-69): links with --wrap=nouveau_device_new so nx.NXGpuChipset can report the
+   * GPU as what it is (GM20B, chipset 0x12B) to Mesa, which only enables hardware ETC2/ASTC for that chipset; devkitPro's
+   * libdrm_nouveau says 0x120 and Mesa then decompressed every ASTC texture to RGBA8. The linker option rides along with
+   * a switch.libs entry (lime prefixes each entry with -l and splits the list on commas, hence -Xlinker and not -Wl,),
+   * like the FFmpeg library folder.
+   * -Dnx_no_gpu_chipset_fix keeps the reported chipset (A/B builds).
+   */
+  function configureSwitchGpuChipset():Void
+  {
+    if (hasDefine("nx_no_gpu_chipset_fix") || this.haxedefs.exists("nx_no_gpu_chipset_fix")) return;
+    setHaxedef("NX_GPU_CHIPSET_FIX");
+    var libs:String = config.getString("switch.libs", "");
+    config.set("switch.libs", (libs == "" ? "" : libs + ",") + "nx -Xlinker --wrap=nouveau_device_new");
+  }
+
   function configureSwitchNativeVideo():Void
   {
     var ffmpegDir:String = haxe.io.Path.join([Sys.getCwd(), "export/nx-generated/ffmpeg"]);
