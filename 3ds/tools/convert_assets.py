@@ -31,7 +31,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageFilter, ImageChops
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from animate_atlas import AnimateAtlas  # noqa: E402
@@ -1049,6 +1049,18 @@ ANIM_PROP_MAX_FRAMES = 12
 ANIM_PROP_MAX_PIXELS = 600_000  # a prop whose frames need more texture than this stays static
 
 
+def stage_matrix(aa):
+    """The symbol instance's matrix on Animate's stage (AN.STI.SI): "MX" [a, b, c, d, tx, ty], or "M3D", the same
+    affine matrix as a column-major 4x4 (some exports, e.g. Character Select's crowd, stage and speakers)."""
+    si = ((aa.anim.get('AN', {}).get('STI') or {}).get('SI')) or {}
+    if si.get('MX'):
+        return [float(v) for v in si['MX']]
+    m3 = si.get('M3D')
+    if m3 and len(m3) == 16:
+        return [float(m3[0]), float(m3[1]), float(m3[4]), float(m3[5]), float(m3[12]), float(m3[13])]
+    return [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+
+
 class AnimateFrames:
     """An Animate atlas seen as Sparrow frames for bake_animated_prop: prefix() gives an animation's frames at the
     atlas' own size, placed from the sprite's position the way flixel-animate draws them (with updateHitbox, so a
@@ -1069,8 +1081,7 @@ class AnimateFrames:
         sc = sc if isinstance(sc, list) else [sc, sc]
         self.scale = (float(sc[0]) or 1.0, float(sc[1]) or 1.0)
         an = aa.anim.get('AN', {})
-        sti = (an.get('STI') or {}).get('SI') or {}
-        mx = sti.get('MX') or [1, 0, 0, 1, 0, 0]
+        mx = stage_matrix(aa)
         self.translate = (float(mx[4]), float(mx[5]))
         self.exported = an.get('SN', '')
 
@@ -1821,12 +1832,130 @@ def bake_dialogue(gfx, out, songs):
 
 
 def bake_charselect(gfx):
+    """CharSelectSubState at the top screen's scale (400/1280, centred in the 240 px with 24 px of the original above).
+    The pieces behind the characters (charSelectBG, the crowd and stage atlases on their first frame, the curtains and
+    both charLights) are composed into one picture; on top, animated: GF on the speakers (gfChill) and each player's
+    chill pose (bfChill, picoChill, "idle"); then the speakers, foregroundBlur (multiply), the CHOOSE banner, the 3x3
+    grid (pixel icons of the players at their charSelect.position, the lock elsewhere), the cursor and the nametags."""
     img = os.path.join(ASSETS, 'preload', 'images', 'charSelect')
-    atl = AtlasBuilder('charselect', fmt=ART_FORMAT)
-    for name in ('bfChill', 'picoChill'):
-        p = os.path.join(img, name + '.png')
+    k = FREEPLAY_SCALE
+    top = 24  # original pixels above y = 0 that the 240 px screen shows
+    canvas = Image.new('RGBA', (1280, 768), (0, 0, 0, 255))
+    stage = {'atlasSettings': {'applyStageMatrix': True}}
+
+    def paste(im, x, y):
+        layer = Image.new('RGBA', canvas.size, (0, 0, 0, 0))
+        layer.paste(im, (round(x), round(y + top)), im)
+        canvas.alpha_composite(layer)
+
+    def stage_frames(folder, label=''):
+        """Frames of an atlas drawn with applyStageMatrix from (0, 0): flixel-animate concatenates the stage matrix
+        after the timeline's bounds, so a pixel at u (symbol space) lands at M * u."""
+        aa = AnimateAtlas(os.path.join(img, folder))
+        a, _, _, d, tx, ty = stage_matrix(aa)
+        refs = aa.label_frames(label) if label else [('main', f) for f in range(aa._length(aa.main))]
+        out = []
+        for r in refs:
+            got = aa.render(r, 1.0)
+            if got:
+                im, left, top = got
+                im = im.resize((max(1, round(im.width * a)), max(1, round(im.height * d))), Image.LANCZOS)
+                out.append((None, im, tx + a * left, ty + d * top))
+        return out
+
+    def first_frame(folder):
+        fr = stage_frames(folder)
+        return fr[0] if fr else None
+
+    paste(Image.open(os.path.join(img, 'charSelectBG.png')).convert('RGBA'), -153, -140)
+    for folder, x, y in (('crowd', 0, 0), ('charSelectStage', -2, 1)):
+        fr = first_frame(folder)
+        if fr:
+            paste(fr[1], x + fr[2], y + fr[3])
+    paste(Image.open(os.path.join(img, 'curtains.png')).convert('RGBA'), -212, -99)
+    light = Image.open(os.path.join(img, 'charLight.png')).convert('RGBA')
+    paste(light, 800, 250)
+    paste(light, 180, 240)
+    atl = AtlasBuilder('charselect', fmt='rgba8')
+    atl.add_anim('back', [atl.add_frame(canvas.resize((400, 240), Image.LANCZOS), 0, 0)], 1)
+
+    def put(name, im, x, y):
+        im = downscale(im, k)
+        atl.add_anim(name, [atl.add_frame(im, round(x * k), round((y + top) * k))], 1)
+
+    # Characters: the "idle" label of each atlas at 12 fps, placed by the stage matrix from (0, 0).
+    for name, folder in (('gf', 'gfChill'), ('bf', 'bfChill'), ('pico', 'picoChill')):
+        path = os.path.join(img, folder)
+        if not os.path.isdir(path):
+            continue
+        frames = stage_frames(folder, 'idle')[::2][:16]
+        ids = [atl.add_frame(downscale(im, k), round(l * k), round((t + top) * k)) for _, im, l, t in frames]
+        if ids:
+            atl.add_anim(name, ids, 12, True)
+    fr = first_frame('charSelectSpeakers')
+    if fr:
+        # speakers.scale 1.05 (around the position: flixel-animate with the stage matrix scales after it)
+        im = fr[1].resize((round(fr[1].width * 1.05), round(fr[1].height * 1.05)), Image.LANCZOS)
+        put('speakers', im, -10 + fr[2] * 1.05, fr[3] * 1.05)
+    put('fgBlur', Image.open(os.path.join(img, 'foregroundBlur.png')).convert('RGBA'), -125, 170)
+    backing = Sparrow(os.path.join(img, 'dipshitBacking.png'), os.path.join(img, 'dipshitBacking.xml')).prefix('CHOOSE horizontal offset instance 1')
+    if backing:
+        put('chooseBacking', backing[0][1], 423, -17)
+    put('choose', Image.open(os.path.join(img, 'chooseDipshit.png')).convert('RGBA'), 426, -13)
+    # Nametag: midpoint (1008, 100), scale 0.77.
+    for name in ('boyfriend', 'pico'):
+        p = os.path.join(img, name + 'Nametag.png')
         if os.path.exists(p):
-            _image_anim(atl, name, p, 0.55)
+            tag = Image.open(p).convert('RGBA')
+            tag = tag.resize((round(tag.width * 0.77), round(tag.height * 0.77)), Image.LANCZOS)
+            put('tag-' + name, tag, 1008 - tag.width / 2, 100 - tag.height / 2)
+    # Grid: PixelatedIcon at scale 2 (2.6 and an outline when selected) centred at the cell + (64, 64), cells from
+    # (450, 120) every 107 x 127; Lock (offset 230, 110, no stage matrix) with its "color" layer tinted per cell.
+    icons = os.path.join(ASSETS, 'preload', 'images', 'freeplay', 'icons')
+    for name in ('bf', 'pico'):
+        sp = Sparrow(os.path.join(icons, name + 'pixel.png'), os.path.join(icons, name + 'pixel.xml'))
+        if not sp.frames:
+            continue
+        base = sp.frames[0][1]
+        for suffix, factor in (('', 2.0), ('-sel', 2.6)):
+            icon = base.resize((round(base.width * factor * k), round(base.height * factor * k)), Image.NEAREST)
+            if suffix:
+                # selectedBizz: a white outline around the selected icon
+                a = icon.getchannel('A').point(lambda v: 255 if v > 0 else 0)
+                halo = a.filter(ImageFilter.MaxFilter(3))
+                outlined = Image.new('RGBA', (icon.width + 2, icon.height + 2), (0, 0, 0, 0))
+                white = Image.new('RGBA', outlined.size, (255, 255, 255, 255))
+                mask = Image.new('L', outlined.size, 0)
+                mask.paste(halo, (1, 1))
+                outlined.paste(white, (0, 0), mask)
+                outlined.alpha_composite(icon, (1, 1))
+                icon = outlined
+            atl.add_anim(f'icon-{name}{suffix}', [atl.add_frame(icon, -icon.width // 2, -icon.height // 2)], 1)
+    lock_dir = os.path.join(img, 'lock')
+    full = AnimateFrames(AnimateAtlas(lock_dir)).prefix('')
+    plain = AnimateFrames(AnimateAtlas(lock_dir, hidden_layers=('color',))).prefix('')
+    if full and plain:
+        _, fim, fl, ft = full[0]
+        _, pim, pl, pt = plain[0]
+        base = Image.new('RGBA', fim.size, (0, 0, 0, 0))
+        base.alpha_composite(pim, (round(pl - fl), round(pt - ft)))
+        fpx, bpx = fim.load(), base.load()
+        colours = [0x31F2A5, 0x20ECCD, 0x24D9E8, 0x20ECCD, 0x20C8D4, 0x209BDD, 0x209BDD, 0x2362C9, 0x243FB9]
+        for i, c in enumerate(colours):
+            tinted = base.copy()
+            tpx = tinted.load()
+            for y in range(fim.height):
+                for x in range(fim.width):
+                    fr_, fg_, fb_, fa_ = fpx[x, y]
+                    br_, bg_, bb_, ba_ = bpx[x, y]
+                    if fa_ and (ba_ == 0 or abs(fr_ - br_) + abs(fg_ - bg_) + abs(fb_ - bb_) > 24):
+                        tpx[x, y] = ((c >> 16) & 255, (c >> 8) & 255, c & 255, fa_)
+            atl.add_anim(f'lock{i}', [atl.add_frame(downscale(tinted, k), round((fl - 230) * k), round((ft - 110) * k))], 1)
+    # CharSelectCursors.main: charSelector tinted 0xFFFF00.
+    cursor = Image.open(os.path.join(img, 'charSelector.png')).convert('RGBA')
+    r, g, b, a = cursor.split()
+    cursor = Image.merge('RGBA', (r, g, b.point(lambda v: 0), a))
+    atl.add_anim('cursor', [atl.add_frame(downscale(cursor, k), 0, 0)], 1)
     atl.write(gfx)
 
 

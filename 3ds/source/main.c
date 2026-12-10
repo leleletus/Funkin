@@ -428,11 +428,12 @@ static u32 autotestInput(Scene scene, u32 down)
       KEY_A,                       // play Bopeebo Erect
       KEY_SELECT,                  // skip to the results
       KEY_A,                       // freeplay
-      KEY_X,                       // character select
-      KEY_RIGHT, KEY_A,            // Pico
+      KEY_X,                       // character select (the grid: Pico is left of Boyfriend)
+      KEY_RIGHT, KEY_A,            // a locked cell: denied
+      KEY_LEFT, KEY_LEFT, KEY_A,   // Pico
       KEY_A,                       // play the first Pico song
       KEY_SELECT, KEY_A,           // results, freeplay
-      KEY_X, KEY_LEFT, KEY_A,      // back to Boyfriend
+      KEY_X, KEY_RIGHT, KEY_A,     // back to Boyfriend
       KEY_B,                       // main menu
       KEY_DOWN, KEY_A,             // options
       KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_UP, KEY_UP, // note offset +5, back to the top

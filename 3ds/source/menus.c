@@ -988,13 +988,39 @@ static void freeplayDraw(void)
 
 // ------------------------------------------------------------------ character select
 
-static int charSel;
-static float charMs;
+// CharSelectSubState: the stage with GF on the speakers and the chosen player, the CHOOSE banner, the 3x3 grid (the
+// players at their charSelect.position: Pico 3, Boyfriend 4; a lock elsewhere), the cursor and the nametag, at the
+// top screen's scale from the converter's pieces (bake_charselect).
+#define CS_K 0.3125f
+#define CS_TOP 24.0f
+static const int CS_PLAYER_CELL[2] = {4, 3}; // settings.character 0 = Boyfriend, 1 = Pico
+static int charSel, csCell;
+static float charMs, csCursorX, csCursorY;
+static Anim csGf, csPlayer;
+
+static void csCellTarget(int cell, float *x, float *y)
+{
+  // CharSelectSubState.cursorLocIntended: 110 px per column/row around the screen centre, offset (-16, -48).
+  int cursor = atlasFind(&art, "cursor");
+  float w = cursor >= 0 ? art.frames[art.anims[cursor].frames[0]].sub.width / CS_K : 0;
+  float h = cursor >= 0 ? art.frames[art.anims[cursor].frames[0]].sub.height / CS_K : 0;
+  *x = (110 * (cell % 3 - 1) + 640 - w / 2 - 16) * CS_K;
+  *y = (110 * (cell / 3 - 1) + 360 - h / 2 - 48 + CS_TOP) * CS_K;
+}
+
+static void csShowPlayer(int character)
+{
+  charSel = character;
+  animSet(&csPlayer, &art, character ? "pico" : "bf");
+}
 
 static void charselectEnter(void)
 {
   atlasLoad(&art, DATA "/gfx", "charselect");
-  charSel = settings.character;
+  animSet(&csGf, &art, "gf");
+  csShowPlayer(settings.character);
+  csCell = CS_PLAYER_CELL[settings.character];
+  csCellTarget(csCell, &csCursorX, &csCursorY);
   charMs = 0;
   menuMusic();
 }
@@ -1002,20 +1028,40 @@ static void charselectEnter(void)
 static Scene charselectUpdate(float dt, u32 down)
 {
   charMs += dt;
+  animUpdate(&csGf, dt);
+  animUpdate(&csPlayer, dt);
+  float tx, ty;
+  csCellTarget(csCell, &tx, &ty);
+  float ease = 1 - powf(0.001f, dt / 1000); // cursors.lerpToLocation
+  csCursorX += (tx - csCursorX) * ease;
+  csCursorY += (ty - csCursorY) * ease;
   if (confirmMs < 0)
   {
-    if (down & (KEY_LEFT | KEY_RIGHT))
+    int col = csCell % 3, row = csCell / 3;
+    if (down & KEY_LEFT) col = (col + 2) % 3;
+    if (down & KEY_RIGHT) col = (col + 1) % 3;
+    if (down & KEY_UP) row = (row + 2) % 3;
+    if (down & KEY_DOWN) row = (row + 1) % 3;
+    if (row * 3 + col != csCell)
     {
-      charSel = !charSel;
+      csCell = row * 3 + col;
       sfxPlay(sfxScroll, 0.6f);
+      for (int c = 0; c < 2; c++)
+        if (CS_PLAYER_CELL[c] == csCell && c != charSel) csShowPlayer(c);
     }
+    bool locked = csCell != CS_PLAYER_CELL[0] && csCell != CS_PLAYER_CELL[1];
     if (down & KEY_A)
     {
-      settings.character = charSel;
-      settingsSave();
-      freeSel = 0;
-      freeFilter = FILTER_ALL;
-      startConfirm(SCENE_FREEPLAY);
+      if (locked)
+        sfxPlay(sfxCancel, 0.6f); // cursors.deny()
+      else
+      {
+        settings.character = charSel;
+        settingsSave();
+        freeSel = 0;
+        freeFilter = FILTER_ALL;
+        startConfirm(SCENE_FREEPLAY);
+      }
     }
     if (down & KEY_B)
     {
@@ -1026,27 +1072,54 @@ static Scene charselectUpdate(float dt, u32 down)
   return confirmTick(dt, SCENE_CHARSELECT, 700);
 }
 
+static void csPut(const char *name, float x, float y, float depth)
+{
+  int a = atlasFind(&art, name);
+  if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], x, y, depth, 1.0f);
+}
+
 static void charselectDraw(void)
 {
-  C2D_TargetClear(top, rgba(0x14, 0x0C, 0x24, 255));
+  C2D_TargetClear(top, rgba(0, 0, 0, 255));
   C2D_SceneBegin(top);
-  text("CHOOSE YOUR CHARACTER", 200, 6, 0.6f, WHITE, C2D_AlignCenter);
-  static const char *who[2] = {"bfChill", "picoChill"};
-  static const char *names[2] = {"BOYFRIEND", "PICO"};
-  for (int i = 0; i < 2; i++)
+  csPut("back", 0, 0, 0.1f);
+  animDraw(&csGf, 0, 0, 0.2f, 1.0f);
+  animDraw(&csPlayer, 0, 0, 0.21f, 1.0f);
+  csPut("speakers", 0, 0, 0.3f);
+  // foregroundBlur multiplies what is under it; the CHOOSE glow is added.
+  C2D_Flush();
+  C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+  csPut("fgBlur", 0, 0, 0.31f);
+  C2D_Flush();
+  C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
+  csPut("chooseBacking", 0, 0, 0.32f);
+  C2D_Flush();
+  C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+  csPut("choose", 0, 0, 0.33f);
+  for (int i = 0; i < 9; i++)
   {
-    int a = atlasFind(&art, who[i]);
-    bool sel = i == charSel;
-    float bob = sel ? 3 * sinf(charMs / 160.0f) : 0;
-    if (sel) C2D_DrawRectSolid(30 + i * 190, 40, 0.1f, 150, 170, rgba(255, 255, 255, confirmMs >= 0 && (int)(confirmMs / 70) % 2 ? 90 : 40));
-    if (a >= 0) atlasDrawFrame(&art, art.anims[a].frames[0], 105 + i * 190, 120 + bob, 0.3f, sel ? 1.0f : 0.45f);
-    text(names[i], 105 + i * 190, 214, 0.6f, sel ? rgba(255, 230, 120, 255) : rgba(150, 150, 150, 255), C2D_AlignCenter);
+    float gx = (450 + (i % 3) * 107) * CS_K, gy = (120 + (i / 3) * 127 + CS_TOP) * CS_K;
+    char name[24];
+    int c = i == CS_PLAYER_CELL[0] ? 0 : i == CS_PLAYER_CELL[1] ? 1 : -1;
+    if (c >= 0)
+    {
+      snprintf(name, sizeof(name), "icon-%s%s", c ? "pico" : "bf", i == csCell ? "-sel" : "");
+      csPut(name, gx + 64 * CS_K, gy + 64 * CS_K, 0.4f);
+    }
+    else
+    {
+      snprintf(name, sizeof(name), "lock%d", i);
+      csPut(name, gx, gy, 0.4f);
+    }
   }
+  csPut("cursor", csCursorX, csCursorY, 0.45f);
+  csPut(charSel ? "tag-pico" : "tag-boyfriend", 0, 0, 0.46f);
   C2D_TargetClear(bottom, rgba(0x1A, 0x10, 0x2E, 255));
   C2D_SceneBegin(bottom);
-  text(charSel ? "Pico's remixes of the weeks\nand Weekend 1." : "Boyfriend's songs, with the\nErect and Nightmare remixes.", BOT_W / 2, 80, 0.55f, WHITE,
+  bool locked = csCell != CS_PLAYER_CELL[0] && csCell != CS_PLAYER_CELL[1];
+  text(locked ? "Locked." : charSel ? "Pico's remixes of the weeks\nand Weekend 1." : "Boyfriend's songs, with the\nErect and Nightmare remixes.", BOT_W / 2, 80, 0.55f, WHITE,
        C2D_AlignCenter);
-  drawBottomHint("Left/Right: choose   A: confirm   B: back");
+  drawBottomHint("D-Pad: move   A: confirm   B: back");
 }
 
 // ------------------------------------------------------------------ credits

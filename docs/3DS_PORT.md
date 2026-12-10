@@ -225,3 +225,10 @@ La prueba de *Opciones → Performance test* (cada canción y versión en botpla
 - **Favoritas:** `SongMenuItem.favIcon`, último fotograma de "favorite heart", 50x50 en (380, 40) de la cápsula; por canción (las variantes de una canción comparten el corazón, como en el original).
 - **Vistas previas:** el log escribe `freeplay preview: <canción>` al empezar cada una (comprobado en Azahar).
 
+### Character Select como el original (2026-12-10)
+
+- `bake_charselect` compone desde los archivos oficiales lo que queda detrás de los personajes (`charSelectBG`, el primer fotograma del público y del escenario, las cortinas y las dos `charLight`) en una sola imagen de 400x240; encima, animados, GF (`gfChill`) y el jugador (`bfChill`/`picoChill`, etiqueta "idle"), y después las bocinas, `foregroundBlur` (multiplicado en la GPU), el letrero CHOOSE (el brillo sumado), la cuadrícula, el cursor y el nombre.
+- Matriz de escenario: estas animaciones guardan la posición en Animate como `M3D` (4x4 en columnas) en vez de `MX`; `stage_matrix()` lee las dos y aplica escala y traslación (pixel u del símbolo -> M · u).
+- Cuadrícula (`CharSelectSubState`): celdas desde (450, 120) cada 107 x 127; los jugadores en su `charSelect.position` (Pico 3, Boyfriend 4) con el icono pixelado a escala 2 (2,6 y borde blanco el seleccionado) centrado en la celda + (64, 64); en el resto, `Lock` (desplazamiento 230, 110) con su capa "color" teñida con los colores del original por celda; cursor `charSelector` amarillo que se desliza a 110 px por celda desde el centro (-16, -48); nombre en (1008, 100) a escala 0,77.
+- Controles: la cruceta recorre toda la cuadrícula; A en un candado hace el sonido de denegado. Comparado con una captura del juego original en Switch.
+
