@@ -1586,9 +1586,20 @@ def bake_freeplay(gfx, out):
         if os.path.exists(bg):
             # FreeplayState.backingImage: setGraphicSize(0, FlxG.height + 1) at x = pinkBack.width * 0.74; the right
             # part of the picture stays off screen, as in the original.
-            art_img = Image.open(bg)
-            art_h = 721 * FREEPLAY_SCALE
-            _image_anim(atl, 'bgArt', bg, 0, origin='topleft', size=(round(art_img.width * 721 / art_img.height * FREEPLAY_SCALE), round(art_h)))
+            # AngleMask (endPosition 90): the part left of the line from the top-left corner to x = 90 texture pixels
+            # at the bottom is transparent, so the card and its texts show through a diagonal edge.
+            art_img = Image.open(bg).convert('RGBA')
+            w, h = round(art_img.width * 721 / art_img.height * FREEPLAY_SCALE), round(721 * FREEPLAY_SCALE)
+            art = art_img.resize((w, h), Image.LANCZOS)
+            cut = 90 * w / art_img.width
+            px = art.load()
+            for y in range(h):
+                edge = cut * (y + 0.5) / h
+                for x in range(min(w, int(edge) + 2)):
+                    cover = max(0.0, min(1.0, x + 1 - edge))  # anti-aliased edge
+                    r_, g_, b_, a_ = px[x, y]
+                    px[x, y] = (r_, g_, b_, round(a_ * cover))
+            atl.add_anim('bgArt', [atl.add_frame(art, 0, 0)], 1)
         back = Image.open(os.path.join(img, 'pinkBack.png')).convert('RGBA')
         back = back.resize((150, 240), Image.LANCZOS)
         # pinkBack.color is a multiply tint.

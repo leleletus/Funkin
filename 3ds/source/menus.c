@@ -838,8 +838,7 @@ static void freeplayDraw(void)
   bool pico = settings.character == 1;
   // Right: the background art; left: the backing card with its scrolling texts and the DJ (FreeplayState).
   int bg = atlasFind(&art, "bgArt");
-  // backingImage at x = pinkBack.width (524) * 0.74, full height; the layout is centred in the 240 px screen (+7.5).
-  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 524 * 0.74f * FP_K, 7.5f, 0.1f, 1.0f);
+
   int card = atlasFind(&art, "card");
   if (card >= 0) atlasDrawFrame(&art, art.anims[card].frames[0], 0, 0, 0.15f, 1.0f);
   // Boyfriend: BackingCard's orange strip (orangeBackShit, y 440, 75 high, 0xFEDA00); Pico has no strip.
@@ -883,6 +882,9 @@ static void freeplayDraw(void)
   }
   C2D_Flush();
   C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+  // backingImage over the card and its texts (FreeplayState adds it after the backing card), at x = pinkBack.width
+  // (524) * 0.74, full height, with AngleMask's diagonal edge baked in; the layout is centred in the 240 px (+7.5).
+  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 524 * 0.74f * FP_K, 7.5f, 0.18f, 1.0f);
   float l, t, w, h;
   if (dj.anim >= 0 && atlasAnimBounds(&art, atlasFind(&art, "djIdle"), &l, &t, &w, &h)) animDraw(&dj, 75 - (l + w / 2), 238 - (t + h), 0.3f, 1.0f);
   // The capsules: SongMenuItem.intendedX / intendedY around the selection (x 270 + 60 sin(i), y 120 + i * (height
@@ -899,6 +901,9 @@ static void freeplayDraw(void)
   C2D_DrawRectSolid(0, 0, 0.5f, TOP_W, 64 * FP_K + 7.5f, rgba(0, 0, 0, 255));
   fontDraw(FONT_VCR, "FREEPLAY", 8 * FP_K, 8 * FP_K + 7.5f, 0.51f, 1.5f, WHITE, 1.0f, 0);
   fontDraw(FONT_VCR, "OFFICIAL OST", (1280 - 8) * FP_K, 8 * FP_K + 7.5f, 0.51f, 1.5f, WHITE, 1.0f, C2D_AlignRight);
+  // charSelectHint: 5by7 32 px, 0x5F5F5F, centred in (-40, 18, 1264 wide), alpha 0.3-0.9 with sin(t * 2).
+  fontDraw(FONT_SCROLL, "Press [ X ] to change characters", (-40 + 1264 / 2.0f) * FP_K, 18 * FP_K + 7.5f, 0.51f, 32.0f / 48.0f,
+           0x5F5F5F, 0.3f + 0.6f * (sinf(freeMs / 1000.0f * 2) + 1) / 2, C2D_AlignCenter);
   // LetterSort at (400, 75): five letters 80 apart (the sides at 0.8 and darker), separators and arrows.
   for (int i = 0; i < 5; i++)
   {
@@ -938,17 +943,38 @@ static void freeplayDraw(void)
       snprintf(name, sizeof(name), "c%c", digits[i]);
       fpPut(name, cx + i * 30, 87, 0.56f, 1.0f, 1.0f);
     }
-    // The difficulty picture between the selector arrows, over the DJ's card (DifficultySelector).
+    // DifficultySelector: the difficulty picture with its corner at (90, 80) at full size (the frames are centred),
+    // the arrows at (20, 70) and (325, 70), the right one mirrored in place.
     snprintf(name, sizeof(name), "d%s", d);
     int da = atlasFind(&art3, name);
-    if (da >= 0) atlasDrawFrameScaled(&art3, art3.anims[da].frames[0], 75, 50, 0.56f, 1.0f, 0.8f);
+    if (da >= 0)
+    {
+      const AtlasFrame *fr = &art3.frames[art3.anims[da].frames[0]];
+      atlasDrawFrame(&art3, art3.anims[da].frames[0], 90 * FP_K + fr->sub.width / 2.0f, 80 * FP_K + 7.5f + fr->sub.height / 2.0f, 0.56f, 1.0f);
+    }
     int ar = atlasFind(&art3, "arrow");
     if (ar >= 0)
     {
-      const AtlasFrame *fr = &art3.frames[art3.anims[ar].frames[0]];
-      // The selector's arrow points left; the right one is mirrored (a negative scale draws to the right of x).
-      atlasDrawFrameXY(&art3, art3.anims[ar].frames[0], 2, 50 - fr->sub.height / 2, 0.55f, 1.0f, 1.0f);
-      atlasDrawFrameXY(&art3, art3.anims[ar].frames[0], 148 - 2 * fr->sub.width, 50 - fr->sub.height / 2, 0.55f, -1.0f, 1.0f);
+      atlasDrawFrameEx(&art3, art3.anims[ar].frames[0], 20 * FP_K, 70 * FP_K + 7.5f, 0.55f, 1.0f, 1.0f, 1.0f);
+      atlasDrawFrameEx(&art3, art3.anims[ar].frames[0], 325 * FP_K, 70 * FP_K + 7.5f, 0.55f, -1.0f, 1.0f, 1.0f);
+    }
+    // DifficultyDot (refreshDots): one per difficulty, 30 apart, centred on 260 - 14.7 (n - 1), at y 170; white when
+    // selected, grey otherwise; purple for Erect and Nightmare; nearly black at 33 % when the song does not have it.
+    int sep = atlasFind(&art3, "sep");
+    if (sep >= 0 && visible[freeSel] >= 0)
+    {
+      float groupX = 260 - 14.7f * 4;
+      tintMultBegin(art3.frames[art3.anims[sep].frames[0]].image);
+      for (int i = 0; i < 5; i++)
+      {
+        bool night = i >= 3, has = rowVariant(visible[freeSel], FREE_DIFFS[i]) >= 0, sel = i == freeDiffIdx;
+        u32 c = !has ? 0x121212 : night ? (sel ? 0xC28AFF : 0x34296A) : (sel ? 0xFAFAFA : 0x484848);
+        C2D_ImageTint tint;
+        C2D_PlainImageTint(&tint, rgba((c >> 16) & 255, (c >> 8) & 255, c & 255, has ? 255 : 84), 1.0f);
+        const AtlasFrame *fr = &art3.frames[art3.anims[sep].frames[0]];
+        C2D_DrawImageAt(fr->image, (groupX + 30 * i - 75) * FP_K + fr->left, 170 * FP_K + 7.5f + fr->top, 0.56f, &tint, 1.0f, 1.0f);
+      }
+      tintMultEnd();
     }
     // AlbumRoll: the song's album cover and title at the bottom right.
     for (int i = 0; i < albumCount; i++)

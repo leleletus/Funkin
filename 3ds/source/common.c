@@ -329,6 +329,28 @@ float fontWidth(Font font, const char *s, float scale)
   return w;
 }
 
+void tintMultBegin(C2D_Image prime)
+{
+  // citro2d's C2D_TintMult is texenv 0 = texture * vertex colour, then texenv 1 = mix(texture, texenv 0, blend) with
+  // the blend from its procedural texture, which reads 0 here (neither C2D_TintSolid nor C2D_TintMult tinted anything,
+  // checked in Azahar). So: let citro2d program the Mult stages with an invisible image of the same kind, then make
+  // texenv 1 keep texenv 0. The images drawn until tintMultEnd() keep this mode, so citro2d does not reprogram it.
+  C2D_Flush();
+  C2D_SetTintMode(C2D_TintMult);
+  C2D_ImageTint none;
+  C2D_PlainImageTint(&none, C2D_Color32(0, 0, 0, 0), 1.0f);
+  C2D_DrawImageAt(prime, -64, -64, 0, &none, 0.01f, 0.01f);
+  C2D_Flush();
+  C3D_TexEnvInit(C3D_GetTexEnv(1)); // passes the previous stage through
+}
+
+void tintMultEnd(void)
+{
+  C2D_Flush();
+  C2D_SetTintMode(C2D_TintSolid);
+  C2D_Prepare(); // citro2d reprograms its whole state at the next draw
+}
+
 void fontDraw(Font font, const char *s, float x, float y, float depth, float scale, u32 color, float alpha, u32 flags)
 {
   if (!fontAtlas.frameCount || alpha <= 0) return;
@@ -337,8 +359,10 @@ void fontDraw(Font font, const char *s, float x, float y, float depth, float sca
   C2D_ImageTint tint;
   bool white = (color & 0xFFFFFF) == 0xFFFFFF;
   C2D_PlainImageTint(&tint, (color & 0x00FFFFFF) | ((u32)(alpha * 255) << 24), white ? 0.0f : 1.0f);
-  // Coloured text multiplies the white letters by the colour (FlxText.color); outlines stay dark.
-  if (!white) C2D_SetTintMode(C2D_TintMult);
+  // Coloured text multiplies the white letters by the colour (FlxText.color); outlines stay dark. The tint mode is
+  // read when citro2d draws its batch, so the batch is flushed around the change (else the mode set back at the end
+  // applied to these letters too and coloured text came out white).
+  bool primed = false;
   float lineY = y;
   while (*s)
   {
@@ -356,6 +380,11 @@ void fontDraw(Font font, const char *s, float x, float y, float depth, float sca
       if (an->count)
       {
         const AtlasFrame *fr = &fontAtlas.frames[an->frames[tick % an->count]];
+        if (!white && !primed)
+        {
+          tintMultBegin(fr->image);
+          primed = true;
+        }
         C2D_DrawImageAt(fr->image, cx + fr->left * scale, lineY + (an->offY + fr->top) * scale, depth, &tint, scale, scale);
       }
       cx += an->offX * scale;
@@ -363,7 +392,7 @@ void fontDraw(Font font, const char *s, float x, float y, float depth, float sca
     if (*s) s++;
     lineY += fontLine[font] * scale;
   }
-  if (!white) C2D_SetTintMode(C2D_TintSolid);
+  if (primed) tintMultEnd();
 }
 
 float fontWidthSpaced(Font font, const char *s, float scale, float spacing)

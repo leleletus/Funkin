@@ -207,7 +207,7 @@ void atlasDrawFrameEx(const Atlas *a, int frame, float x, float y, float depth, 
   if (frame < 0 || frame >= a->frameCount) return;
   const AtlasFrame *fr = &a->frames[frame];
   C2D_ImageTint tint;
-  float w = fr->sub.width * (sx < 0 ? -sx : sx);
-  float left = sx < 0 ? x + w - fr->left * -sx : x + fr->left * sx;
+  // citro2d draws a negatively scaled image towards +x from the given point, mirrored: the same box needs no shift.
+  float left = sx < 0 ? x - fr->left * sx : x + fr->left * sx;
   C2D_DrawImageAt(fr->image, left, y + fr->top * sy, depth, shadeTint(&tint, alpha), sx, sy);
 }

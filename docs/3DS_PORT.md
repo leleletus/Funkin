@@ -232,3 +232,10 @@ La prueba de *Opciones → Performance test* (cada canción y versión en botpla
 - Cuadrícula (`CharSelectSubState`): celdas desde (450, 120) cada 107 x 127; los jugadores en su `charSelect.position` (Pico 3, Boyfriend 4) con el icono pixelado a escala 2 (2,6 y borde blanco el seleccionado) centrado en la celda + (64, 64); en el resto, `Lock` (desplazamiento 230, 110) con su capa "color" teñida con los colores del original por celda; cursor `charSelector` amarillo que se desliza a 110 px por celda desde el centro (-16, -48); nombre en (1008, 100) a escala 0,77.
 - Controles: la cruceta recorre toda la cuadrícula; A en un candado hace el sonido de denegado. Comparado con una captura del juego original en Switch.
 
+### Freeplay, segunda pasada contra el original (2026-12-10)
+
+- **Color de los textos:** el teñido de citro2d no aplicaba nada (ni `C2D_TintSolid` ni `C2D_TintMult`): la intensidad le llega por una textura procedural que aquí da 0. `tintMultBegin/End` (`common.c`) deja que citro2d programe el modo multiplicado y hace que su segunda etapa conserve "textura × color"; al terminar, `C2D_Prepare` lo reprograma todo. Los textos de la tarjeta salen ya con sus colores (`0xFFF383`, `0xFF9963`, `0xFEA400`).
+- **Corte en diagonal:** el arte de fondo va encima de la tarjeta y de sus textos (como `backingImage` en `FreeplayState`) con el borde de `AngleMask` (transparente a la izquierda de x = 90 · y / alto de su textura) hecho en la imagen.
+- **Selector de dificultad:** la imagen a tamaño completo con la esquina en (90, 80), las flechas en (20, 70) y (325, 70); los puntos de `DifficultyDot` (30 px entre ellos, centrados en 260 − 14,7 · (n − 1), y 170) con sus colores por estado; el aviso "Press [ X ] to change characters" (5by7, `0x5F5F5F`, brillo 0,3-0,9).
+- Pendiente: el modo sólido de citro2d sigue sin teñir (no se usa en estas pantallas).
+

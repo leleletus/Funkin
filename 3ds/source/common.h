@@ -98,6 +98,10 @@ typedef enum { FONT_BOLD, FONT_DEFAULT, FONT_VCR, FONT_CAPSULE, FONT_RESULTS, FO
 void fontsInit(void);
 float fontWidth(Font font, const char *s, float scale);
 float fontHeight(Font font, float scale);
+// Images drawn between these two are multiplied by their tint colour (FlxSprite.color); `prime` is any image of the
+// same kind, drawn invisible to set citro2d up. Between them, draw images only.
+void tintMultBegin(C2D_Image prime);
+void tintMultEnd(void);
 void fontDraw(Font font, const char *s, float x, float y, float depth, float scale, u32 color, float alpha, u32 flags);
 // One line with extra space between letters (FlxBitmapText.letterSpacing, in the font's own pixels x scale) and turned
 // by angle degrees around its start (x, y: the line's top-left before turning).
