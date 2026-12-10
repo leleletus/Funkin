@@ -228,8 +228,13 @@ static int nxv_open(const char *path, int simd)
   AVStream *video = nxv.format->streams[nxv.stream];
   nxv.codec = avcodec_alloc_context3(decoder);
   avcodec_parameters_to_context(nxv.codec, video->codecpar);
-  // HEVC 1080p (2Hot) needs two threads (VIDEO_BENCH: 1.22x its fps with one, 2.26x with two).
-  nxv.threads = (decoder->id == AV_CODEC_ID_HEVC && nxv.codec->height > 720) ? 2 : 1;
+  // One thread is enough up to 720p at 30 fps (the official cutscenes: 2.98x-5.19x their fps in VIDEO_BENCH). Heavier
+  // videos get two: HEVC 1080p (2Hot: 1.22x its fps with one, 2.26x with two) and 1080p60 H.264 from mods (one thread
+  // decoded 39 of its 60 fps on the console).
+  AVRational rate = video->avg_frame_rate.num > 0 ? video->avg_frame_rate : video->r_frame_rate;
+  double fps = (rate.num > 0 && rate.den > 0) ? av_q2d(rate) : 30.0;
+  double pixelRate = (double)nxv.codec->width * nxv.codec->height * fps;
+  nxv.threads = (pixelRate > 1280.0 * 720.0 * 30.0 || (decoder->id == AV_CODEC_ID_HEVC && nxv.codec->height > 720)) ? 2 : 1;
   nxv.codec->thread_count = nxv.threads;
   nxv.codec->thread_type = (nxv.threads > 1) ? FF_THREAD_FRAME : 0;
   if ((err = avcodec_open2(nxv.codec, decoder, NULL)) < 0) return err;

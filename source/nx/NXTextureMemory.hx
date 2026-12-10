@@ -46,8 +46,6 @@ class NXTextureMemory
   /** Smaller textures never trigger a collection before their upload: their GPU buffers always find a hole. */
   static inline final SPLIT_MIN_BYTES:Float = 4.0 * 1048576.0;
 
-  /** Upper bound of extra collections in one post-switch pass (each one is a full mark, ~15-45 ms on hardware). */
-  static inline final MAX_SPLIT_COLLECTS:Int = 12;
 
   /** releaseAfterUpload: the dropped copy of a sheet this big is freed at once instead of waiting for a GC. */
   static inline final EAGER_FREE_BYTES:Float = 32.0 * 1048576.0;
@@ -335,8 +333,11 @@ class NXTextureMemory
       if (bmp == null || bmp.image == null) continue;
       var bytes:Float = bmp.width * bmp.height * 4.0;
       // Free the copies dropped so far when this texture's GPU buffer would otherwise extend the heap. The first time it
-      // also frees the large garbage left by create.
-      if (ordered && bytes >= SPLIT_MIN_BYTES && collects < MAX_SPLIT_COLLECTS && (collects == 0 || droppedSinceCollect > 0)
+      // also frees the large garbage left by create. No cap on the count (each is a full mark, ~15-45 ms on hardware):
+      // there is at most one per texture, and only when the buffer does not fit. Heavy mod stages need dozens (Triple
+      // Trouble: 78 textures, 1150 MB); the old cap of 12 left the rest of the dropped copies in memory and the
+      // uploads after it failed with GL_OUT_OF_MEMORY (INC-69).
+      if (ordered && bytes >= SPLIT_MIN_BYTES && (collects == 0 || droppedSinceCollect > 0)
         && NXPerformance.getLargestFreeChunkBytes() < bufferObjectBytes(bmp.width, bmp.height))
       {
         collect();
