@@ -84,6 +84,31 @@ Hay dos formas de llevarlo a la consola; las dos usan los mismos datos:
 - Las dos versiones guardan puntuaciones, opciones, favoritas y `log.txt` en `sdmc:/3ds/funkin3ds/` (la CIA solo eso; el `.3dsx` además lee ahí los datos).
 - Sonido: hace falta `sdmc:/3ds/dspfirm.cdc` (se vuelca una vez con la app DSP1).
 
+## Cada vez que actualizo: los 4 archivos (`build_release.sh`)
+
+```bash
+3ds/tools/build_release.sh               # convierte los archivos del juego y crea los 4
+3ds/tools/build_release.sh --skip-data   # si solo cambió el código (más rápido)
+```
+
+| Carpeta | Archivos | Para qué |
+|---|---|---|
+| `3ds/release/public/` | `funkin3ds.cia`, `funkin3ds.3dsx` (~400-500 KB) | Solo el programa; leen los datos de `sdmc:/3ds/funkin3ds/`. Son los que se publican (release de GitHub y Universal-Updater). |
+| `3ds/release/private/` | `funkin3ds-full.cia`, `funkin3ds-full.3dsx` (~330 MB) | Todo dentro: no hace falta copiar nada más a la SD. **Solo para tu consola y tus pruebas: nunca se publican ni se comparten** (llevan los archivos de The Funkin' Crew). |
+
+También escribe `3ds/release/SHA256SUMS` y se para si un archivo de `public/` pasa de 8 MB (señal de que lleva los datos dentro). `3ds/release/` está en `.gitignore`.
+
+Publicar una versión nueva (solo los de `public/`), desde el repositorio `leleletus/Funkin-3DS`:
+
+```bash
+git -C ~/Funkin-3ds archive feature/3ds-port 3ds docs/3DS_PORT.md | tar -x -C ~/Funkin-3DS
+cd ~/Funkin-3DS && git add -A && git commit -m "..." && git push
+git tag -a v0.2.0 -m "..." && git push origin v0.2.0
+gh release create v0.2.0 ~/Funkin-3ds/3ds/release/public/* --repo leleletus/Funkin-3DS --title "..." --notes-file <notas> --latest
+```
+
+Para probar en tu consola: la `funkin3ds-full.cia` por FTP a `sdmc:/cias/` (o `build_cia.sh --full --qr` y FBI *Remote Install*) e instalar con FBI; o el `funkin3ds-full.3dsx` a `sdmc:/3ds/` y abrirlo desde el Homebrew Launcher.
+
 ## Cómo se construye (un comando)
 
 ```bash

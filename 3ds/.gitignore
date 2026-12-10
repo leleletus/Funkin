@@ -13,3 +13,5 @@ tools/__pycache__/
 funkin3ds-cia-qr.png
 build-full/
 *-cia-qr.png
+# build_release.sh output (the private folder holds the game files: never commit or publish it)
+release/
