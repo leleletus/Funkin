@@ -378,7 +378,15 @@ def _mul_affine(p, c):
 # Layers a character's script hides in its Animate atlas (getAtlasSettings / onSymbolCreate): drawn by nobody and left
 # out of the bounds, like flixel-animate's hidden layers.
 HIDDEN_LAYERS = {'monster': ('HAT',)}
-ABOT_CHARS = {'nene', 'nene-christmas', 'nene-dark', 'nene-tankmen'}
+# Characters standing or sitting on an A-Bot (their scripts' setupAbot): where it goes from the character's corner
+# ('at', game px), and the colour changes of their scripts (AdjustColor: brightness, hue, contrast, saturation).
+ABOT_CHARS = {
+    'nene': {'at': (-95, 384)}, 'nene-christmas': {'at': (-95, 384)}, 'nene-tankmen': {'at': (-95, 384)},
+    # nene-dark.hxc: the body from abot/dark, the stereo background 0x616785, the eyes' white 0x6F96CE
+    'nene-dark': {'at': (-95, 384), 'dark': True, 'viz': (-12, -26, 0, -45)},
+    # otis-speaker.hxc (Stress Pico Mix): Otis stands on it; body, pupils and background through one shader
+    'otis-speaker': {'at': (170, 455), 'shade': (-40, -40, -25, -20), 'viz': (-12, -30, 0, -10)},
+}
 ABOT_DIR = os.path.join(ASSETS, 'shared', 'images', 'characters', 'abot')
 ABOT_VIZ_X = [0, 59, 56, 66, 54, 52, 51]  # ABotVis: the bars' steps from left to right
 ABOT_VIZ_Y = [0, -8, -3.5, -0.4, 0.5, 4.7, 7]
@@ -540,6 +548,31 @@ def bake_spraycan(gfx):
     atl.write(gfx)
 
 
+def bake_casing(gfx):
+    """pico-playable.hxc / CasingSprite.hxc (2hot): on the 3rd frame of "cock" a bullet casing pops at Pico's corner +
+    (250, 100) ("Pop", 24 fps); at its 40th frame it becomes the lone "Bullet" frame, moved to where that frame was
+    (+ offset - 1, + 1), and rolls to a stop on the floor (the engine does the roll). casing.atl: "pop" placed from the
+    player's stage position (like a character standing there, zoom 1), "bullet" centred on its own middle."""
+    png = os.path.join(ASSETS, 'weekend1', 'images', 'PicoBullet.png')
+    if not os.path.exists(png) or 'pico-playable' not in CHAR_BOX:
+        return
+    sp = Sparrow(png, png[:-4] + '.xml')
+    w, h, goff = CHAR_BOX['pico-playable']
+    cx, cy = -w / 2 + goff[0] + 250, -h + goff[1] + 100
+    s = SCREEN_SCALE
+    atl = AtlasBuilder('casing', fmt='rgba4')
+    pops = sp.prefix('Pop0')[:41]
+    atl.add_anim('pop', [atl.add_frame(downscale(img, s), round((cx + fx) * s), round((cy + fy) * s)) for _, img, fx, fy in pops], 24, False)
+    _, img, _, _ = sp.prefix('Bullet0')[0]
+    small = downscale(img, s)
+    atl.add_anim('bullet', [atl.add_frame(small, -small.width // 2, -small.height // 2)], 24, False)
+    # Where the roll starts (frame 40's position + (-1, +1)), from the player's stage position (screen px, zoom 1).
+    fx, fy = pops[-1][2], pops[-1][3]
+    bw, bh = img.size
+    atl.meta = {'originX': round((cx + fx - 1 + bw / 2) * s), 'originY': round((cy + fy + 1 + bh / 2) * s)}
+    atl.write(gfx)
+
+
 def bake_tankmen(gfx):
     """TankmanSprite.hxc: tankmanKilled1's "tankman running" (looping) and "John Shot 1" / "2", at their own size
     (the group's scale 1), frames placed in their frame box from the sprite's position; the "F" copies are flipped
@@ -604,19 +637,21 @@ def multiply_color(img, rgb):
     return Image.merge('RGBA', [r.point(lambda v: v * cr // 255), g.point(lambda v: v * cg // 255), b.point(lambda v: v * cb // 255), a])
 
 
-def bake_abot(atl, data, sources, folder, scale, flip, dark=False):
-    """nene.hxc: abot = (Nene's x - 95, y + 384) + her global offsets x her scale; around it the eyes' white box
-    (40, 250), the pupils (50, 238), the stereo background (150, 30) and the 7 visualiser bars (207, 84); drawn under
-    her in that order. Nene herself is drawn at x + her global offsets x scale too (Bopper.getScreenPosition), from her
-    timeline's bounds corner (flixel-animate), so the A-Bot is (-95, 384) from that corner, in her own atlas units: her
-    global offsets are not added again here (the engine already moves the whole atlas by them).
-    dark (nene-dark.hxc): the body from abot/dark's texture, the stereo background coloured 0x616785, the eyes' white
-    0x6F96CE and the bars through AdjustColor(brightness -12, hue -26, saturation -45)."""
+def bake_abot(atl, data, sources, folder, scale, flip, cfg):
+    """nene.hxc: abot = (Nene's x - 95, y + 384) + her global offsets x her scale (other characters: cfg['at']);
+    around it the eyes' white box (40, 250), the pupils (50, 238), the stereo background (150, 30) and the 7
+    visualiser bars (207, 84), drawn under her in that order. Nene is drawn at x + her global offsets x scale too
+    (Bopper.getScreenPosition), from her timeline's bounds corner (flixel-animate), so the A-Bot is (-95, 384) from
+    that corner in her own atlas units: her global offsets are not added again (the engine moves the whole atlas).
+    cfg (ABOT_CHARS): 'at', where the A-Bot goes from the character's corner; 'dark' (nene-dark.hxc): the body from
+    abot/dark's texture, the stereo background coloured 0x616785 and the eyes' white 0x6F96CE; 'shade': AdjustColor on
+    the body, pupils and stereo background; 'viz': AdjustColor on the bars."""
     if folder is None or not os.path.isdir(os.path.join(ABOT_DIR, 'abotSystem')):
         return
     nene = sources.get(folder) or AnimateAtlas(folder)
     b0 = nene.bounds()
-    ax, ay = b0[0] - 95, b0[1] + 384
+    ax, ay = b0[0] + cfg['at'][0], b0[1] + cfg['at'][1]
+    dark, shade, viz_shade = cfg.get('dark', False), cfg.get('shade'), cfg.get('viz')
 
     def put(name, frames):
         ids = []
@@ -629,6 +664,8 @@ def bake_abot(atl, data, sources, folder, scale, flip, dark=False):
     bg = Image.open(os.path.join(ABOT_DIR, 'stereoBG.png')).convert('RGBA')
     if dark:
         bg = multiply_color(bg, 0x616785)
+    if shade:
+        bg = adjust_color(bg, *shade)
     put('ab-bg', [(downscale(bg, scale), ax + 150, ay + 30)])
     for name, sub, x, y in (('ab-pupil', 'systemEyes', 50, 238), ('ab-body', 'abotSystem', 0, 0)):
         aa = AnimateAtlas(os.path.join(ABOT_DIR, 'dark', sub) if dark and sub == 'abotSystem' else os.path.join(ABOT_DIR, sub))
@@ -638,6 +675,8 @@ def bake_abot(atl, data, sources, folder, scale, flip, dark=False):
             got = aa.render(('main', f), scale * 2)
             if got:
                 img, left, top = got
+                if shade:
+                    img = adjust_color(img, *shade)
                 frames.append((downscale(img, 0.5), ax + x + left / 2 / scale - sb[0], ay + y + top / 2 / scale - sb[1]))
         put(name, frames)
     viz = Sparrow(os.path.join(ABOT_DIR, 'aBotViz.png'), os.path.join(ABOT_DIR, 'aBotViz.xml'))
@@ -645,7 +684,7 @@ def bake_abot(atl, data, sources, folder, scale, flip, dark=False):
     for i in range(7):
         px += ABOT_VIZ_X[i]
         py += ABOT_VIZ_Y[i]
-        frames = [(downscale(adjust_color(img, -12, -26, 0, -45) if dark else img, scale), ax + 207 + px + fx, ay + 84 + py + fy)
+        frames = [(downscale(adjust_color(img, *viz_shade) if viz_shade else img, scale), ax + 207 + px + fx, ay + 84 + py + fy)
                   for _, img, fx, fy in viz.prefix(f'viz{i + 1}0')]
         put(f'ab-viz{i + 1}', frames)
 
@@ -873,8 +912,11 @@ def bake_character(char_id, zoom, out_dir, stage=None, shade=None):
         fps = int(anim.get('frameRate', 24))
         if len(frames) > 8 and fps >= 24:  # long animations at 12 fps: half the texture memory, hardly visible at 240p
             frames, fps = frames[::2], fps // 2
-        # Reactions (scared, hair, combo, drop, hey, cheer) play now and then: at most 8 frames, spread evenly.
-        if not re.match(r'^(idle|danceLeft|danceRight|sing|kick|doorclosed)', anim['name']) and len(frames) > 8:
+        # Reactions (scared, combo, drop, hey, cheer) play now and then: at most 8 frames, spread evenly. Long ones that
+        # are watched whole keep every frame at 12 fps: Girlfriend's hair while the train passes, Pico's shots in
+        # Stress (shoot1-4, the gun spin) and Weekend 1's can and gun moves.
+        long_move = re.match(r'^(hairBlow|hairFall|shoot[1-4]?|shootMISS|cock|lightCan|kickCan|kneeCan)$', anim['name'])
+        if not long_move and not re.match(r'^(idle|danceLeft|danceRight|sing|kick|doorclosed)', anim['name']) and len(frames) > 8:
             step = len(frames) / 8
             fps = max(1, round(fps / step))
             frames = [frames[int(i * step)] for i in range(8)]
@@ -931,7 +973,13 @@ def bake_character(char_id, zoom, out_dir, stage=None, shade=None):
             frame_h = y1 - y0
             box_w = x1 - x0
     if char_id in ABOT_CHARS and render in ('animateatlas', 'multianimateatlas'):
-        bake_abot(atl, data, sources, asset_path(main_ref, ''), scale, flip, dark=char_id.endswith('-dark'))
+        # Nene's A-Bot takes her shader (nene.hxc: abot.shader = currentShader); an A-Bot with its own colours
+        # (Otis's) keeps them and is not changed by the stage's shader.
+        stage_shade_kept = atl.shade
+        if ABOT_CHARS[char_id].get('shade'):
+            atl.shade = None
+        bake_abot(atl, data, sources, asset_path(main_ref, ''), scale, flip, ABOT_CHARS[char_id])
+        atl.shade = stage_shade_kept
     if char_id == 'nene-pixel':
         bake_abot_pixel(atl, data, scale, flip)
     if origin is None:
@@ -995,28 +1043,57 @@ ANIM_PROP_MAX_PIXELS = 600_000  # a prop whose frames need more texture than thi
 
 
 class AnimateFrames:
-    """An Animate atlas seen as Sparrow frames for bake_animated_prop: prefix() gives a label's frames (or the whole
-    main timeline when the label does not exist) at the atlas' own size, placed from the timeline's bounds corner
-    (where flixel-animate puts the sprite's position)."""
+    """An Animate atlas seen as Sparrow frames for bake_animated_prop: prefix() gives an animation's frames at the
+    atlas' own size, placed from the sprite's position the way flixel-animate draws them (with updateHitbox, so a
+    scale S multiplies everything after the position):
+      - an animation of type "symbol" (or the exported symbol's name) plays that symbol's own timeline; a frame
+        label plays those frames of the main timeline; anything else, the whole main timeline;
+      - without atlasSettings.applyStageMatrix the timeline's bounds corner sits on the position (screen = pos +
+        S * (u - corner));
+      - with it, the symbol instance's matrix on Animate's stage (AN.STI.MX, a translation t here) is applied
+        instead: screen = pos + t + S * u (Week 5 Erect's crowd, Week 7 Erect's sniper and "rando").
+    Offsets are returned in the atlas' pixels (bake_animated_prop scales them by S with the picture)."""
 
-    def __init__(self, aa):
+    def __init__(self, aa, prop=None):
         self.aa = aa
-        self.b0 = aa.bounds()
+        prop = prop or {}
+        self.stage_matrix = bool((prop.get('atlasSettings') or {}).get('applyStageMatrix'))
+        sc = prop.get('scale', [1, 1])
+        sc = sc if isinstance(sc, list) else [sc, sc]
+        self.scale = (float(sc[0]) or 1.0, float(sc[1]) or 1.0)
+        an = aa.anim.get('AN', {})
+        sti = (an.get('STI') or {}).get('SI') or {}
+        mx = sti.get('MX') or [1, 0, 0, 1, 0, 0]
+        self.translate = (float(mx[4]), float(mx[5]))
+        self.exported = an.get('SN', '')
 
     @property
     def frames(self):
         return self.prefix('')
 
-    def prefix(self, label):
-        refs = self.aa.label_frames(label) if label else []
-        refs = refs or [('main', f) for f in range(self.aa._length(self.aa.main))]
-        out = []
-        for r in refs:
+    def _refs(self, name):
+        if name and name in self.aa.symbols and name != self.exported:
+            sym = self.aa.symbols[name]
+            return [(name, f) for f in range(self.aa._length(sym))]
+        refs = self.aa.label_frames(name) if name and name != self.exported else []
+        return refs or [('main', f) for f in range(self.aa._length(self.aa.main))]
+
+    def prefix(self, name):
+        rendered = []
+        for r in self._refs(name):
             got = self.aa.render(r, 1.0)
             if got:
-                img, left, top = got
-                out.append((str(r), img, left - self.b0[0], top - self.b0[1]))
-        return out
+                rendered.append((str(r),) + got)
+        if not rendered:
+            return []
+        if self.stage_matrix:
+            bx, by = -self.translate[0] / self.scale[0], -self.translate[1] / self.scale[1]
+        elif all(r[0].startswith("('main'") for r in rendered):
+            bx, by = self.aa.bounds()[:2]
+        else:  # a symbol's timeline: the corner of everything it draws
+            bx = min(l for _, _, l, _ in rendered)
+            by = min(t for _, _, _, t in rendered)
+        return [(n, img, left - bx, top - by) for n, img, left, top in rendered]
 
 
 def bake_animated_prop(atl, lines, key, prop, sp, pos, s, full, baked, pixel, alpha=1.0, max_pixels=None):
@@ -1080,6 +1157,10 @@ STAGE_SCRIPTS = {
     'phillyBlazin': {
         # phillyBlazin.hxc: the sky glow, the multiply layer, the white glow and the bolt only show during lightning.
         'alpha': {'skyAdditive': 0.0, 'lightning': 0.0, 'foregroundMultiply': 0.0, 'additionalLighten': 0.0},
+        # buildStage's scrollingSky: a FlxTiledSprite of skyBlur, 4000 x 495 at (-700, -120), scroll 0, zIndex 10
+        # (1387 px wide, so three copies side by side; its slow 35 px/s drift is not drawn).
+        'add': [{'name': f'scrollingSky{i}', 'assetPath': 'phillyBlazin/skyBlur', 'position': [-700 + 1387 * i, -120],
+                 'scroll': [0, 0], 'zIndex': 10} for i in range(3)],
     },
     'sserafim': {
         # sserafim.hxc: cutscene-only props, the placeholder floor; the door appears when Yunjin kicks it open.
@@ -1135,7 +1216,7 @@ def bake_stage(stage_id, out_dir):
                 aa = AnimateAtlas(folder)
                 fx, fy = s * sc[0], s * sc[1]
                 # Animated (Week 5 Erect's crowd bops on the beat): its timeline's frames, like a Sparrow prop's.
-                if prop.get('animations') and bake_animated_prop(atl, lines, len(lines), prop, AnimateFrames(aa), pos, s, (fx, fy),
+                if prop.get('animations') and bake_animated_prop(atl, lines, len(lines), prop, AnimateFrames(aa, prop), pos, s, (fx, fy),
                                                                  (min(fx, 1.0), min(fy, 1.0)), pixel, alpha, max_pixels=ANIM_PROP_MAX_PIXELS * 3):
                     continue
                 start = prop.get('startingAnimation')
@@ -1664,6 +1745,9 @@ def bake_icons(gfx, chars):
     atl.write(gfx)
 
 SOUNDS = {
+    # pico-playable.hxc in 2hot: cocking the gun, the four shots, the can hitting him
+    'Gun_Prep': 'weekend1/sounds/Gun_Prep.ogg', 'shot1': 'weekend1/sounds/shot1.ogg', 'shot2': 'weekend1/sounds/shot2.ogg',
+    'shot3': 'weekend1/sounds/shot3.ogg', 'shot4': 'weekend1/sounds/shot4.ogg', 'Pico_Bonk': 'weekend1/sounds/Pico_Bonk.ogg',
     'doorKick1': 'sserafim/sounds/doorKick1.ogg', 'doorKick2': 'sserafim/sounds/doorKick2.ogg',
     'sserafimEnd1': 'sserafim/sounds/cutscene/end1.ogg', 'sserafimEnd2': 'sserafim/sounds/cutscene/end2.ogg',
     'scrollMenu': 'preload/sounds/scrollMenu.ogg', 'confirmMenu': 'preload/sounds/confirmMenu.ogg',
@@ -2225,7 +2309,7 @@ def convert_song(song_id, out_dir, chars, stages, variation=None):
     if ply and not up_to_date(os.path.join(dst, 'voices.ogg'), ply[0], recipe=True):
         subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', ply[0]] + enc + [os.path.join(dst, 'voices.ogg')], check=True)
         remember(os.path.join(dst, 'voices.ogg'), ply[0])
-    if ch.get('girlfriend') in ABOT_CHARS | {'nene-pixel'} or ch['opponent'] in ABOT_CHARS:
+    if ch.get('girlfriend') in set(ABOT_CHARS) | {'nene-pixel'} or ch['opponent'] in ABOT_CHARS:
         abot_track(inst, dst)
     chars.update([ch['player'], ch['opponent'], ch.get('girlfriend', 'gf')])
     for role, cid in (('bf', ch['player']), ('dad', ch['opponent']), ('gf', ch.get('girlfriend', 'gf'))):
@@ -2318,6 +2402,7 @@ def main():
         bake_doppelganger(gfx, out)
     if any(l.split('|')[0] == '2hot' for l in lines):
         bake_spraycan(gfx)
+        bake_casing(gfx)
     if any(l.split('|')[6].startswith('tankmanBattlefield') for l in lines):
         bake_tankmen(gfx)
     bake_icons(gfx, chars)

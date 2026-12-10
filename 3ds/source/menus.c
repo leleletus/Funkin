@@ -950,6 +950,7 @@ static void optionsDraw(void)
                                            "Plays every song by itself for\n25 s (about 35 min) and writes\nthe numbers to log.txt.\nSTART stops it."};
   text(help[optSel], BOT_W / 2, 60, 0.55f, WHITE, C2D_AlignCenter);
   if (optSel == 4 && perfTestSummary[0]) text(perfTestSummary, BOT_W / 2, 150, 0.5f, rgba(255, 255, 140, 255), C2D_AlignCenter);
+  if (optSel == 4) text("During the test: R = next song, START = stop", BOT_W / 2, 175, 0.45f, rgba(200, 200, 200, 255), C2D_AlignCenter);
   drawBottomHint("Up/Down: choose   Left/Right/A: change   B: save");
 }
 

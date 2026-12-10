@@ -375,7 +375,16 @@ static void charDance(Character *c)
     charPlay(c, c->danceRight ? c->danceR : c->danceL);
   }
   else
+  {
+    // BaseCharacter.dance calls Bopper.dance without forcing a restart: an idle longer than a beat plays to its end
+    // and only starts over on the first beat after it finished (Monster's idle lasts several beats).
+    if (c->anim == c->idle && c->idle >= 0)
+    {
+      const AtlasAnim *an = &c->atlas.anims[c->idle];
+      if (!an->loop && c->animMs * an->fps / 1000.0f < an->count) return;
+    }
     charPlay(c, c->idle);
+  }
 }
 
 // FlxEase by name ("expoOut", "quadInOut", "sineIn", ...); unknown names are linear.
@@ -527,9 +536,62 @@ static float canAnimMs(int which)
   return an->count * 1000.0f / (an->fps ? an->fps : 24);
 }
 
+// pico-playable.hxc in 2hot: Gun_Prep when he cocks the gun, shot1-4 when he fires, Pico_Bonk when the can hits him;
+// a bullet casing pops out on the 3rd frame of "cock" and rolls to a stop on the floor (CasingSprite.hxc), where it
+// stays for the rest of the song.
+static Sfx *gunSfx[6]; // Gun_Prep, shot1-4, Pico_Bonk
+static Atlas casingAtlas;
+typedef struct
+{
+  float born, a, b; // song ms; the roll's random factors (drag 3-10, speed 1-2)
+} Casing;
+#define MAX_CASINGS 24
+static Casing casings[MAX_CASINGS];
+static int casingCount;
+
+static void casingSpawn(void)
+{
+  if (!casingAtlas.frameCount) return;
+  Casing *c = &casings[casingCount < MAX_CASINGS ? casingCount++ : (casingCount++ % MAX_CASINGS)];
+  c->born = (float)st.songPos + 3 * 1000.0f / 24;
+  c->a = 3 + 7 * (rand() / (float)RAND_MAX);
+  c->b = 1 + rand() / (float)RAND_MAX;
+}
+
+static void casingDraw(float depth)
+{
+  if (!casingAtlas.frameCount || !chars[0].loaded) return;
+  int pop = atlasFind(&casingAtlas, "pop"), bullet = atlasFind(&casingAtlas, "bullet");
+  if (pop < 0 || bullet < 0) return;
+  float bx = chars[0].x - (camX - TOP_W / 2), by = chars[0].y - (camY - TOP_H / 2);
+  int n = casingCount < MAX_CASINGS ? casingCount : MAX_CASINGS;
+  for (int i = 0; i < n; i++)
+  {
+    const Casing *c = &casings[i];
+    float since = (float)st.songPos - c->born;
+    if (since < 0) continue;
+    const AtlasAnim *pa = &casingAtlas.anims[pop];
+    int f = (int)(since * 24 / 1000.0f);
+    if (f < pa->count)
+    {
+      atlasDrawFrameScaled(&casingAtlas, pa->frames[f], bx, by, depth, 1.0f, stageZoom);
+      continue;
+    }
+    // startRoll: velocity 20 * b px/s slowed by a * b px/s2, turning from 125.1 degrees at 100 deg/s slowed by
+    // (drag / velocity) * 100 deg/s2; both stop after 20 / a seconds.
+    float t = (since - pa->count * 1000.0f / 24) / 1000.0f, stop = 20.0f / c->a;
+    if (t > stop) t = stop;
+    float dx = 20 * c->b * t - 0.5f * c->a * c->b * t * t;
+    float ang = 125.1f + 100 * t - 0.5f * 5 * c->a * t * t;
+    const AtlasFrame *fr = &casingAtlas.frames[casingAtlas.anims[bullet].frames[0]];
+    float k = TOP_W / 1280.0f * stageZoom;
+    C2D_DrawImageAtRotated(fr->image, bx + casingAtlas.originX * stageZoom + dx * k, by + casingAtlas.originY * stageZoom, depth,
+                           ang * (float)M_PI / 180, NULL, stageZoom, stageZoom);
+  }
+}
+
 static void canSpawn(void)
 {
-  logLine("can kicked at %.0f ms (atlas %d frames, pile %d)", st.songPos, canAtlas.frameCount, pileProp);
   if (!canAtlas.frameCount) return;
   for (int i = 0; i < MAX_CANS; i++)
     if (!cans[i].on)
@@ -547,7 +609,6 @@ static void canShoot(void)
       cans[i].state = CAN_SHOT;
       cans[i].ms = 0;
       canDarkMs = 0;
-      logLine("can shot at %.0f ms", st.songPos);
       return;
     }
 }
@@ -737,6 +798,12 @@ static void singAll(int side, int dir, bool miss, int kind)
   {
     if (kind == 41) canSpawn();
     if (kind == 44 && !miss) canShoot();
+    if (kind == 43 && !miss)
+    {
+      sfxPlay(gunSfx[0], 1.0f);
+      casingSpawn();
+    }
+    if (kind == 44) sfxPlay(miss ? gunSfx[5] : gunSfx[1 + rand() % 4], 1.0f);
     static const char *CAN_ANIM[5] = {"lightCan", "kickCan", "kneeCan", "cock", "shoot"};
     Character *c = &chars[kind <= 42 ? 1 : 0];
     charPlayEvent(c, miss && kind >= 43 ? "shootMISS" : CAN_ANIM[kind - 40]);
@@ -755,6 +822,19 @@ static void holdAll(int side)
   for (int i = 0; i < NCHARS; i++)
     if (chars[i].loaded && (chars[i].sings == side || (side == 0 && i == 0 && chars[i].singing)))
       chars[i].singUntil = st.songPos + stepMs() * 2;
+}
+
+// Flixel's parallax with the camera zoomed around the screen's centre: screen = (pos - scroll * camScroll - centre) *
+// zoom + centre. Positions here are already multiplied by the stage's zoom, so a layer with scroll s < 1 also moves
+// by centre * (1 - s) * (1 - zoom) (Blazin's sky: 50 x 28 px at zoom 0.75).
+static float parallaxX(float x, float scroll)
+{
+  return x - (camX - TOP_W / 2) * scroll + TOP_W / 2 * (1 - scroll) * (1 - stageZoom);
+}
+
+static float parallaxY(float y, float scroll)
+{
+  return y - (camY - TOP_H / 2) * scroll + TOP_H / 2 * (1 - scroll) * (1 - stageZoom);
 }
 
 // spookyMansionErect.hxc's lightning: the characters vanish (alpha 0), come back at 0.06 s, vanish again at 0.12 s and
@@ -811,8 +891,8 @@ static void charDraw(Character *c, float depth)
   // Stage.addCharacter: the frame (scaled by the stage's scale too) has its centre bottom on the stage position, then
   // the global offsets are added unscaled by the stage.
   float k0 = k / c->stageScale;
-  float x = c->x - (camX - TOP_W / 2) * c->scrollX - (c->atlas.originX + an->offX) * k + c->atlas.goffX * k0;
-  float y = c->y - (camY - TOP_H / 2) * c->scrollY - (c->atlas.originY + an->offY) * k + c->atlas.goffY * k0;
+  float x = parallaxX(c->x, c->scrollX) - (c->atlas.originX + an->offX) * k + c->atlas.goffX * k0;
+  float y = parallaxY(c->y, c->scrollY) - (c->atlas.originY + an->offY) * k + c->atlas.goffY * k0;
   if (c->abBody >= 0)
   {
     // The A-Bot is placed from Nene's position, not moved by her animations' offsets.
@@ -1032,6 +1112,12 @@ void playExit(void)
   chartFree(&chart);
   atlasFree(&stageAtlas);
   atlasFree(&canAtlas);
+  atlasFree(&casingAtlas);
+  for (int i = 0; i < 6; i++)
+  {
+    sfxFree(gunSfx[i]);
+    gunSfx[i] = NULL;
+  }
   pileProp = -1;
   tankmenFree();
   atlasFree(&hud);
@@ -1283,6 +1369,7 @@ static void sserafimBeat(int beat)
 
 static void resetSong(void)
 {
+  casingCount = 0;
   tmNext = 0; // the tankmen and cans start over with the song
   memset(tankmen, 0, sizeof(tankmen));
   memset(cans, 0, sizeof(cans));
@@ -1441,6 +1528,17 @@ bool playEnter(int index, const char *d)
   memset(cans, 0, sizeof(cans));
   canDarkMs = -1;
   tankmenLoad();
+  casingCount = 0;
+  if (strcmp(song->id, "2hot") == 0)
+  {
+    static const char *gun[6] = {"Gun_Prep", "shot1", "shot2", "shot3", "shot4", "Pico_Bonk"};
+    for (int i = 0; i < 6; i++)
+    {
+      snprintf(path, sizeof(path), DATA "/sfx/%s.pcm", gun[i]);
+      gunSfx[i] = sfxLoad(path);
+    }
+    atlasLoad(&casingAtlas, DATA "/gfx", "casing");
+  }
   if (strcmp(song->id, "2hot") == 0 && atlasLoad(&canAtlas, DATA "/gfx", "spraycan"))
   {
     static const char *names[5] = {"start", "hit", "shot", "boom", "boomEZ"};
@@ -2387,6 +2485,11 @@ Scene playUpdate(float dt, u32 down, u32 held)
     if (trainStarted) trainStepMs += dt; // steps only once it moves (else the wait would add up to 100 steps at once)
     for (; trainStarted && trainStepMs >= 1000.0f / 24; trainStepMs -= 1000.0f / 24)
     {
+      // phillyTrain.hxc's updateTrainPos plays 'hairBlow' on every step (1/24 s), so her dance never gets a turn
+      // and the animation starts over whenever it ends, until the train has passed.
+      Character *g = &chars[2];
+      int hb = g->loaded ? atlasFind(&g->atlas, "hairBlow") : -1;
+      if (hb >= 0 && (g->anim != hb || !g->singing)) charPlayEvent(g, "hairBlow");
       trainX -= 400;
       if (trainX < -2000 && !trainFinishing)
       {
@@ -2712,7 +2815,7 @@ void playDraw(void)
     if (pr->alpha <= 0.004f) continue;
     atlasShade = 0.0f;
     // Flixel's parallax: the camera's scroll (its top-left corner) times the prop's scroll factor.
-    float px = pr->x - (camX - TOP_W / 2) * pr->scrollX, py = pr->y - (camY - TOP_H / 2) * pr->scrollY;
+    float px = parallaxX(pr->x, pr->scrollX), py = parallaxY(pr->y, pr->scrollY);
     if (pr->fastCar)
     {
       if (!carDriving) continue;
@@ -2786,6 +2889,8 @@ void playDraw(void)
   depth += 0.005f;
   canDraw(true, depth); // the explosions, over the stage
   depth += 0.005f;
+  casingDraw(depth); // zIndex 1000: over the characters
+  depth += 0.005f;
   for (int i = 0; i < backdropCount; i++)
   {
     Backdrop *d = &backdrops[i];
@@ -2802,8 +2907,8 @@ void playDraw(void)
       moved = d->vel * before + d->vel * during * (1 - k / 2);
     }
     float w = d->width * d->scale;
-    float px = d->x + moved - (camX - TOP_W / 2) * d->scroll;
-    float py = d->y + d->dy * k - (camY - TOP_H / 2) * d->scroll;
+    float px = parallaxX(d->x + moved, d->scroll);
+    float py = parallaxY(d->y + d->dy * k, d->scroll);
     px = fmodf(px, w);
     if (px > 0) px -= w;
     const AtlasFrame *fr = &stageAtlas.frames[d->frame];

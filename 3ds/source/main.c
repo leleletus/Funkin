@@ -251,6 +251,7 @@ static Scene enterScene(Scene from, Scene to)
 // "SUITE" line per song in log.txt (average and lowest FPS, worst CPU frame, textures, free memory).
 #define SUITE_SECONDS 25
 static int suiteIndex, suiteSongs, suiteBelow55, suiteLimit;
+static bool suiteSkip; // R: on to the next song without waiting for the 25 s
 static double suiteSongStart;
 static float suiteWorstFps = 1000, suiteFpsTotal;
 static char suiteWorstSong[32];
@@ -301,8 +302,10 @@ static void suiteStep(Scene *scene)
 {
   const PlayStats *s = playStats();
   if (*scene == SCENE_PLAY && s->started && suiteSongStart == 0) suiteSongStart = nowMs();
-  bool over = *scene != SCENE_PLAY || (suiteSongStart > 0 && nowMs() - suiteSongStart > SUITE_SECONDS * 1000.0);
+  bool over = *scene != SCENE_PLAY || (suiteSongStart > 0 && nowMs() - suiteSongStart > SUITE_SECONDS * 1000.0) || suiteSkip;
   if (!over) return;
+  if (suiteSkip) logLine("SUITE skipped %s (R)", songs[suiteIndex].id);
+  suiteSkip = false;
   float avg = fpsSamples ? sumFps / fpsSamples : 0;
   logLine("SUITE %s %s avgFps=%.1f minFps=%.1f worstCpu=%.2fms tex=%luKB linearFree=%luKB dead=%d", songs[suiteIndex].id, playDiff, avg,
           minFps < 1000 ? minFps : 0, worstCpu, (unsigned long)s->textureKB, (unsigned long)linearFreeKB(), s->dead);
@@ -576,6 +579,7 @@ int main(void)
       suiteFinish(&scene, true); // START stops the performance test
       down = 0;
     }
+    if (autotest == AT_SUITE && (down & KEY_R)) suiteSkip = true; // R: next song
     if (autotest) down = autotestInput(scene, down);
     double now = nowMs();
     float dt = (float)(now - last);
