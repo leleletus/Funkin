@@ -72,9 +72,47 @@ class NXTextureMemory
    */
   static final FLUSH_FRAMES:Int = 2;
 
+  /** Decoded sounds at least this big leave OpenFL's cache when a menu opens (INC-55). */
+  static inline final SOUND_EVICT_BYTES:Float = 4.0 * 1048576.0;
+
+  /**
+   * OpenFL's Assets.cache keeps every sound it decoded (whole PCM tracks) for the session: the results music (22 MB),
+   * the menu music (19 MB), the offset calibration loops (2 x 14 MB) and each week's long sounds stayed in memory
+   * (75 MB after Tutorial, 125 MB after every week; FULL_GAME). When a menu opens, the big ones that are not playing
+   * are dropped; the next use decodes them again. Never before a song: LoadingState puts the song's sounds there.
+   * @return Bytes dropped.
+   */
+  public static function evictIdleSounds():Float
+  {
+    var dropped:Float = 0.0;
+    @:privateAccess
+    {
+      var cache = Std.downcast(openfl.utils.Assets.cache, openfl.utils.AssetCache);
+      if (cache == null || cache.sound == null) return 0.0;
+      var playing:Array<openfl.media.Sound> = [];
+      if (FlxG.sound.music != null && FlxG.sound.music._sound != null) playing.push(FlxG.sound.music._sound);
+      for (s in FlxG.sound.list.members)
+        if (s != null && s._sound != null && s.playing) playing.push(s._sound);
+      for (id in [for (k in cache.sound.keys()) k])
+      {
+        var sound = cache.sound.get(id);
+        var buffer = sound?.__buffer;
+        var bytes:Float = (buffer != null && buffer.data != null) ? buffer.data.byteLength : 0.0;
+        if (bytes < SOUND_EVICT_BYTES || playing.contains(sound)) continue;
+        cache.removeSound(id);
+        dropped += bytes;
+      }
+    }
+    #if NX_DEV_TOOLS
+    if (dropped > 0) NXDeepTrace.writeEntry('MEMORY', '[NXTextureMemory] Dropped ${Math.round(dropped / 104857.6) / 10} MB of idle decoded sounds from Assets.cache');
+    #end
+    return dropped;
+  }
+
   static function onPreStateCreate(state:flixel.FlxState):Void
   {
     if (!enabled) return;
+    if (!Std.isOfType(state, PlayState) && !Std.isOfType(state, funkin.ui.transition.LoadingState)) evictIdleSounds();
     // The previous state is destroyed and the new one is still empty: nothing alive uses gameplay atlases.
     var merged:Int = releaseMergedAtlases();
     var orphans:Int = releaseOrphanGeneratedGraphics();

@@ -6,6 +6,7 @@ names the port, not The Funkin' Crew.
 
   haxelib run lime build switch -release -DNX_SD_ASSETS            # public build (add -DNX_DEV_TOOLS for tests)
   python3 tools/nx-tools/package_sd_build.py                        # -> export/release/switch/bin/Funkin-sd.nro
+  python3 tools/nx-tools/package_sd_build.py --debug                # from a -debug build -> export/debug/switch/bin/Funkin-sd.nro
 
 Steps: writes romfs/nx/assets-manifest.tsv with gen_asset_manifest.py (official files of this version, at the commit
 of the official tag), copies the allowed files into a staging RomFS, creates the NACP with nacptool and runs elf2nro.
@@ -41,12 +42,16 @@ def game_version():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--out', default=os.path.join(BIN, 'Funkin-sd.nro'))
+    ap.add_argument('--out', default=None, help='output .nro (default: Funkin-sd.nro next to the build)')
     ap.add_argument('--version', help='version shown in the homebrew menu (default: the game version)')
+    ap.add_argument('--debug', action='store_true', help='package a -debug build (export/debug/switch), for Citron diagnostics')
     args = ap.parse_args()
+    bin_dir = os.path.join(ROOT, 'export', 'debug', 'switch', 'bin') if args.debug else BIN
+    if args.out is None:
+        args.out = os.path.join(bin_dir, 'Funkin-sd.nro')
 
-    elf = os.path.join(BIN, 'Funkin.elf')
-    built_romfs = os.path.join(BIN, 'SWITCH_ASSETS', 'romfs')
+    elf = os.path.join(bin_dir, 'Funkin.elf')
+    built_romfs = os.path.join(bin_dir, 'SWITCH_ASSETS', 'romfs')
     if not os.path.exists(elf) or not os.path.isdir(os.path.join(built_romfs, 'manifest')):
         sys.exit('[package_sd_build] build for Switch with -DNX_SD_ASSETS first')
 

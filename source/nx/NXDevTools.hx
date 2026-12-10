@@ -38,6 +38,8 @@ class NXDevTools
   // The asset-less build has no converted sheets: the official video files are its only cutscenes.
   static var cfgVideoBackend:String = #if NX_SD_ASSETS 'ffmpeg' #else 'sheets' #end;
   static var cfgVideoSimd:Bool = true;
+  // hxcpp keeps free GC memory equal to this share of the memory in use (its default, 100, doubles the GC heap); 0 = default.
+  static var cfgGcFreePercent:Int = 0;
   static var botplayOverride:Null<Bool> = null;
 
   /**
@@ -88,6 +90,9 @@ class NXDevTools
               cfgVideoBackend = (raw == 'ffmpeg') ? 'ffmpeg' : 'sheets';
             case 'video_simd':
               cfgVideoSimd = value;
+            case 'gc_free_space_percent':
+              var percent:Null<Int> = Std.parseInt(raw);
+              cfgGcFreePercent = (percent != null && percent > 0) ? percent : 0;
             default:
           }
         }
@@ -101,7 +106,10 @@ class NXDevTools
     #if switch
     NXAudioDriver.setHighThreadPriority(cfgAudioThreadHigh);
     #end
-    NXDeepTrace.writeEntry('DEVTOOLS', 'Test build: botplay_toggle=$cfgBotplayToggle botplay_start=$cfgBotplayStart heap_cap_mb=$cfgHeapCapMb single_copy_decode=${NXImageDecode.enabled} ordered_release=${NXTextureMemory.orderedRelease} banded_upload=${NXTextureUpload.enabled} combo_lr=${cfgComboLR == "" ? "off" : cfgComboLR} combo_zlzr=${cfgComboZLZR == "" ? "off" : cfgComboZLZR} audio_thread_priority=${cfgAudioThreadHigh ? "high" : "default"} video_backend=$cfgVideoBackend video_simd=$cfgVideoSimd from $source');
+    #if cpp
+    if (cfgGcFreePercent > 0) untyped __global__.__hxcpp_set_target_free_space_percentage(cfgGcFreePercent);
+    #end
+    NXDeepTrace.writeEntry('DEVTOOLS', 'Test build: botplay_toggle=$cfgBotplayToggle botplay_start=$cfgBotplayStart heap_cap_mb=$cfgHeapCapMb single_copy_decode=${NXImageDecode.enabled} ordered_release=${NXTextureMemory.orderedRelease} banded_upload=${NXTextureUpload.enabled} combo_lr=${cfgComboLR == "" ? "off" : cfgComboLR} combo_zlzr=${cfgComboZLZR == "" ? "off" : cfgComboZLZR} audio_thread_priority=${cfgAudioThreadHigh ? "high" : "default"} video_backend=$cfgVideoBackend video_simd=$cfgVideoSimd gc_free_space_percent=${cfgGcFreePercent == 0 ? "default" : Std.string(cfgGcFreePercent)} from $source');
     #if switch
     NXDeepTrace.writeEntry('MEMORY', '[HEAP] boot: ${NXPerformance.describeHeapBounds()} | ${NXPerformance.describeHeap()}');
     // Citron's heap is ~98 MB larger than the console's: heap_cap_mb lets long-session tests run with the console's ceiling.

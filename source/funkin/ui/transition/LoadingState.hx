@@ -87,6 +87,9 @@ class LoadingState extends MusicBeatSubState
         preloadLevelAssets();
         if (playParams.targetSong != null)
         {
+          #if switch
+          nx.NXSongMemory.beforeCacheCharts(playParams.targetSong);
+          #end
           playParams.targetSong.cacheCharts(true);
           var songDifficulty = playParams.targetSong.getDifficulty(playParams.targetDifficulty, playParams.targetVariation);
           if (songDifficulty != null)
@@ -117,6 +120,9 @@ class LoadingState extends MusicBeatSubState
           throw 'Invalid parameter: Target song should not be null';
         }
 
+        #if switch
+        nx.NXSongMemory.beforeCacheCharts(playParams.targetSong);
+        #end
         playParams.targetSong.cacheCharts(true);
 
         // Preload the song for the play state.
@@ -346,6 +352,9 @@ class LoadingState extends MusicBeatSubState
     // Don't do this if we already provided the music and charts.
     if (!(params.overrideMusic ?? false))
     {
+      #if switch
+      nx.NXSongMemory.beforeCacheCharts(params.targetSong);
+      #end
       params.targetSong.cacheCharts(true);
     }
 

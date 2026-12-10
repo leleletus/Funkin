@@ -170,9 +170,16 @@ class NXAutoTest
       {
         startScreenshots();
       }
+      else if (scenario.indexOf("REPEAT_SONG=") != -1)
+      {
+        NXRegressionSuite.startRepeatSong(scenario.substr(scenario.indexOf("REPEAT_SONG=") + "REPEAT_SONG=".length).split(" ")[0]);
+      }
       else if (scenario.indexOf("FULL_GAME") != -1)
       {
-        NXRegressionSuite.startFullGame(scenario.indexOf("FULL_GAME_QUICK") != -1);
+        var weeks:Null<Array<String>> = null;
+        var at:Int = scenario.indexOf("WEEKS=");
+        if (at != -1) weeks = scenario.substr(at + "WEEKS=".length).split(" ")[0].toLowerCase().split("+");
+        NXRegressionSuite.startFullGame(scenario.indexOf("FULL_GAME_QUICK") != -1, weeks);
       }
       else if (scenario.indexOf("PLAYTHROUGH") != -1)
       {
@@ -319,7 +326,7 @@ class NXAutoTest
     testTimer += FlxG.elapsed;
 
     // Timeout de seguridad global por si algo se bloquea por completo
-    var globalTimeout:Float = (currentScenario.indexOf("FULL_GAME") != -1) ? 12.0 * 3600.0 : (currentScenario == "REFCAPTURE") ? 3600.0 : (currentScenario.indexOf("SCREENSHOTS") != -1) ? 900.0 : (currentScenario.indexOf("MEMORY_BUDGET") != -1) ? 7200.0 : (currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("INC49_REPRO") != -1) ? 4500.0 : (currentScenario.indexOf("CUTSCENE_SKIP") != -1) ? 600.0 : (currentScenario.indexOf("SOAK") != -1) ? 2700.0 : (currentScenario.indexOf("WEEKEND1_FULL") != -1) ? 1500.0 : ((currentScenario.indexOf("PLAYLIST") != -1
+    var globalTimeout:Float = (currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1) ? 12.0 * 3600.0 : (currentScenario == "REFCAPTURE") ? 3600.0 : (currentScenario.indexOf("SCREENSHOTS") != -1) ? 900.0 : (currentScenario.indexOf("MEMORY_BUDGET") != -1) ? 7200.0 : (currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("INC49_REPRO") != -1) ? 4500.0 : (currentScenario.indexOf("CUTSCENE_SKIP") != -1) ? 600.0 : (currentScenario.indexOf("SOAK") != -1) ? 2700.0 : (currentScenario.indexOf("WEEKEND1_FULL") != -1) ? 1500.0 : ((currentScenario.indexOf("PLAYLIST") != -1
       || currentScenario.indexOf("REGRESSION") != -1) ? 900.0 : 180.0);
     if (testTimer > globalTimeout)
     {
@@ -328,7 +335,7 @@ class NXAutoTest
     }
 
     if (currentScenario.indexOf("REGRESSION") != -1 || currentScenario.indexOf("SOAK") != -1 || currentScenario.indexOf("AUDIO_STARVE") != -1
-      || currentScenario.indexOf("AUDIO_DRIVER_STALL") != -1 || currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("CUTSCENE_SKIP") != -1
+      || currentScenario.indexOf("AUDIO_DRIVER_STALL") != -1 || currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("CUTSCENE_SKIP") != -1
       || currentScenario.indexOf("INC49_REPRO") != -1 || currentScenario.indexOf("MEMORY_BUDGET") != -1)
     {
       NXRegressionSuite.update();

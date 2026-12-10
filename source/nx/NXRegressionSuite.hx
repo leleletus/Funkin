@@ -484,8 +484,9 @@ class NXRegressionSuite
    * A failed chart is logged and the run goes on, so one log shows every problem. Each chart logs a [FULLGAME] line
    * (play time, average FPS, frames over 33 ms, worst frame, heap in use after loading); a summary closes the run.
    * FULL_GAME_QUICK: the same list with 3 s of each song (every chart loads; about an hour in Citron).
+   * "WEEKS=<id>+<id>" in the scenario: only those weeks, each one twice, no Freeplay (to chase a problem).
    */
-  public static function startFullGame(quick:Bool = false):Void
+  public static function startFullGame(quick:Bool = false, ?onlyWeeks:Array<String>):Void
   {
     NXDevTools.setBotplay(true);
     captureSongFrames = true;
@@ -496,6 +497,18 @@ class NXRegressionSuite
     chartReports = [];
     steps = [];
     var levels:Array<String> = LevelRegistry.instance.listSortedLevelIds();
+    if (onlyWeeks != null && onlyWeeks.length > 0)
+    {
+      levels = levels.filter(id -> onlyWeeks.contains(id));
+      for (round in 0...2)
+        for (levelId in levels) addFullGameWeek(levelId, round == 0 ? 'Story Mode' : 'Again');
+      results = [];
+      index = -1;
+      running = true;
+      trace('[AUTOTEST] FULL_GAME: weeks ${levels.join(", ")} twice');
+      nextStep();
+      return;
+    }
     for (levelId in levels) addFullGameWeek(levelId, 'Story Mode');
     steps.push(
       {
@@ -608,6 +621,109 @@ class NXRegressionSuite
     if (weekSongs.length > 0 && PlayState.instance == null && !Std.isOfType(FlxG.state, LoadingState)) return now() - mark > 1.0 ? true : null;
     if (PlayState.instance == null) mark = now();
     return driveStorySong(1);
+  }
+
+  /**
+   * REPEAT_SONG=<song>:<variation>:<difficulty>:<times>: the same song loaded again and again, quickly, to see whether
+   * memory keeps growing (INC-55). Each round loads it fresh and then, in turn: jumps to its end (Results, back to
+   * Freeplay), restarts it from the start (a full reload, like holding L), or leaves to Freeplay in the middle. A memory
+   * checkpoint after every round logs [PLAYTHROUGH], [HEAP], [CACHE] and [LIVE] lines; [NXMemoryGuard] gives the heap
+   * in use after each load.
+   */
+  public static function startRepeatSong(spec:String):Void
+  {
+    var parts:Array<String> = spec.toLowerCase().split(':');
+    var songId:String = parts[0];
+    var variation:String = parts.length > 1 && parts[1] != '' ? parts[1] : Constants.DEFAULT_VARIATION;
+    var difficulty:String = parts.length > 2 && parts[2] != '' ? parts[2] : 'hard';
+    var times:Int = parts.length > 3 ? (Std.parseInt(parts[3]) ?? 6) : 6;
+    NXDevTools.setBotplay(true);
+    captureSongFrames = false;
+    fullLength = true;
+    skipConversations = true;
+    continueOnFail = true;
+    playedCharts = [];
+    chartReports = [];
+    steps = [];
+    for (round in 0...times)
+    {
+      var mode:Int = round % 3;
+      var label:String = ['to the end', 'restarted', 'left in the middle'][mode];
+      steps.push(
+        {
+          name: 'Round ${round + 1}: $songId ($variation, $difficulty) $label',
+          covers: "Repeat",
+          timeout: 600,
+          enter: () -> {
+            repeatRestarted = false;
+            launchFreeplayChart(songId, variation, difficulty);
+          },
+          poll: () -> repeatRound(songId, mode)
+        });
+      steps.push(
+        {
+          name: 'Memory after round ${round + 1}',
+          covers: "Memory",
+          timeout: 20,
+          enter: () -> {},
+          poll: () -> logCheckpoint('round ${round + 1}')
+        });
+    }
+    results = [];
+    index = -1;
+    running = true;
+    trace('[AUTOTEST] REPEAT_SONG: $songId ($variation, $difficulty) x$times');
+    nextStep();
+  }
+
+  static var repeatRestarted:Bool = false;
+
+  /** One REPEAT_SONG round once the song plays: 0 = jump to the end, 1 = reload it and then end, 2 = leave mid-song. */
+  static function repeatRound(songId:String, mode:Int):Null<Bool>
+  {
+    if (findResults() != null)
+    {
+      if (now() - mark > 1.5)
+      {
+        tapAccept();
+        mark = now();
+      }
+      return null;
+    }
+    var ps = PlayState.instance;
+    if (ps == null || !songPlaying())
+    {
+      // Done once the game is back in a menu after this round's song.
+      if (phase >= 2 && ps == null && !Std.isOfType(FlxG.state, LoadingState)) return now() - mark > 1.5 ? true : null;
+      if (ps != null && ps.currentConversation != null) ps.currentConversation.skipConversation();
+      if (NXVideoPlayer.isCutscenePlaying() && now() - mark > 2.0) NXVideoPlayer.finishCutscene();
+      return null;
+    }
+    if (phase == 0)
+    {
+      phase = 1;
+      mark = now();
+      if (continueOnFail) startChartReport(ps);
+    }
+    if (phase == 1 && now() - mark > 6.0)
+    {
+      phase = 2;
+      mark = now();
+      switch (mode)
+      {
+        case 1 if (!repeatRestarted):
+          // Restart: a full reload of the same song (the L shortcut); the reloaded song is then ended like mode 0.
+          repeatRestarted = true;
+          phase = 0;
+          @:privateAccess LoadingState.loadPlayState(PlayState.lastParams);
+          return null;
+        case 2:
+          FlxG.switchState(() -> funkin.ui.freeplay.FreeplayState.build(null));
+        default:
+          ps.endSong(true);
+      }
+    }
+    return null;
   }
 
   /** FULL_GAME: a failed step is logged and the run goes on. */
@@ -1405,7 +1521,61 @@ class NXRegressionSuite
     NXDeepTrace.logMemorySnapshot('PLAYTHROUGH $label', false);
     NXDeepTrace.writeEntry('MEMORY', '[HEAP] $label: ${NXPerformance.describeHeap()} | decode ${NXImageDecode.describe()} | release ${NXTextureMemory.describe()} | upload ${NXTextureUpload.describe()}');
     NXDeepTrace.writeEntry('MEMORY', '[CACHE] $label: ${NXTextureMemory.describeCache()}');
+    if (continueOnFail) NXDeepTrace.writeEntry('MEMORY', '[LIVE] $label: ${describeLiveObjects()}');
     return true;
+  }
+
+  /**
+   * FULL_GAME: memory held by the caches that outlive a song (INC-55): OpenFL's sound and bitmap caches (decoded audio
+   * and pixels kept by asset id), FlxG.bitmap by key kind, so the log shows which one grows between weeks.
+   */
+  static function describeLiveObjects():String
+  {
+    var mb = (b:Float) -> Math.round(b / 104857.6) / 10;
+    var soundBytes:Float = 0.0;
+    var sounds:Int = 0;
+    var biggest:Array<String> = [];
+    @:privateAccess
+    {
+      var cache = cast(openfl.utils.Assets.cache, openfl.utils.AssetCache);
+      if (cache != null && cache.sound != null)
+      {
+        var sized:Array<{id:String, bytes:Float}> = [];
+        for (id => sound in cache.sound)
+        {
+          sounds++;
+          var buffer = sound?.__buffer;
+          var bytes:Float = (buffer != null && buffer.data != null) ? buffer.data.byteLength : 0.0;
+          soundBytes += bytes;
+          sized.push({id: id, bytes: bytes});
+        }
+        sized.sort((a, b) -> a.bytes > b.bytes ? -1 : (a.bytes < b.bytes ? 1 : 0));
+        for (i in 0...Std.int(Math.min(4, sized.length)))
+          biggest.push('${sized[i].id} ${mb(sized[i].bytes)} MB');
+      }
+    }
+    var text:Int = 0;
+    var generated:Int = 0;
+    var assets:Int = 0;
+    @:privateAccess for (key in FlxG.bitmap._cache.keys())
+    {
+      if (StringTools.startsWith(key, 'text')) text++;
+      else if (key.indexOf('assets/') != -1) assets++;
+      else generated++;
+    }
+    var line:String = 'Assets.cache sounds $sounds (${mb(soundBytes)} MB decoded; largest: ${biggest.join(", ")}), FlxG.bitmap keys: $assets assets, $text text, $generated generated';
+    #if (cpp && debug)
+    // Debug builds only (hxcpp counts instances with HXCPP_DEBUG): live objects of the classes that hold most memory.
+    var classes:Array<Class<Dynamic>> = [
+      flixel.FlxSprite, flixel.text.FlxText, flixel.graphics.FlxGraphic, openfl.display.BitmapData, openfl.media.Sound,
+      lime.media.AudioBuffer, funkin.audio.FunkinSound, funkin.play.song.SongDifficulty, funkin.play.character.BaseCharacter,
+      funkin.play.stage.Stage, flixel.tweens.FlxTween, flixel.util.FlxTimer, openfl.display.Shader,
+      flixel.graphics.frames.FlxFrame, animate.FlxAnimate, funkin.data.song.SongData.SongNoteDataRaw,
+      funkin.data.song.SongData.SongEventDataRaw, flixel.FlxCamera, haxe.io.Bytes
+    ];
+    line += ' | live objects: ' + [for (c in classes) Type.getClassName(c).split('.').pop() + ' ' + cpp.vm.Gc.trace(c, false)].join(', ');
+    #end
+    return line;
   }
 
   static function findSkipText():Null<flixel.text.FlxText>
@@ -2561,7 +2731,10 @@ class NXRegressionSuite
         {
           songVisualRequested = true;
           var stage = ps.currentStage;
-          if (stage == null || !stage.visible || !stage.alive || !ps.camGame.visible || ps.camGame.alpha < 0.99)
+          // FULL_GAME plays mods too, whose scripts hide the game camera on purpose (behind a video, for a fade): there the
+          // frame capture below decides whether the screen is really black.
+          var cameraHidden:Bool = !ps.camGame.visible || ps.camGame.alpha < 0.99;
+          if (stage == null || !stage.visible || !stage.alive || (cameraHidden && !continueOnFail))
           {
             failReason = 'black stage in ${ps.currentSong.id}: stage=${stage != null} visible=${stage?.visible} alive=${stage?.alive} camGame=${ps.camGame.visible}/${ps.camGame.alpha}';
             return false;
