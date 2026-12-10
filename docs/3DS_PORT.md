@@ -67,6 +67,21 @@ De la experiencia de Switch sí sirven:
 
 Este es el único que lee los datos oficiales de V-Slice tal cual, así que se regenera entero con cada versión del juego.
 
+## Instalar en la 3DS (resumen)
+
+Los datos del juego **no son los archivos originales copiados tal cual**: la 3DS no puede leer los PNG de 1280x720, los atlas de Adobe Animate, los charts JSON ni el audio del juego de PC. `3ds/tools/convert_assets.py` (lo llama `build_all.sh`) los genera desde el submódulo `assets` oficial: texturas `.t3x` a 1/3 de tamaño para la pantalla de 400x240 agrupadas en atlas `.atl`, personajes de Animate horneados en fotogramas, charts `.chart` binarios, música en Vorbis de 32 kHz (instrumental + voz rival en `music.ogg`, voz del jugador en `voices.ogg`), efectos `.pcm`/`.ogg` y cinemáticas `.mpg`. Son unos 1000 archivos y ~330 MB, no se suben a GitHub (son de The Funkin' Crew) y cada uno los genera en su PC.
+
+Hay dos formas de llevarlo a la consola; las dos usan los mismos datos:
+
+| | Qué es | Cómo se instala | Para qué |
+|---|---|---|---|
+| **CIA completa** | `3ds/funkin3ds-full.cia` (~330 MB): el programa con los datos dentro | `3ds/tools/build_cia.sh --full`; en la consola, con FBI: *Remote Install > Scan QR Code* (`--qr`), o copiarla por FTP a `sdmc:/cias/` y en FBI *SD > cias > funkin3ds-full.cia > Install and delete CIA* | Jugar: sale en el menú HOME y no necesita nada más en la SD |
+| **`.3dsx` + carpeta de datos** | `3ds/funkin3ds.3dsx` (~500 KB) que lee `sdmc:/3ds/funkin3ds/` | `3ds/tools/deploy_3ds.sh ftp <IP>` con *ftpd* abierto en la consola (o `build_all.sh --sd <SD>`); se abre desde el Homebrew Launcher con *title takeover* (mantener R al abrir un juego) | Pruebas: al cambiar algo solo viaja lo que cambió |
+
+- `deploy_3ds.sh ftp` recuerda lo enviado (`3ds/build-data/.ftp-sent`): si se corta, al repetirlo sigue con lo que falta. Por el WiFi de la 3DS la primera copia tarda bastante (unos 1000 archivos).
+- Las dos versiones guardan puntuaciones, opciones, favoritas y `log.txt` en `sdmc:/3ds/funkin3ds/` (la CIA solo eso; el `.3dsx` además lee ahí los datos).
+- Sonido: hace falta `sdmc:/3ds/dspfirm.cdc` (se vuelca una vez con la app DSP1).
+
 ## Cómo se construye (un comando)
 
 ```bash
