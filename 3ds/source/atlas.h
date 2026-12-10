@@ -47,3 +47,5 @@ void atlasDrawFrameScaled(const Atlas *a, int frame, float x, float y, float dep
 // Position and size of an animation's first frame (relative to its origin).
 bool atlasAnimBounds(const Atlas *a, int anim, float *left, float *top, float *w, float *h);
 void atlasDrawFrameXY(const Atlas *a, int frame, float x, float y, float depth, float sx, float sy);
+// Like atlasDrawFrameXY with opacity; a negative sx mirrors the frame inside the same box (x stays its left edge).
+void atlasDrawFrameEx(const Atlas *a, int frame, float x, float y, float depth, float sx, float sy, float alpha);

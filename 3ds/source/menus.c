@@ -576,14 +576,15 @@ static int rowVariant(int r, const char *diff)
   return -1;
 }
 
-// FreeplayLetter.regexLetters: "#" a name that does not start with a letter, "A-B" one starting with A or B...
-static bool filterMatch(const char *name, int filter)
+// FreeplayLetter.regexLetters: "#" a name that does not start with a letter, "A-B" one starting with A or B...;
+// "fav" the songs marked with the heart.
+static bool filterMatch(const char *name, const char *id, int filter)
 {
   if (filter == FILTER_ALL) return true;
   const char *f = FILTERS[filter];
   char c = (char)toupper((unsigned char)name[0]);
   if (strcmp(f, "#") == 0) return !isalpha((unsigned char)c);
-  if (strcmp(f, "fav") == 0) return false; // no favourites on this version
+  if (strcmp(f, "fav") == 0) return favGet(id);
   char lo = f[0], hi = f[1] == '-' ? f[2] : f[0];
   return c >= lo && c <= hi;
 }
@@ -605,7 +606,7 @@ static void buildVisible(void)
   visibleCount = 0;
   visible[visibleCount++] = -1;
   for (int r = 0; r < rowCount; r++)
-    if (rowVariant(r, FREE_DIFFS[freeDiffIdx]) >= 0 && filterMatch(songs[rows[r].variant[0]].name, freeFilter))
+    if (rowVariant(r, FREE_DIFFS[freeDiffIdx]) >= 0 && filterMatch(songs[rows[r].variant[0]].name, rows[r].base, freeFilter))
       visible[visibleCount++] = r;
   freeSel = visibleCount > 1 ? 1 : 0; // the first song, else Random
   for (int i = 1; i < visibleCount; i++)
@@ -643,7 +644,10 @@ static void previewUpdate(float dt)
       audioSetVolume(0, 0.0f);
       audioPlay();
       previewMs = 0;
+      logLine("freeplay preview: %s", songs[v].id);
     }
+    else
+      logLine("freeplay preview: cannot open %s", path);
   }
   if (previewMs >= 0)
   {
@@ -758,6 +762,13 @@ static Scene freeplayUpdate(float dt, u32 down)
       menusStopMusic();
       return SCENE_CHARSELECT;
     }
+    if ((down & KEY_Y) && visibleCount > 1 && visible[freeSel] >= 0) // FreeplayState: the favourite key
+    {
+      const char *id = rows[visible[freeSel]].base;
+      favToggle(id);
+      sfxPlay(favGet(id) ? sfxFav : sfxUnfav, 1.0f);
+      if (strcmp(FILTERS[freeFilter], "fav") == 0) buildVisible();
+    }
   }
   if (confirmMs < 0 && (down & KEY_B))
   {
@@ -801,6 +812,7 @@ static void drawCapsule(int row, float x, float y, bool selected, float depth)
   fontDraw(FONT_CAPSULE, s->name, (x + capW * 0.26f) * FP_K, (y + 45) * FP_K + 7.5f, depth + 0.002f, 1.0f, WHITE, selected ? 1.0f : 0.6f, 0);
   fpPut("bpmtext", x, y, depth + 0.001f, 1.0f, 1.0f);
   fpPut("difftext", x, y, depth + 0.001f, 1.0f, 1.0f);
+  if (favGet(rows[row].base)) fpPut("favHeart", x, y, depth + 0.002f, 1.0f, 1.0f);
   char digits[8], name[4];
   snprintf(digits, sizeof(digits), "%03d", (int)(s->bpm + 0.5f) % 1000);
   for (int i = 0; i < 3; i++)
@@ -826,10 +838,12 @@ static void freeplayDraw(void)
   bool pico = settings.character == 1;
   // Right: the background art; left: the backing card with its scrolling texts and the DJ (FreeplayState).
   int bg = atlasFind(&art, "bgArt");
-  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 110, 26, 0.1f, 1.0f);
+  // backingImage at x = pinkBack.width (524) * 0.74, full height; the layout is centred in the 240 px screen (+7.5).
+  if (bg >= 0) atlasDrawFrame(&art, art.anims[bg].frames[0], 524 * 0.74f * FP_K, 7.5f, 0.1f, 1.0f);
   int card = atlasFind(&art, "card");
   if (card >= 0) atlasDrawFrame(&art, art.anims[card].frames[0], 0, 0, 0.15f, 1.0f);
-  C2D_DrawRectSolid(0, 138, 0.16f, 150, 23, pico ? rgba(0x9A, 0xD2, 0x3C, 255) : rgba(0xFE, 0xDA, 0x00, 255));
+  // Boyfriend: BackingCard's orange strip (orangeBackShit, y 440, 75 high, 0xFEDA00); Pico has no strip.
+  if (!pico) C2D_DrawRectSolid(0, 440 * FP_K, 0.16f, 150, 75 * FP_K, rgba(0xFE, 0xDA, 0x00, 255));
   // backcard-bf.hxc's BGScrollingTexts (5by7): y, size, colour and speed (px per frame at 60 fps, + to the left);
   // they scroll inside the card only: GPU scissor (the top screen's buffer is 240x400, rotated, so screen x runs
   // along the buffer's height from its end).
@@ -838,7 +852,25 @@ static void freeplayDraw(void)
     {0, 335, 60, 0xFF9963, -3.8f}, {1, 397, 43, 0xFFF383, 6.8f}, {0, 445, 60, 0xFEA400, -3.8f}};
   C2D_Flush();
   C3D_SetScissor(GPU_SCISSOR_NORMAL, 0, TOP_W - 150, TOP_H, TOP_W);
-  for (int i = 0; i < 6; i++)
+  if (pico)
+  {
+    // backcard-pico.hxc's FlxBackdrops: y, speed in px/s (+ to the right), alpha, flipped.
+    static const struct { const char *anim; float y, speed, alpha; bool flip; } BANDS[4] = {
+      {"picoLower", 200, 110, 0.39f, true}, {"picoLower", 406, -110, 1.0f, false}, {"picoTop", 80, -220, 1.0f, false},
+      {"picoMiddle", 346, 220, 1.0f, false}};
+    for (int i = 0; i < 4; i++)
+    {
+      int a = atlasFind(&art, BANDS[i].anim);
+      if (a < 0) continue;
+      int f = art.anims[a].frames[0];
+      float w = art.frames[f].sub.width;
+      float off = fmodf(freeMs / 1000.0f * BANDS[i].speed * FP_K, w);
+      if (off < 0) off += w;
+      for (float x = off - w; x < 150; x += w)
+        atlasDrawFrameEx(&art, f, x, BANDS[i].y * FP_K, 0.17f, BANDS[i].flip ? -1.0f : 1.0f, 1.0f, BANDS[i].alpha);
+    }
+  }
+  for (int i = 0; i < 6 && !pico; i++)
   {
     const char *t = djText[SCROLL[i].text];
     if (!t[0]) continue;
@@ -949,7 +981,9 @@ static void freeplayDraw(void)
   }
   else
     fontDraw(FONT_VCR, visibleCount > 1 ? "Random song" : "No songs here", BOT_W / 2, 80, 0.4f, 1.0f, WHITE, 1.0f, C2D_AlignCenter);
-  drawBottomHint("A: play  Left/Right: difficulty  L/R: letters  X: character  B: back");
+  // Two lines: one did not fit in the 320 px of the bottom screen.
+  text("A: play   Left/Right: difficulty   L/R: letters", BOT_W / 2, 206, 0.42f, rgba(200, 190, 230, 255), C2D_AlignCenter);
+  drawBottomHint("Y: favourite   X: character   B: back");
 }
 
 // ------------------------------------------------------------------ character select

@@ -1415,6 +1415,10 @@ def _sparrow_anim(atl, sp, name, prefix, scale, fps=24, indices=None, half_fps=T
     return ids
 
 
+# Freeplay is drawn at 400/1280 of the original layout (menus.c FP_K).
+FREEPLAY_SCALE = 400 / 1280
+
+
 def _image_anim(atl, name, path, scale, origin='center', size=None):
     img = Image.open(path).convert('RGBA')
     img = img.resize(size, Image.LANCZOS) if size else downscale(img, scale)
@@ -1540,7 +1544,9 @@ def bake_freeplay(gfx, out):
     """Freeplay per player: the DJ (intro, idle, confirm), the backing card and the background art."""
     img = os.path.join(ASSETS, 'preload', 'images', 'freeplay')
     texts = []
-    for player, dj, card_tint in (('bf', 'freeplay-boyfriend', (0xFF, 0xD4, 0xE9)), ('pico', 'freeplay-pico', (0xC8, 0xF0, 0xA8))):
+    # The card's colour once the DJ's intro is over: BackingCard.introDone (pinkBack.color = 0xFFFFD863, yellow) for
+    # Boyfriend; backcard-pico.hxc sets 0xFF98A2F3. (0xFFFFD4E9, pink, is only shown during the intro.)
+    for player, dj, card_tint in (('bf', 'freeplay-boyfriend', (0xFF, 0xD8, 0x63)), ('pico', 'freeplay-pico', (0x98, 0xA2, 0xF3))):
         atl = AtlasBuilder('freeplay-' + player, fmt=ART_FORMAT)
         aa = AnimateAtlas(os.path.join(img, dj))
         for name, label, loop in (('djIntro', 'Intro', False), ('djIdle', 'Idle', True), ('djConfirm', 'Confirm', False)):
@@ -1567,13 +1573,25 @@ def bake_freeplay(gfx, out):
                     atl.add_anim(name, [atl.add_frame(im, 0, 0)], 1)
         bg = os.path.join(img, f'freeplayBGweek1-{player}.png')
         if os.path.exists(bg):
-            _image_anim(atl, 'bgArt', bg, 0, origin='topleft', size=(300, 188))
+            # FreeplayState.backingImage: setGraphicSize(0, FlxG.height + 1) at x = pinkBack.width * 0.74; the right
+            # part of the picture stays off screen, as in the original.
+            art_img = Image.open(bg)
+            art_h = 721 * FREEPLAY_SCALE
+            _image_anim(atl, 'bgArt', bg, 0, origin='topleft', size=(round(art_img.width * 721 / art_img.height * FREEPLAY_SCALE), round(art_h)))
         back = Image.open(os.path.join(img, 'pinkBack.png')).convert('RGBA')
         back = back.resize((150, 240), Image.LANCZOS)
-        # BackingCard: pinkBack.color = 0xFFFFD4E9 (a multiply tint); Pico's card in green.
+        # pinkBack.color is a multiply tint.
         r, g, b, a = back.split()
         back = Image.merge('RGBA', [ch.point(lambda v, k=k: v * k // 255) for ch, k in zip((r, g, b), card_tint)] + [a])
         atl.add_anim('card', [atl.add_frame(back, 0, 0)], 1)
+        if player == 'pico':
+            # backcard-pico.hxc: scrolling bands (FlxBackdrop) instead of Boyfriend's texts, at the menu's scale.
+            pico = os.path.join(img, 'backingCards', 'pico')
+            for name, file in (('picoLower', 'lowerLoop.png'), ('picoMiddle', 'middleLoop.png')):
+                _image_anim(atl, name, os.path.join(pico, file), FREEPLAY_SCALE, origin='topleft')
+            top = Sparrow(os.path.join(pico, 'topLoop.png'), os.path.join(pico, 'topLoop.xml')).prefix('base')
+            if top:
+                atl.add_anim('picoTop', [atl.add_frame(downscale(top[0][1], FREEPLAY_SCALE), 0, 0)], 1)
         atl.write(gfx)
         data = json.load(open(os.path.join(ASSETS, 'preload', 'data', 'players', player + '.json'), encoding='utf-8')).get('freeplayDJ', {})
         texts.append('|'.join([player, data.get('text1', ''), data.get('text2', ''), data.get('text3', '')]))
@@ -1655,6 +1673,11 @@ def bake_freeplay_capsules(atl, fp):
     def put(name, im, left=0, top=0):
         atl.add_anim(name, [atl.add_frame(im, round(left), round(top))], 1)
 
+    # SongMenuItem.favIcon: the last frame of "favorite heart", 50x50 at (380, 40) in the capsule group.
+    heart = Sparrow(os.path.join(fp, 'favHeart.png'), os.path.join(fp, 'favHeart.xml')).prefix('favorite heart')
+    if heart:
+        put('favHeart', heart[-1][1].resize((round(50 * FREEPLAY_SCALE), round(50 * FREEPLAY_SCALE)), Image.LANCZOS),
+            380 * FREEPLAY_SCALE, 40 * FREEPLAY_SCALE)
     cap = os.path.join(fp, 'freeplayCapsule')
     sp = Sparrow(os.path.join(cap, 'capsule', 'freeplayCapsule.png'), os.path.join(cap, 'capsule', 'freeplayCapsule.xml'))
     for name, prefix in (('capS', 'mp3 capsule w backing0'), ('capU', 'mp3 capsule w backing NOT SELECTED')):
@@ -1899,6 +1922,7 @@ SOUNDS = {
     'doorKick1': 'sserafim/sounds/doorKick1.ogg', 'doorKick2': 'sserafim/sounds/doorKick2.ogg',
     'sserafimEnd1': 'sserafim/sounds/cutscene/end1.ogg', 'sserafimEnd2': 'sserafim/sounds/cutscene/end2.ogg',
     'scrollMenu': 'preload/sounds/scrollMenu.ogg', 'confirmMenu': 'preload/sounds/confirmMenu.ogg',
+    'fav': 'preload/sounds/fav.ogg', 'unfav': 'preload/sounds/unfav.ogg',
     'cancelMenu': 'preload/sounds/cancelMenu.ogg', 'missnote1': 'shared/sounds/missnote1.ogg',
     'missnote2': 'shared/sounds/missnote2.ogg', 'missnote3': 'shared/sounds/missnote3.ogg',
     'intro3': 'shared/sounds/gameplay/countdown/funkin/introTHREE.ogg',

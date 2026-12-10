@@ -137,7 +137,7 @@ Lee el submódulo `assets` sin modificarlo y escribe en `3ds/build-data/funkin3d
 - `audio.c`: flujos Vorbis en un hilo, efectos en PCM y música en bucle.
 - `atlas.c`: atlas con escalas de dibujo y filtro nearest para el pixel art.
 - **Guardado en la SD:** puntuaciones (`scores.txt`, por variante y dificultad) y opciones (`settings.txt`).
-- **Controles:** cruceta o Y/B/X/A para las notas (izquierda, abajo, arriba, derecha), START pausa. En Freeplay, X abre la selección de personaje.
+- **Controles:** cruceta o Y/B/X/A para las notas (izquierda, abajo, arriba, derecha), START pausa. En Freeplay, X abre la selección de personaje e Y marca o quita la canción de favoritas (el corazón de la cápsula, con los sonidos `fav`/`unfav` del juego; se guardan en `sdmc:/3ds/funkin3ds/favorites.txt` y el filtro "♥" de L/R las lista).
 
 ## Pruebas automáticas en Azahar
 
@@ -217,3 +217,11 @@ La prueba de *Opciones → Performance test* (cada canción y versión en botpla
 2. **Freeplay:** la cápsula completa (BPM, semana, número de dificultad, rango) y el porcentaje de cada canción.
 3. **Old 3DS:** medir; si hace falta, audio DSP-ADPCM (lo decodifica el DSP, 0 CPU) y vídeo a 12 fps.
 4. **Distribución:** `.cia` con banner e icono, y el convertidor como herramienta para que cada jugador genere sus archivos desde su copia del juego.
+
+### Freeplay medido contra el original (2026-12-09)
+
+- **Tarjeta:** el rosa `0xFFFFD4E9` solo dura la intro del DJ; al acabar (`BackingCard.introDone`) pasa a amarillo `0xFFFFD863` con la franja naranja `0xFEDA00` (y 440, alto 75). La de Pico es `0xFF98A2F3` y lleva las bandas de imagen de `backcard-pico.hxc` (`lowerLoop` en y 200 al 39 % e invertida y en y 406, `topLoop` en y 80 y `middleLoop` en y 346, con sus velocidades), sin los textos de Boyfriend.
+- **Arte de fondo:** `backingImage` a la altura de la pantalla (721) en x = 524 × 0,74; su parte derecha queda fuera de la pantalla, como en el original (antes se veía entera, reducida, con GF en el borde).
+- **Favoritas:** `SongMenuItem.favIcon`, último fotograma de "favorite heart", 50x50 en (380, 40) de la cápsula; por canción (las variantes de una canción comparten el corazón, como en el original).
+- **Vistas previas:** el log escribe `freeplay preview: <canción>` al empezar cada una (comprobado en Azahar).
+

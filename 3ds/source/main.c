@@ -159,6 +159,8 @@ static void loadSounds(void)
 {
   sfxScroll = sfxLoad(DATA "/sfx/scrollMenu.pcm");
   sfxConfirm = sfxLoad(DATA "/sfx/confirmMenu.pcm");
+  sfxFav = sfxLoad(DATA "/sfx/fav.pcm");
+  sfxUnfav = sfxLoad(DATA "/sfx/unfav.pcm");
   sfxCancel = sfxLoad(DATA "/sfx/cancelMenu.pcm");
   char p[64];
   for (int i = 0; i < 3; i++)
@@ -420,7 +422,9 @@ static u32 autotestInput(Scene scene, u32 down)
       KEY_DOWN, KEY_DOWN,          // next weeks (loads their art)
       KEY_B,                       // main menu
       KEY_DOWN, KEY_A,             // freeplay (Boyfriend)
-      KEY_DOWN, KEY_RIGHT, KEY_RIGHT, // Bopeebo, from normal to erect
+      KEY_DOWN,                    // Bopeebo
+      KEY_Y, KEY_L, KEY_R,         // favourite (heart), the "fav" filter, back to ALL
+      KEY_RIGHT, KEY_RIGHT,        // from normal to erect
       KEY_A,                       // play Bopeebo Erect
       KEY_SELECT,                  // skip to the results
       KEY_A,                       // freeplay

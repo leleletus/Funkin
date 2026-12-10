@@ -77,7 +77,7 @@ extern WeekInfo weeks[MAX_WEEKS];
 extern int weekCount;
 extern int diffSel;          // story mode: easy, normal, hard
 extern char playDiff[16];    // difficulty of the song being played
-extern Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4], *sfxIntroPixel[4];
+extern Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4], *sfxIntroPixel[4], *sfxFav, *sfxUnfav;
 extern bool botplay;
 
 const char *diffName(int d);
@@ -112,6 +112,9 @@ void logLine(const char *fmt, ...);
 int scoreGet(const char *id, const char *diff);
 void scoreSubmit(const char *id, const char *diff, int score, int clear); // keeps the best of each
 int scoreClear(const char *id, const char *diff);                         // best clear percentage (Freeplay)
+// Freeplay favourites (the heart), kept in sdmc:/3ds/funkin3ds/favorites.txt, one song id per line.
+bool favGet(const char *id);
+void favToggle(const char *id); // returns nothing; the list is saved at once
 
 // A sprite animation from an atlas.
 typedef struct

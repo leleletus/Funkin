@@ -14,7 +14,7 @@ WeekInfo weeks[MAX_WEEKS];
 int weekCount;
 int diffSel = 1;
 char playDiff[16] = "normal";
-Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4], *sfxIntroPixel[4];
+Sfx *sfxScroll, *sfxConfirm, *sfxCancel, *sfxMiss[3], *sfxIntro[4], *sfxIntroPixel[4], *sfxFav, *sfxUnfav;
 bool botplay;
 int storyWeek = -1, storySong;
 ResultData storyTotal, lastResult;
@@ -140,6 +140,48 @@ void scoreSubmit(const char *id, const char *diff, int score, int clear)
   if (!f) return;
   for (int k = 0; k < scoreCount; k++)
     fprintf(f, "%s %s %d %d\n", scores[k].id, scores[k].diff, scores[k].score, scores[k].clear);
+  fclose(f);
+}
+
+// ------------------------------------------------------------------ favourites
+
+#define MAX_FAVS 256
+static char favs[MAX_FAVS][40];
+static int favCount = -1;
+
+static void favsLoad(void)
+{
+  favCount = 0;
+  FILE *f = fopen(WDATA "/favorites.txt", "r");
+  if (!f) return;
+  char line[64];
+  while (favCount < MAX_FAVS && fgets(line, sizeof(line), f))
+    if (sscanf(line, "%39s", favs[favCount]) == 1) favCount++;
+  fclose(f);
+}
+
+bool favGet(const char *id)
+{
+  if (favCount < 0) favsLoad();
+  for (int i = 0; i < favCount; i++)
+    if (strcmp(favs[i], id) == 0) return true;
+  return false;
+}
+
+void favToggle(const char *id)
+{
+  if (favCount < 0) favsLoad();
+  int i = 0;
+  while (i < favCount && strcmp(favs[i], id) != 0)
+    i++;
+  if (i < favCount)
+    memmove(favs[i], favs[i + 1], (size_t)(favCount-- - i - 1) * sizeof(favs[0]));
+  else if (favCount < MAX_FAVS)
+    snprintf(favs[favCount++], sizeof(favs[0]), "%s", id);
+  FILE *f = fopen(WDATA "/favorites.txt", "w");
+  if (!f) return;
+  for (int k = 0; k < favCount; k++)
+    fprintf(f, "%s\n", favs[k]);
   fclose(f);
 }
 
