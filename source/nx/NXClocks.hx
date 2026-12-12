@@ -111,6 +111,8 @@ class NXClocks
     if (on == loadBoostOn) return;
     loadBoostOn = on;
     if (!on) loadBoostUntil = -1.0;
+    // Switch 2 with cpu_boost=true (NXSwitch2): the boost stays on for the whole session, loads do not turn it off.
+    if (!on && NXSwitch2.boostAlwaysOn()) return;
     untyped __cpp__('appletSetCpuBoostMode({0} ? ApmCpuBoostMode_FastLoad : ApmCpuBoostMode_Normal)', on);
     #end
   }
