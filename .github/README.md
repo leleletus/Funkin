@@ -183,6 +183,8 @@ In progress / planned:
 - ASTC for the official files, generated on the console after the download, and an automatic converter for mods on the console.
 - Performance: internal resolution, garbage collector pauses and animation CPU cost in the heaviest songs.
 - Touch controls in handheld mode, like the mobile version.
+- Switch 2: measure the build (FPS with and without the CPU boost) and run the full-game test there; stop the system controller applet from opening with 8 slots (SDL2 opens it when a controller changes, INC-73). Pending list: [docs/SWITCH2.md](../docs/SWITCH2.md#pendientes-y-próximos-pasos-switch-2).
+- Heavy mods (Vs. Sonic.exe Triple Trouble drops to ~43 FPS at 1 % lows on both consoles): find whether it is texture uploads on character changes or the full-screen filters.
 - Lime 8.3 / SDL3 on Switch (branch `feature/switch-lime83-sdl3`), to follow upstream's newer input and library features.
 
 Known limitations:

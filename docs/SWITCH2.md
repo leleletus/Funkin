@@ -51,3 +51,19 @@ Switch 2 ni al revés, y una versión publicada sin `Funkin-Switch2.nro` no ofre
 `Funkin-sd.nro` va como `sdmc:/switch/Friday-Night-Funkin/Funkin.nro` y los assets en `sdmc:/switch/Friday-Night-Funkin/assets/`
 (igual que en Switch 1). Arranca kaiHEN, abre un juego nativo
 manteniendo **R** (desde la segunda vez se abre hbmenu) y elige Funkin.
+
+## Pendientes y próximos pasos (Switch 2)
+
+Estado al 2026-12-12 (build 49 del tracker, `v1.2.0` + `Funkin-Switch2.nro`):
+
+| Pendiente | Estado | Siguiente paso |
+| :--- | :--- | :--- |
+| Medir Funkin en Switch 2 | Sin medir. Funciona el juego base y el mod vs-sonicexe; Triple Trouble baja al 1 % a 43 FPS, como en Switch 1. | FPS con y sin `cpu_boost=true` (contador del juego o `[PERF]` de la build de pruebas) en Spaghetti y Triple Trouble; decidir si el boost va por defecto. |
+| Bajadas en Triple Trouble (también Switch 1) | Sin causa demostrada. | Ver si coinciden con los cambios de personaje (subida de texturas grandes: precargar al empezar la canción) o con el filtro de pantalla completa (cosa del mod; nota para su autor en `~/switch-builds/mods/vs-sonicexe`). |
+| Applet de mandos de 8 casillas (INC-73) | Abierto. | Confirmarlo en la consola y, si sale, interceptar la llamada de SDL para abrirla una vez y con 1 jugador. |
+| Controles táctiles en portátil | Por evaluar (`docs/SWITCH_FORKS.md`). | Activar el `FunkinHitbox` oficial de V-Slice (hoy solo `#if mobile`) en Switch portátil con una opción en los ajustes de Switch. Vale para Switch 1 y 2. |
+| ASTC en Switch 2 | Sin comprobar si el OpenGL de Zink/NVK anuncia `GL_KHR_texture_compression_astc_ldr`. | Mirarlo en `[PERF]` de la build de pruebas; si no está, el juego descomprime (más memoria, funciona). |
+| `FULL_GAME` en Switch 2 | No hecho. | Con la build de pruebas (`DEV=1`) y `autotest.cfg`, como en Switch 1. |
+| Renderer Vulkan | No previsto a corto plazo. | OpenGL sobre Zink cuesta CPU; un backend Vulkan nativo sería un proyecto grande en lime/OpenFL. Revisar si FunkinCrew publica su motor `bgfx` (`bgfx/public-playtest`), que tiene backend Vulkan. |
+
+Cómo publicar una versión nueva con Switch 2: `python3 tools/nx-tools/publish_release.py vX.Y.Z --switch2` (sube `Funkin.nro` y `Funkin-Switch2.nro` a la misma release; cada consola descarga solo el suyo).
