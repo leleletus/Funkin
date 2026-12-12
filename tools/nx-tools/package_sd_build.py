@@ -25,7 +25,7 @@ BIN = os.path.join(ROOT, 'export', 'release', 'switch', 'bin')
 DEVKITPRO = os.environ.get('DEVKITPRO', '/opt/devkitpro')
 
 TITLE = "Friday Night Funkin' (unofficial port)"
-AUTHOR = 'FunkinNX port'
+AUTHOR = 'leleletus'
 
 # Everything the asset-less RomFS may contain (paths relative to the RomFS root).
 ALLOWED = re.compile(r'^(manifest/[A-Za-z0-9_-]+\.json|nx/assets-manifest\.tsv|nx/release\.txt|LICENSE\.md|CHANGELOG\.md|assets/fonts/Noto(Sans|Serif|Mono)-Regular\.ttf)$')
