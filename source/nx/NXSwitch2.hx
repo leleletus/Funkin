@@ -19,6 +19,8 @@ package nx;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+// newlib declares setenv only outside strict ISO mode, which hxcpp compiles in
+extern "C" int setenv(const char *, const char *, int);
 static int nxs2_boost = 0;
 static int nxs2_glthread = 0;
 #if defined(__SWITCH2__)
