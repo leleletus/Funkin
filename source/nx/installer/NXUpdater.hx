@@ -24,6 +24,14 @@ import openfl.events.Event;
 #include <switch.h>
 #include "nx_update.h"
 
+/* The release asset of this build: the Switch 2 build (tools/nx-tools/switch2) updates from its own .nro, so a Switch 1
+   console never downloads the Switch 2 build or the other way round. A release without that asset offers nothing. */
+#if defined(__SWITCH2__)
+static const char *nxupd_asset = "Funkin-Switch2.nro";
+#else
+static const char *nxupd_asset = "Funkin.nro";
+#endif
+
 static nxd_progress nxupd_progress;
 static char nxupd_reply[524288];
 static char nxupd_sha[256];
@@ -264,20 +272,21 @@ class NXUpdater
       var size:Float = 0;
       var digest:String = '';
       var assets:Array<Dynamic> = data.assets ?? [];
+      var assetName:String = untyped __cpp__('::String(nxupd_asset)');
       for (asset in assets)
       {
-        if (asset.name == 'Funkin.nro')
+        if (asset.name == assetName)
         {
           nroUrl = Std.string(asset.browser_download_url);
           size = asset.size;
           var d:Null<String> = asset.digest;
           if (d != null && StringTools.startsWith(d, 'sha256:')) digest = d.substr(7).toLowerCase();
         }
-        else if (asset.name == 'Funkin.nro.sha256') shaUrl = Std.string(asset.browser_download_url);
+        else if (asset.name == assetName + '.sha256') shaUrl = Std.string(asset.browser_download_url);
       }
       if (nroUrl == '' || size <= 0)
       {
-        NXInstaller.log('update: release $latest has no Funkin.nro, starting');
+        NXInstaller.log('update: release $latest has no $assetName, starting');
         done();
         return;
       }
