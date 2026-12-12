@@ -2,9 +2,9 @@
   <img src="../tools/nx-tools/branding/banner.png" alt="Friday Night Funkin' V-Slice, unofficial Nintendo Switch port" width="820">
 </p>
 
-# Friday Night Funkin' V-Slice for Nintendo Switch (unofficial)
+# Friday Night Funkin' V-Slice for Nintendo Switch and Switch 2 (unofficial)
 
-A homebrew port of [Friday Night Funkin'](https://github.com/FunkinCrew/Funkin) **V-Slice 0.8.7**, the official engine by The Funkin' Crew, to the Nintendo Switch. The goal is the PC game, 1:1: same songs, charts, stages, shaders, cutscenes and scoring, running natively on the console.
+A homebrew port of [Friday Night Funkin'](https://github.com/FunkinCrew/Funkin) **V-Slice 0.8.7**, the official engine by The Funkin' Crew, to the Nintendo Switch, with a separate build for the Nintendo Switch 2 (kaiHEN). The goal is the PC game, 1:1: same songs, charts, stages, shaders, cutscenes and scoring, running natively on the console.
 
 The `.nro` contains **no game assets**. On first launch it downloads the official files straight from The Funkin' Crew's repository ([FunkinCrew/funkin.assets](https://github.com/FunkinCrew/funkin.assets), at the exact commit of the game version), checks every file against its SHA-256 and starts the game. They can also be copied from a computer.
 
@@ -33,8 +33,9 @@ The `.nro` contains **no game assets**. On first launch it downloads the officia
 - **Cutscenes from the official video files**, decoded on a free CPU core by a minimal LGPL build of FFmpeg (H.264, HEVC and VP9; MP4 and Matroska) and converted on the GPU.
 - **Audio driver for Switch** that replaces SDL2's, which can stall for good when its thread runs late; audio recovers after HOME, sleep and long sessions.
 - **Memory management for the console's heap**: large-block region, banded texture uploads, single-copy image decoding and per-stage cache purges, tested week by week against the console's memory budget. Native ASTC textures for mods, and a check that stops a song that would not fit instead of closing the game.
-- **Clocks**: GPU at 460.8 MHz in handheld and 768 MHz docked (the highest speeds Nintendo allows games), with a CPU boost while loading.
+- **Clocks** (Switch 1): GPU at 460.8 MHz in handheld and 768 MHz docked (the highest speeds Nintendo allows games), with a CPU boost while loading. On Switch 2 these settings have no effect; its build has its own (below).
 - **Switch controls**: Nintendo button layout and names in menus, HD Rumble, and an options page for Switch settings.
+- **Nintendo Switch 2 build** (kaiHEN, [ounce-devkit](https://github.com/ouncebrew/ounce-devkit)): the same game, files and folders; Mesa's glthread for Zink, 4 garbage-collector threads and an optional CPU boost. It updates itself from its own release file. See [Nintendo Switch 2](#nintendo-switch-2).
 
 ## Installing
 
@@ -88,7 +89,7 @@ When the official files are missing, the game shows what it needs (size and numb
 
 ## Updates
 
-Release builds check this repository's latest GitHub release at launch (only when the console is online; at most 7 seconds, otherwise the game just starts). When a newer version exists, a screen shows its notes and size:
+Release builds (Switch 1 and Switch 2) check this repository's latest GitHub release at launch (only when the console is online; at most 7 seconds, otherwise the game just starts). When a newer version exists, a screen shows its notes and size:
 
 - **A** downloads it, **B** plays the current version this time, **X** stops asking for that version (saved in `/switch/Friday-Night-Funkin/update.cfg`; a later version asks again).
 - The new `Funkin.nro` is written next to the running one as `Funkin.nro.new` and checked against the SHA-256 that GitHub publishes for the release asset. Only then is it swapped in; the previous `.nro` is kept as `Funkin.nro.old` until the next launch, so a failed or interrupted update never leaves the console without a working game.
