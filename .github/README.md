@@ -52,6 +52,17 @@ Steps:
 
 Saves, mods and logs live next to it, in `/switch/Friday-Night-Funkin/` (`saves/`, `mods/`).
 
+The Switch 1 build is also on the [Homebrew App Store](https://hb-app.store/switch/FNFVSliceNX).
+
+### Nintendo Switch 2
+
+A separate build for the Switch 2 running [kaiHEN](https://github.com/ouncebrew/kaihen) (system firmware 23.0.1 only), made with [ounce-devkit](https://github.com/ouncebrew/ounce-devkit). Same game, same files and folders:
+
+1. Download `Funkin-Switch2.nro` from the [release](../../releases) and copy it as `/switch/Friday-Night-Funkin/Funkin.nro`.
+2. Open hbmenu by launching a native game while holding **R** (from the second launch on), and start it. The first launch works exactly as on Switch 1: it downloads or checks the game files.
+
+Switch 2 specifics: OpenGL runs through Zink on the Switch 2's Vulkan driver, so the build turns on Mesa's glthread (that work on another core) and lets the garbage collector mark with 4 threads (Switch 1: 2). The CPU boost mode (CPU 1523 MHz instead of 1100, GPU 306 MHz instead of 561) is off by default; `cpu_boost=true` in `/switch/Friday-Night-Funkin/switch2.cfg` turns it on, which helps CPU-heavy songs and can hurt mods with full-screen filters. The Switch 2 build does not update itself: download the new `Funkin-Switch2.nro` from each release. Details: [docs/SWITCH2.md](../docs/SWITCH2.md).
+
 ## Mods
 
 Mods use the same format as on PC: copy the mod's folder to `/switch/Friday-Night-Funkin/mods/<mod>/`.
@@ -83,7 +94,7 @@ Release builds check this repository's latest GitHub release at launch (only whe
 - The new `Funkin.nro` is written next to the running one as `Funkin.nro.new` and checked against the SHA-256 that GitHub publishes for the release asset. Only then is it swapped in; the previous `.nro` is kept as `Funkin.nro.old` until the next launch, so a failed or interrupted update never leaves the console without a working game.
 - The game then asks to be closed (**A**); the next launch is the new version. The game files in `assets/` and the mods are not touched.
 
-Builds without a release version (development and test builds) never check, unless `nx_devtools.cfg` sets `update_version` and `update_repo` to test the whole flow.
+The Switch 2 build never checks (it would download the Switch 1 `.nro`). Builds without a release version (development and test builds) never check, unless `nx_devtools.cfg` sets `update_version` and `update_repo` to test the whole flow.
 
 ## Building
 
