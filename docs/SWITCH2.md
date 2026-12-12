@@ -31,8 +31,10 @@ Qué hace:
 4. **Comprobación.** El script falla si el NRO no es de Switch 2: tiene que dibujar con Zink (OpenGL sobre la GPU de la
    Switch 2 vía OunceVK) y no llevar nada del Mesa de Switch 1 (`nvc0`).
 
-Este NRO no lleva el `release.txt` de las versiones publicadas (no se pasa `--update-repo`; el script falla si apareciera): el actualizador (`NXUpdater`) no corre en la Switch 2
-y no puede reemplazarlo con el `.nro` de Switch 1. El ASTC nativo solo se usa si el driver anuncia
+El build público lleva su versión y el repositorio de actualizaciones (`release.txt`, como el de Switch 1), y se publica
+como `Funkin-Switch2.nro`. Su actualizador (`NXUpdater`) descarga solo ese archivo: una Switch 1 nunca baja el build de
+Switch 2 ni al revés, y una versión publicada sin `Funkin-Switch2.nro` no ofrece nada en Switch 2. El build de pruebas
+(`DEV=1`) no tiene versión y no se actualiza. El ASTC nativo solo se usa si el driver anuncia
 `GL_KHR_texture_compression_astc_ldr`; si no, se descomprime como en Switch 1.
 
 ## Requisitos

@@ -1,9 +1,9 @@
 #!/bin/bash
 # Funkin for the Switch 2 (kaiHEN homebrew), next to the Switch 1 build and without touching it. See docs/SWITCH2.md.
 #   tools/nx-tools/switch2/build_switch2.sh        -> $SWITCH2_DIR/Funkin-s2/export/release/switch/bin/Funkin-sd.nro
+#   (published as Funkin-Switch2.nro; it updates itself from that asset of this repository's releases)
 # The asset-less build, as the Switch 1 releases (-DNX_SD_ASSETS + package_sd_build.py): the game reads its assets from
-# sdmc:/switch/Friday-Night-Funkin/assets/ and offers to download them when they are missing. No --update-repo, so no
-# release.txt and the self-updater never runs (it would fetch the Switch 1 .nro).
+# sdmc:/switch/Friday-Night-Funkin/assets/ and offers to download them when they are missing.
 #   ASSETS=<folder>  also writes the official assets of this version there (sync_sd_assets.py), to copy to the SD
 #   DEV=1            test build (-DNX_DEV_TOOLS): reads nx_devtools.cfg next to the .nro (botplay on R3, test combos)
 # The build runs in a separate copy of this repository (Funkin-s2, a reflink copy the first time): lime writes the
@@ -47,9 +47,21 @@ export PATH=$DEVKITPRO/devkitA64/bin:$DEVKITPRO/tools/bin:$PATH
 cd "$COPY"
 echo "== lime rebuild switch"; haxelib run lime rebuild switch -release -DHXCPP_COMPILE_THREADS=${JOBS:-4}
 echo "== lime build switch";   haxelib run lime build switch -release -DHXCPP_COMPILE_THREADS=${JOBS:-4} -DNX_SD_ASSETS ${DEV:+-DNX_DEV_TOOLS}
-echo "== package_sd_build";     python3 tools/nx-tools/package_sd_build.py
+# Public build (no DEV): the port version and the update repository, as publish_release.py gives the Switch 1 build.
+# Its updater downloads Funkin-Switch2.nro (NXUpdater: one asset per console), never the Switch 1 Funkin.nro.
+PORT_VERSION=${PORT_VERSION:-$(git -C "$REPO" describe --tags --abbrev=0 --match 'v[0-9]*' | sed 's/^v//')}
+GAME_VERSION=$(sed -n 's/.*static final VERSION:String = "\([^"]*\)".*/\1/p' project.hxp | head -1)
+TITLE="Friday Night Funkin' (unofficial port) - Switch 2"
+if [ -n "${DEV:-}" ]; then
+  echo "== package_sd_build (test build: no release version, no updates)"
+  python3 tools/nx-tools/package_sd_build.py --title "$TITLE"
+else
+  echo "== package_sd_build $PORT_VERSION ($GAME_VERSION), updates from ${UPDATE_REPO:-leleletus/Funkin}"
+  python3 tools/nx-tools/package_sd_build.py --title "$TITLE" --version "$PORT_VERSION ($GAME_VERSION)" \
+    --update-repo "${UPDATE_REPO:-leleletus/Funkin}"
+fi
 NRO=$COPY/export/release/switch/bin/Funkin-sd.nro
-[ ! -f "$COPY/export/release/switch/sd-romfs/nx/release.txt" ] || { echo "WRONG: release.txt in the RomFS (self-updater)"; exit 1; }
+grep -aq 'Funkin-Switch2.nro' "$NRO" || { echo "WRONG: the updater of $NRO would download the Switch 1 .nro"; exit 1; }
 [ -n "${ASSETS:-}" ] && { echo "== assets -> $ASSETS"; python3 tools/nx-tools/sync_sd_assets.py --dest "$ASSETS"; }
 # a Switch 2 NRO draws through OunceVK (Zink over the Switch 2 GPU); nvc0 would mean Switch 1's Mesa got linked
 if grep -aq nvc0_ "$NRO" || ! grep -aqi zink "$NRO"; then echo "WRONG: $NRO is not a Switch 2 build"; exit 1; fi

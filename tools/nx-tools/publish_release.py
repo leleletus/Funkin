@@ -63,11 +63,12 @@ def fail(msg):
     sys.exit(f'[publish] ERROR: {msg}')
 
 
-def run(cmd, dry=False, capture=False, check=True, cwd=ROOT):
+def run(cmd, dry=False, capture=False, check=True, cwd=ROOT, env_extra=None):
     print('  $ ' + ' '.join(cmd), flush=True)
     if dry:
         return ''
-    res = subprocess.run(cmd, cwd=cwd, text=True, capture_output=capture)
+    env = dict(os.environ, **env_extra) if env_extra else None
+    res = subprocess.run(cmd, cwd=cwd, text=True, capture_output=capture, env=env)
     if check and res.returncode != 0:
         fail(f'command failed ({res.returncode}): {" ".join(cmd)}' + (f'\n{res.stderr}' if capture else ''))
     return res.stdout if capture else res.returncode
@@ -213,6 +214,30 @@ def publish(args, tag, version, notes_path, nro, tag_exists):
     return asset
 
 
+def publish_switch2(args, tag, version):
+    """--switch2: the Switch 2 build of the same commit, uploaded to the same release as Funkin-Switch2.nro (its updater
+    downloads only that asset; docs/SWITCH2.md). Needs the ounce-devkit overlay (tools/nx-tools/switch2/make_overlay.sh)."""
+    if not args.switch2:
+        return
+    step('Switch 2 build (Funkin-Switch2.nro)')
+    run(['bash', os.path.join(HERE, 'switch2', 'build_switch2.sh')], dry=args.dry_run, cwd=ROOT,
+        env_extra={'PORT_VERSION': version})
+    s2 = os.path.join(os.environ.get('SWITCH2_DIR', os.path.expanduser('~/switch-builds/switch2')), 'Funkin-s2', 'export',
+                      'release', 'switch', 'bin', 'Funkin-sd.nro')
+    stage = os.path.join(ROOT, 'export', 'release', 'switch', 'release', tag)
+    asset = os.path.join(stage, 'Funkin-Switch2.nro')
+    checksum = os.path.join(stage, 'Funkin-Switch2.nro.sha256')
+    if not args.dry_run:
+        if not os.path.isfile(s2):
+            fail(f'missing {s2}')
+        os.makedirs(stage, exist_ok=True)
+        shutil.copy2(s2, asset)
+        with open(checksum, 'w', encoding='utf-8') as f:
+            f.write(f'{sha256(asset)}  Funkin-Switch2.nro\n')
+        print(f'  Funkin-Switch2.nro: {os.path.getsize(asset) / 1048576:.1f} MB, sha256 {sha256(asset)}')
+    run(['gh', 'release', 'upload', tag, asset, checksum, '--repo', REPO, '--clobber'], dry=args.dry_run)
+
+
 def verify(args, tag, asset):
     if args.dry_run:
         return
@@ -244,6 +269,7 @@ def main():
     ap.add_argument('--skip-build', action='store_true', help='use the .nro already built')
     ap.add_argument('--skip-smoke', action='store_true', help='do not run PUBLIC_SMOKE in Citron')
     ap.add_argument('--sync-branches', action='store_true', help='fast-forward the feature branches')
+    ap.add_argument('--switch2', action='store_true', help='also build and upload the Switch 2 build (Funkin-Switch2.nro)')
     ap.add_argument('--dry-run', action='store_true', help='print the commands without running them')
     args = ap.parse_args()
 
@@ -257,6 +283,7 @@ def main():
         update_store_package(args, tag, version, notes)
     asset = publish(args, tag, version, notes_path, nro, tag_exists)
     verify(args, tag, asset)
+    publish_switch2(args, tag, version)
     sync_branches(args)
     step(f'Done: https://github.com/{REPO}/releases/tag/{tag}')
     print('  The Homebrew App Store bot will open its update pull request on its next pass.')

@@ -43,6 +43,7 @@ def game_version():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default=None, help='output .nro (default: Funkin-sd.nro next to the build)')
+    ap.add_argument('--title', default=TITLE, help='title shown in the homebrew menu (the Switch 2 build adds "Switch 2")')
     ap.add_argument('--version', help='version shown in the homebrew menu (default: the game version)')
     ap.add_argument('--debug', action='store_true', help='package a -debug build (export/debug/switch), for Citron diagnostics')
     ap.add_argument('--update-repo', help='owner/name of the GitHub repository whose releases this build updates from '
@@ -95,7 +96,7 @@ def main():
                 sys.exit(f'[package_sd_build] not allowed in the asset-less RomFS: {rel}')
 
     nacp = os.path.join(ROOT, 'export', 'release', 'switch', 'Funkin-sd.nacp')
-    subprocess.run([os.path.join(DEVKITPRO, 'tools', 'bin', 'nacptool'), '--create', TITLE, AUTHOR, args.version or game_version(), nacp], check=True,
+    subprocess.run([os.path.join(DEVKITPRO, 'tools', 'bin', 'nacptool'), '--create', args.title, AUTHOR, args.version or game_version(), nacp], check=True,
                    stdout=subprocess.DEVNULL)
     icon = os.path.join(HERE, 'branding', 'icon.jpg')
     subprocess.run([os.path.join(DEVKITPRO, 'tools', 'bin', 'elf2nro'), elf, args.out, f'--nacp={nacp}', f'--icon={icon}', f'--romfsdir={staging}'],
