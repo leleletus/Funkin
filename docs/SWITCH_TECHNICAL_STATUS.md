@@ -1,6 +1,6 @@
 # Estado Técnico del Port de Switch
 
-Documento de referencia para entender cómo está montado el port, qué librerías usa frente a las oficiales, qué partes del juego oficial no funcionan igual en Switch y qué queda pendiente. Se revisa en cada actualización de V-Slice. Los cambios de contenido de cada versión oficial están en [`SWITCH_UPSTREAM_CHANGES.md`](SWITCH_UPSTREAM_CHANGES.md); el día a día (builds, incidencias, bitácora) sigue en [`SWITCH_PORT_TRACKER.md`](SWITCH_PORT_TRACKER.md).
+Documento de referencia para entender cómo está montado el port, qué librerías usa frente a las oficiales, qué partes del juego oficial no funcionan igual en Switch y qué queda pendiente. Se revisa en cada actualización de V-Slice. Los cambios de contenido de cada versión oficial están en [`SWITCH_UPSTREAM_CHANGES.md`](SWITCH_UPSTREAM_CHANGES.md); el día a día (builds, incidencias, bitácora) sigue en [`SWITCH_PORT_TRACKER.md`](SWITCH_PORT_TRACKER.md). El build aparte para Switch 2 (kaiHEN) está en [`SWITCH2.md`](SWITCH2.md).
 
 Última revisión: 2026-10-20, rama `nx-develop` (Build 41, V-Slice 0.8.7).
 
