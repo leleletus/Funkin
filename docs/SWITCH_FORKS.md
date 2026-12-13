@@ -25,6 +25,20 @@ Decisiones: **Adoptado** (está en el port), **Descartado** (con el motivo), **P
 | Mannuubruh1/Funkin | `acd1fb20` | `DropShadowShader`: quita `fwidth()` (derivadas) y usa siempre el tamaño de píxel fijo. | **Descartado**: el port lo resolvió en `4ab20289f` activando `GL_OES_standard_derivatives` en Switch, conservando el resultado de PC. |
 | SUPERD-EV/Funkin | — | Sin cambios propios (igual que nx-develop del 2026-12-10). | — |
 
+## Switch-Funkin 2.0.0 de Slushi (2026-11-30), revisado el 2026-12-12
+
+Su port de Psych Engine cambió de base: `libhxcpp` (openfl/libhxcpp) sin modificar + [HxNXRuntime](https://github.com/Slushi-Github/HxNXRuntime) (el soporte de Switch para hxcpp como librería aparte: toolchain, `File`/`Sys`/`Socket`, hilos, SSL con los certificados de la consola, `nx_perf_*`, manejador de cierres) + `lime` oficial con una extensión `lime-switch` (no pública: `Slushi-Github/lime-switch` da 404). Comparado con el nuestro:
+
+| Su novedad | Nosotros |
+|---|---|
+| Se acabaron los cortes de audio (gracias a lime-switch) | Resuelto desde la Build 22 con `NXAudioDriver` (INC-43), probado en consola (HOME, reposo, sesiones largas). |
+| Vídeo con `lime.media.VideoSource` (lime nuevo) | Decodificador propio sobre FFmpeg (H.264/HEVC/VP9, hilo aparte, 2 hilos para vídeo pesado, vídeos de mods). `VideoSource` solo interesa cuando pasemos al lime nuevo. |
+| Juego base más pequeño, assets descargados o copiados a la SD | Igual desde la Build 42: instalador desde el GitHub oficial con SHA-256 y reanudación (`.nro` de ~80 MB). |
+| Arreglos de la hitbox táctil | No tenemos controles táctiles todavía (sección siguiente). |
+| Sube relojes al cargar y durante el juego | Subimos la CPU solo al cargar (modo boost de 1785 MHz, permitido por Nintendo) y la GPU al máximo permitido (`NXClocks`); en partida, CPU normal. Overclock por encima de lo permitido: no (calor y batería); como mucho, una opción. |
+
+Lo que sí interesa: **el modelo libhxcpp + HxNXRuntime + lime oficial con extensión** es justo lo que hará falta cuando V-Slice pase a SDL3/miniaudio/BGFX (`docs/SWITCH_UPSTREAM_CHANGES.md`, "Próxima versión"): seguir el lime de FunkinCrew sin mantener un fork entero. Vigilar si publica `lime-switch`; HxNXRuntime exige libhxcpp y FunkinCrew usa su propio fork de hxcpp, así que habría que comprobar que encajan.
+
 ## Controles táctiles (por evaluar)
 
 Idea: usar los controles táctiles que el propio V-Slice trae para móviles (`#if mobile` en `PlayState` y los menús:
