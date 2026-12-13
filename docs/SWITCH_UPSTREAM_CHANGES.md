@@ -256,6 +256,22 @@ En GitHub, la 0.8.6 aparece como "Latest" porque la 0.8.7 (igual que la 0.8.5) s
 
 ---
 
+## Próxima versión (en preparación; revisado el 2026-12-12)
+
+`develop` y `main` siguen en 0.8.7. El trabajo nuevo está en ramas de FunkinCrew/Funkin; la que avanza es `preview/public-playtest` (2498 commits sobre 0.8.7, último del 2026-12-12; `VERSION` aún "0.8.7", `SCRIPT_VERSION` "0.9.0"). Otras: `preview/bgfx`, `miniaudio/public-playtest`, `warm-up-streams`. Lo que importa para Switch:
+
+| Cambio | Dónde | Qué supone para Switch |
+|---|---|---|
+| lime nuevo con **SDL3** (mandos con el registro de SDL3) y **miniaudio** como audio, con opción de usar SDL3 como salida de miniaudio | FunkinCrew/lime `ea315c5f7c` (2026-12-11) | Nuestro lime es el de SDL2 (lime-nx). Hace falta SDL3 para Switch (experimento en `feature/switch-lime83-sdl3`) y miniaudio sobre la salida de SDL3 (miniaudio no tiene backend de Switch). `NXAudioDriver` sustituye hoy el driver de audio de SDL2: habrá que llevarlo a SDL3. |
+| Renderizador **BGFX** en lime/OpenFL (`Implement BGFX rendering backend`, `Get the game running with bgfx!`) | lime, openfl `5e0c48e52c`, juego | BGFX tiene backend OpenGL (sirve el Mesa de Switch) y Vulkan (útil en Switch 2). Ver si OpenGL sigue disponible como opción; los parches de sombreadores de `project.hxp` y `NXLibraryPatches` habrá que revisarlos. |
+| **Audio por streaming** de música, instrumentales y voces (`FEATURE_STREAMED_AUDIO`, activado fuera de web; `FunkinSound` y flixel nuevos) | juego, flixel `85273538e0` | Menos memoria (la música ya no se descomprime entera: lo que hace a mano `evictIdleSounds`, INC-55). Revisar lectura de archivos desde la SD durante la canción. |
+| **Carga asíncrona** de menús y atlas, `Future`/`ThreadPool` de lime (`maxThreads` 1 por pool), purgas asíncronas, `FunkinMemory` marcado como obsoleto, "GC fixes" | juego, lime | Choca con partes de `NXTextureMemory` (purgas propias por estado). Revisar al fusionar; puede simplificar el port. |
+| hxcpp nuevo (`16b6ad69cd`, arreglos de CPPIA) | hxcpp | Nuestro fork de hxcpp lleva cambios de Switch: rebasar. |
+| **Assets reorganizados**: el submódulo pasa de `preload/`, `shared/`, `songs/`... a `gameplay/`, `ui/`, `exclude/` (`c779466f80`, 514 commits) | Funkin.assets | Rompe rutas del instalador (`gen_asset_manifest.py`, manifiestos), del convertidor de la 3DS y de los mods antiguos. Rehacer listas y comprobar `Paths`. |
+| Semana 8 | — | No aparece en los repositorios públicos (ni datos de nivel ni canciones); puede llegar solo con la versión publicada. |
+
+Cuando salga el tag: `tools/nx-tools/update_upstream.py status`, después `merge`, y añadir aquí la sección de esa versión.
+
 ## Plantilla para la próxima versión
 
 ```
