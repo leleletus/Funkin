@@ -87,10 +87,15 @@ def sha256(path):
 
 
 def notes_changelog(notes):
-    """The notes as the store shows them: plain lines, without Markdown headings, links or emphasis."""
+    """The notes as the store shows them: plain lines, without Markdown headings, links, emphasis or the Switch 2 section."""
     lines = []
+    skipping = False
     for line in notes.splitlines():
         if line.startswith('#'):
+            # The Switch 2 section of the release notes is not for this (Switch 1) store package.
+            skipping = 'switch 2' in line.lower()
+            continue
+        if skipping:
             continue
         line = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', line).replace('**', '').replace('`', '')
         lines.append(line.rstrip())
@@ -163,7 +168,14 @@ def update_store_package(args, tag, version, notes):
     path = os.path.join(STORE, 'pkgbuild.json')
     pkg = json.load(open(path, encoding='utf-8'))
     pkg['info']['version'] = version
-    pkg['changelog'] = f'{version}\n{notes_changelog(notes)}'
+    # Newest first, keeping the earlier versions (the store shows the whole text as the changelog). Only the Switch 1
+    # notes: the Switch 2 build is not part of this package.
+    entry = f'{version}\n{notes_changelog(notes)}'
+    previous = pkg.get('changelog', '')
+    if previous.startswith(f'{version}\n'):  # republishing the same version: replace its entry
+        nxt = re.search(r'\n\n(?=\d+\.\d+\.\d+\S*\n)', previous)
+        previous = previous[nxt.end():] if nxt else ''
+    pkg['changelog'] = entry + ('\n\n' + previous if previous else '')
     for asset in pkg['assets']:
         if asset.get('type') == 'update' and asset['url'].endswith('.nro'):
             asset['url'] = f'https://github.com/{REPO}/releases/download/{tag}/Funkin.nro'
