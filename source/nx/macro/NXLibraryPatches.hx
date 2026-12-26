@@ -607,7 +607,12 @@ class NXLibraryPatches
                 return null;
               };
             default: macro {
-                returnValue = e == null ? null : expr(e);
+                // An arrow function `(x) -> return v` parses as return (return v): the inner return already set
+                // returnValue and nxStop, and stock never finishes the outer one (its throw cuts it short), so keep
+                // the inner value instead of overwriting it with null.
+                var v:Dynamic = e == null ? null : expr(e);
+                if (nxStop != 0) return null;
+                returnValue = v;
                 nxStop = 3;
                 return null;
               };

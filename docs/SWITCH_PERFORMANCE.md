@@ -60,8 +60,23 @@ Todas a relojes de serie, en la misma consola y condiciones. FPS medios de la ca
 | 5. + en `assignValue`, el recorrido de todas las importaciones del script en cada `local.campo = valor` solo si el nombre es el de una importación (`applyHscriptImportNames`); la prueba mide la memoria 1 de cada 10 imágenes | `-Dnx_hscript_import_scan` | **59,8 fps** (`scr` 7,0 ms, >34 ms 0,3 %, p95 20 ms; 61 fps hasta el segundo 300, 54-57 en la fase final) | **53,4 fps** (`scr` 8,9, p95 25 ms; 59-61 al principio, 39-50 en el último tercio) | se queda |
 | 6. + en `get`/`set`, la lista negra de campos estáticos (un `ObjectMap` cuyas claves son clases) no se consulta para instancias (`applyHscriptStaticBlacklist`) | `-Dnx_hscript_static_blacklist_scan` | **60,2 fps** (`scr` 6,6 ms, p95 19 ms, p99 23 ms) | **55,4 fps** (`scr` 8,3, p95 24 ms) | se queda |
 | 7. + glthread de Mesa en Switch 1 (`nx.NXGlThread`, variable `mesa_glthread` antes del contexto) | `glthread=true` en `nx_devtools.cfg` | 60,4 fps (sin él 60,2; `ren` 4,6 igual, núcleos 1 y 2 igual de parados) | 55,7 fps (sin él 55,4) | **sin efecto: apagado** (el driver de Switch 1 no lo aplica o su hilo cae en el núcleo 0; en Switch 2, con Zink, sí sirve) |
+| 8. Hilos del recolector (hxcpp crea 2 con `pthread_create` sin núcleo: libnx los pone en el núcleo 0 del juego) movidos a los núcleos 1 y 2 envolviendo `pthread_create` | — | 59,6 fps; pausas con recolección: mediana 82 ms (antes 81), máx. 115 | 55,1 fps; Spaghetti: mediana 98 ms (antes 113) | **sin ganancia: descartado**. La pausa no la limitan esos hilos |
+| 9. Recolector generacional de hxcpp (`HXCPP_GC_GENERATIONAL`) | — | no enlaza: el código generado pide `__int_hash_set_int` con objeto dueño (barrera de escritura) y el runtime de nuestro hxcpp no la tiene | — | **no disponible** sin tocar hxcpp |
 | 3b. + operadores sin mapa ni cierre y nombre de tipo por clase en `get`/`set` (`applyHscriptFastOps`) | `-Dnx_hscript_slow_ops` | 41,6 fps (1+2: 42,2) | 37,9 fps (1+2: 38,4) | **sin ganancia en consola: descartado** (en el PC, con el intérprete de `eval`, el mismo cambio era 2,4 veces más rápido: en C++ la búsqueda en el mapa ya era barata) |
 | 3a. + sin `HXCPP_STACK_LINE` (número de línea por sentencia) | — | 43,1 fps en los mismos 171 s en que 1+2 daba 44,2 (`scr` 15,0 frente a 14,9) | 37,7 fps (1+2: 38,4) | **sin ganancia: descartado**, se deja como el juego oficial (líneas en los informes de error) |
+
+### El resto de canciones con los parches 1-6 (`other-20261226/`)
+
+| Canción | Base | Con los parches | p95 |
+|---|---|---|---|
+| Chaos | 38,2 | **60,8** | 18 ms |
+| Faker | 49,3 | **61,1** | 17 ms |
+| You Can't Run | 49,8 | **61,1** | 17 ms |
+| Too Slow | — | **61,0** | 17 ms |
+| Spaghetti (oficial) | 60,1 | **61,6** | 18 ms |
+| 2Hot (oficial) | — | **60,4** | 18 ms |
+
+Audio de Spaghetti comparado con la base (el responsable lo oyó raro al principio): 0 cortes del mezclador en las dos, reloj del audio igual (ratio mínimo 0,82-0,83), espera máxima 31/32 ms. Spaghetti tiene, ya en la base, tirones de 100-160 ms en los primeros 15 s (cuando aparecen las chicas): pendiente.
 
 ### Perfil de Triple Trouble (relojes de serie)
 
@@ -69,5 +84,25 @@ Con 1+2 (`prof7-20261226/`, 507 363 muestras): `getClassObjectField` 9,0 %, `res
 
 Con 1+2+4 (`hs5-20261226/`): `Interp.expr` 9,7 %, `assignValue` 8,7 % (recorre las importaciones del script en cada `local.campo = valor`: cambio 5), `drawElements` 4,8 %, `ObjectMap.exists` 3,4 % (lista negra de campos estáticos en cada lectura de campo), `getNativeHeapUsed` 2,7 % (la propia prueba lo llamaba en cada imagen: ahora 1 de cada 10).
 
+### Versión 0.6.0 del mod (`mod060-20261226/`, misma build con 1-6)
+
+El autor del mod siguió el informe: los scripts colocan carriles y HUD solo cuando cambian y guardan el texto de puntuación. Copia en `switch-builds/mods/vs-sonicexe-0.6.0`, texturas a ASTC (300, 5833 → 1459 MiB, 0 fallos), subida con 0 diferencias de tamaño. La versión anterior quedó en la consola en `/switch/Funkin-mod-backups/vs-sonicexe-anterior-20261226`. PERF_SONGS con las 7 canciones: 7 jugadas, 0 pasos fallidos, pico de memoria nativa 1885 MB (antes 1864).
+
+| Canción | Mod anterior | Mod 0.6.0 | `scr` antes → ahora | p95 | Ventanas de 2 s <50 fps |
+|---|---|---|---|---|---|
+| Triple Trouble | 60,4 | **61,6** | 6,6 → 3,3 ms | 19 → 17 ms | 3 → 0 de 253 |
+| Final Escape | 55,7 | **60,1** | 8,3 → 4,8 ms | 23 → 19 ms | 26 → 3 de 159 (dos en el arranque, segundos 0-1, y una parada de 818 ms dentro de los scripts en el segundo 125, en el cambio de fase, que ya estaba: 832 ms con el mod anterior) |
+| Too Slow Remix (nueva) | — | **61,6** | — | — | — |
+| Too Slow | 61,0 | 61,5 | | | |
+| Chaos | 60,8 | 61,2 | | | |
+| Faker | 61,1 | 61,3 | | | |
+| You Can't Run | 61,1 | 61,3 | | | |
+
+Fallo encontrado en esta prueba, en el cambio 1: una función flecha con `return` explícito, `(x) -> return v`, se lee como `return (return v)`, y el `return` exterior pisaba con `null` el valor del interior (en el original la excepción del interior corta el exterior). Devolvía `null`: en Freeplay, `BoyfriendFreeplayDJ.getRandomFlashToon()#149: Invalid access to field replace` (el filtro de los dibujos de la tele quedaba vacío). Es el único script con ese patrón (`assets/preload/scripts/players/djs/bf.hxc`; el mod no lo usa), así que las medidas siguen valiendo. Arreglado en `EReturn` (si el valor ya dejó un `nxStop` pendiente, se respeta); en PC, 16 casos nuevos de funciones flecha y los 29 anteriores dan lo mismo que el intérprete original.
+
 ## 4. Pendiente
+
+- **Pausas del recolector**: una cada ~10 s en Triple Trouble (mediana 81 ms, máx. ~115 ms) y 7-9 por Spaghetti, tres de ellas en los primeros 15 s (95-155 ms), donde parece que las voces "saltan" porque la imagen se congela con el sonido corriendo. Ni repartir sus hilos (8) ni el modo generacional (9) sirven tal cual. Ideas: generacional arreglando el runtime de hxcpp (fork propio), recolecciones más pequeñas y frecuentes en vez de grandes (`__hxcpp_set_target_free_space_percentage` con valores bajos, medido), menos basura por imagen en el intérprete (arrays de argumentos, objetos de variables locales), y en Spaghetti mirar qué se crea al principio.
+- Las partes más pesadas de los scripts del mod (Final Escape a partir del segundo 210, final de Triple Trouble): informe para su autor.
+- Ritmo de frames (`nx.NXFramePacing`, `frame_pacing=vsync`): sin medir todavía.
 
