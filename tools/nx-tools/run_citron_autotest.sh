@@ -17,12 +17,16 @@ SMOKE=0
 BENCH=0
 [ "$SCENARIO" = "VIDEO_BENCH" ] && BENCH=1
 
-# Overridable: NX_CITRON_BIN (Citron AppImage; default: the newest ~/Applications/citron*.AppImage), NX_CITRON_NRO (the
-# .nro to run, e.g. a frozen copy so the build can go on meanwhile) and NX_CITRON_SDMC (the game's folder on Citron's SD).
+# Overridable: NX_CITRON_BIN (emulator AppImage; default: the newest ~/Applications/lichii*.AppImage, Citron's
+# successor, else citron*.AppImage), NX_CITRON_NRO (the .nro to run, e.g. a frozen copy so the build can go on
+# meanwhile) and NX_CITRON_SDMC (the game's folder on the emulator's SD; default ~/.local/share/<emulator>/sdmc/...).
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-CITRON_BIN="${NX_CITRON_BIN:-$(ls -t "$HOME"/Applications/citron*.AppImage 2>/dev/null | head -1)}"
+CITRON_BIN="${NX_CITRON_BIN:-$(ls -t "$HOME"/Applications/lichii*.AppImage "$HOME"/Applications/citron*.AppImage 2>/dev/null | grep -i '\.AppImage$' | head -1)}"
+# lichii or citron: the data folder (~/.local/share/<name>) and the process name (bin/<name>) follow it.
+EMU="$(basename "$CITRON_BIN" | sed 's/[-_].*//' | tr 'A-Z' 'a-z')"
+[ -z "$EMU" ] && EMU=citron
 NRO_PATH="${NX_CITRON_NRO:-$REPO_ROOT/export/release/switch/bin/Funkin.nro}"
-SDMC_DIR="${NX_CITRON_SDMC:-$HOME/.local/share/citron/sdmc/switch/Friday-Night-Funkin}"
+SDMC_DIR="${NX_CITRON_SDMC:-$HOME/.local/share/$EMU/sdmc/switch/Friday-Night-Funkin}"
 CFG_FILE="$SDMC_DIR/autotest.cfg"
 LOG_FILE="$SDMC_DIR/logs/deep_engine_trace.log"
 if [ "$BENCH" = "1" ]; then
@@ -83,8 +87,8 @@ kill_citron() {
         kill -KILL -- "-$CITRON_PID" 2>/dev/null || true
     fi
     # Red de seguridad: cualquier instancia que siga ejecutando este NRO.
-    pkill -KILL -f "bin/citron -g $NRO_PATH" 2>/dev/null || true
-    pkill -KILL -f "citron.*AppImage -g $NRO_PATH" 2>/dev/null || true
+    pkill -KILL -f "bin/$EMU -g $NRO_PATH" 2>/dev/null || true
+    pkill -KILL -f "$EMU.*AppImage -g $NRO_PATH" 2>/dev/null || true
 }
 
 cleanup() {
@@ -92,22 +96,22 @@ cleanup() {
     rm -f "$CFG_FILE"
     rm -f "$(dirname "$NRO_PATH")/autotest.cfg" 2>/dev/null || true
     kill_citron
-    if pgrep -f "bin/citron -g $NRO_PATH" > /dev/null 2>&1; then
+    if pgrep -f "bin/$EMU -g $NRO_PATH" > /dev/null 2>&1; then
         echo "[AUTOTEST-RUNNER] WARNING: a Citron process is still alive, kill it manually!"
     fi
 }
 trap cleanup EXIT INT TERM HUP
 
 # 2b. No arrancar si ya hay un Citron vivo con este NRO (instancias huerfanas agotan la RAM del host).
-if pgrep -f "bin/citron -g $NRO_PATH" > /dev/null 2>&1; then
+if pgrep -f "bin/$EMU -g $NRO_PATH" > /dev/null 2>&1; then
     echo "[AUTOTEST-RUNNER] Found a running Citron instance for this NRO, terminating it first..."
-    pkill -KILL -f "bin/citron -g $NRO_PATH" 2>/dev/null || true
+    pkill -KILL -f "bin/$EMU -g $NRO_PATH" 2>/dev/null || true
     sleep 1
 fi
 
 # 3. Lanzar Citron con Funkin.nro usando flag -g, en un grupo de procesos propio
-echo "[AUTOTEST-RUNNER] Launching Citron with $(basename "$NRO_PATH") (Timeout: ${TIMEOUT_SEC}s)..."
-CITRON_LOG_FILE="$HOME/.local/share/citron/log/citron_log.txt"
+echo "[AUTOTEST-RUNNER] Launching $EMU with $(basename "$NRO_PATH") (Timeout: ${TIMEOUT_SEC}s)..."
+CITRON_LOG_FILE="$HOME/.local/share/$EMU/log/${EMU}_log.txt"
 setsid "$CITRON_BIN" -g "$NRO_PATH" > "${CITRON_STDOUT:-/dev/null}" 2>&1 &
 CITRON_PID=$!
 

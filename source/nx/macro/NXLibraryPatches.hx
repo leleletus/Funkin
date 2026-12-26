@@ -128,8 +128,17 @@ class NXLibraryPatches
    */
   public static function hscriptControlFlow():Array<Field>
   {
-    if (!Context.defined('switch') || Context.defined('nx_hscript_exceptions')) return null;
+    if (!Context.defined('switch')) return null;
     var fields:Array<Field> = Context.getBuildFields();
+    if (!Context.defined('nx_hscript_exceptions')) applyHscriptControlFlow(fields);
+    if (!Context.defined('nx_hscript_static_scan')) applyHscriptStaticNames(fields);
+    if (!Context.defined('nx_hscript_import_scan')) applyHscriptImportNames(fields);
+    if (!Context.defined('nx_hscript_static_blacklist_scan')) applyHscriptStaticBlacklist(fields);
+    return fields;
+  }
+
+  static function applyHscriptControlFlow(fields:Array<Field>):Void
+  {
     var pos = Context.currentPos();
     fields.push({name: 'nxStop', access: [], kind: FVar(macro :Int, macro 0), pos: pos});
 
@@ -260,8 +269,9 @@ class NXLibraryPatches
     for (name => count in caseCount)
       if (count != 1) Context.fatalError('NXLibraryPatches: expected exactly one stock case $name in polymod Interp.expr, found $count. Update hscriptControlFlow for this polymod version.', pos);
     Context.getLocalClass().get().meta.add(':nxHscriptFlow', [], pos);
-    return fields;
   }
+
+
 
   /**
    * polymod.hscript._internal.PolymodScriptClass.findVar: remember the names that are not variables of the script
@@ -315,7 +325,235 @@ class NXLibraryPatches
     }
     if (found != 1) Context.fatalError('NXLibraryPatches: polymod PolymodScriptClass.findVar not found. Update hscriptVarMisses.', pos);
     fields.push({name: 'nxVarMisses', access: [APrivate], kind: FVar(macro :Map<String, Bool>, macro new Map<String, Bool>()), pos: pos});
+
+    // superHasField (INC-74): Interp asks it for every identifier it resolves and every local variable it assigns,
+    // and stock answers with __superClassFieldList.indexOf(name), a linear search over every field of the parent
+    // classes (hundreds for a stage). Same list, looked up in a set built from it (rebuilt if the list is replaced).
+    if (!Context.defined('nx_hscript_super_scan'))
+    {
+      var superFound:Int = 0;
+      for (field in fields)
+      {
+        if (field.name != 'superHasField') continue;
+        switch (field.kind)
+        {
+          case FFun(f) if (f.expr != null):
+            f.expr = rewriteSuperHasField(f.expr, [0]);
+            superFound++;
+          default:
+        }
+      }
+      if (superFound != 1) Context.fatalError('NXLibraryPatches: polymod PolymodScriptClass.superHasField not found. Update hscriptVarMisses.', pos);
+      fields.push({name: 'nxSuperFieldSet', access: [APrivate], kind: FVar(macro :Map<String, Bool>, macro null), pos: pos});
+      fields.push({name: 'nxSuperFieldSource', access: [APrivate], kind: FVar(macro :Array<String>, macro null), pos: pos});
+    }
     return fields;
+  }
+
+  static function rewriteSuperHasField(e:Expr, count:Array<Int>):Expr
+  {
+    return switch (e.expr)
+    {
+      case EReturn({expr: EBinop(OpNotEq, {expr: ECall({expr: EField({expr: EConst(CIdent('__superClassFieldList'))}, 'indexOf', _)}, [{expr: EConst(CIdent('name'))}])}, {expr: EConst(CInt('-1'))})}):
+        count[0]++;
+        var replacement:Expr = macro {
+          if (nxSuperFieldSet == null || nxSuperFieldSource != __superClassFieldList)
+          {
+            nxSuperFieldSet = new Map<String, Bool>();
+            for (f in __superClassFieldList) nxSuperFieldSet.set(f, true);
+            nxSuperFieldSource = __superClassFieldList;
+          }
+          return nxSuperFieldSet.exists(name);
+        };
+        replacement.pos = e.pos;
+        replacement;
+      default:
+        var out = ExprTools.map(e, (sub) -> rewriteSuperHasField(sub, count));
+        out;
+    };
+  }
+
+  /**
+   * Interp.resolve (INC-74): a name that is a static field of the script class (the mods' `static final` constants)
+   * is the very last thing stock tries, after looking up scripted classes, the class's functions, a linear search
+   * over the parent's fields, and resolveField, which searches the parent's fields again, throws a String that it
+   * turns into a second exception, caught by resolve to go on. A name that ended in a static field once is remembered
+   * per class and resolved at once next time, after the same local variable and import checks as stock. It is only
+   * remembered after the static read succeeds. Disable with -Dnx_hscript_static_scan.
+   */
+  static function applyHscriptStaticNames(fields:Array<Field>):Void
+  {
+    var pos = Context.currentPos();
+    var inserted:Int = 0;
+    var recorded:Array<Int> = [0];
+    for (field in fields)
+    {
+      if (field.name != 'resolve') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          switch (f.expr.expr)
+          {
+            case EBlock(statements):
+              for (i in 0...statements.length)
+              {
+                if (StringTools.startsWith(ExprTools.toString(statements[i]), 'if (getClassDecl().name == id)'))
+                {
+                  statements.insert(i, macro {
+                    var nxCls = getClassDecl();
+                    if (nxCls != null)
+                    {
+                      var nxNames = nxStaticNames.get(nxCls);
+                      if (nxNames != null)
+                      {
+                        var nxFull:String = nxNames.get(id);
+                        if (nxFull != null) return PolymodScriptClass.getScriptClassStaticField(nxFull, id);
+                      }
+                    }
+                  });
+                  inserted++;
+                  break;
+                }
+              }
+              f.expr = rewriteStaticReturn(f.expr, recorded);
+            default:
+          }
+        default:
+      }
+    }
+    if (inserted != 1 || recorded[0] != 1)
+      Context.fatalError('NXLibraryPatches: polymod Interp.resolve changed (self-reference check found $inserted, static field return found ${recorded[0]}). Update applyHscriptStaticNames.', pos);
+    fields.push({
+      name: 'nxStaticNames',
+      access: [AStatic],
+      kind: FVar(macro :haxe.ds.ObjectMap<Dynamic, Map<String, String>>, macro new haxe.ds.ObjectMap<Dynamic, Map<String, String>>()),
+      pos: pos
+    });
+  }
+
+  static function rewriteStaticReturn(e:Expr, count:Array<Int>):Expr
+  {
+    return switch (e.expr)
+    {
+      case EReturn({expr: ECall({expr: EField({expr: EConst(CIdent('PolymodScriptClass'))}, 'getScriptClassStaticField', _)}, [{expr: EConst(CIdent('name'))}, {expr: EConst(CIdent('id'))}])}):
+        count[0]++;
+        var replacement:Expr = macro {
+          var nxValue:Dynamic = PolymodScriptClass.getScriptClassStaticField(name, id);
+          var nxNames = nxStaticNames.get(cls);
+          if (nxNames == null)
+          {
+            nxNames = new Map<String, String>();
+            nxStaticNames.set(cls, nxNames);
+          }
+          nxNames.set(id, name);
+          return nxValue;
+        };
+        replacement.pos = e.pos;
+        replacement;
+      default:
+        ExprTools.map(e, (sub) -> rewriteStaticReturn(sub, count));
+    };
+  }
+
+  /**
+   * Interp.assignValue (INC-74): before every `local.field = value`, stock walks all the imports of the script class
+   * to see whether `local` is the name of an imported class whose field is final. The names of the imports are kept
+   * per class, and the walk only runs when the name is one of them (same check, same error).
+   * Disable with -Dnx_hscript_import_scan.
+   */
+  static function applyHscriptImportNames(fields:Array<Field>):Void
+  {
+    var pos = Context.currentPos();
+    var count:Array<Int> = [0];
+    for (field in fields)
+    {
+      if (field.name != 'assignValue') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          f.expr = rewriteImportLoop(f.expr, count);
+        default:
+      }
+    }
+    if (count[0] != 1) Context.fatalError('NXLibraryPatches: expected one stock `for (imp in _proxy._c.imports)` in polymod Interp.assignValue, found ${count[0]}. Update applyHscriptImportNames.', pos);
+    fields.push({
+      name: 'nxImportNames',
+      access: [AStatic],
+      kind: FVar(macro :haxe.ds.ObjectMap<Dynamic, Map<String, Bool>>, macro new haxe.ds.ObjectMap<Dynamic, Map<String, Bool>>()),
+      pos: pos
+    });
+    fields.push({
+      name: 'nxIsImportName',
+      access: [AStatic],
+      kind: FFun({
+        args: [{name: 'c', type: macro :Dynamic}, {name: 'name', type: macro :String}],
+        ret: macro :Bool,
+        expr: macro {
+          var names:Map<String, Bool> = nxImportNames.get(c);
+          if (names == null)
+          {
+            names = new Map<String, Bool>();
+            for (imp in (c.imports : Map<String, Dynamic>)) names.set(imp.name, true);
+            nxImportNames.set(c, names);
+          }
+          return names.exists(name);
+        }
+      }),
+      pos: pos
+    });
+  }
+
+  static function rewriteImportLoop(e:Expr, count:Array<Int>):Expr
+  {
+    return switch (e.expr)
+    {
+      case EFor({expr: EBinop(OpIn, {expr: EConst(CIdent('imp'))}, {expr: EField({expr: EField({expr: EConst(CIdent('_proxy'))}, '_c', _)}, 'imports', _)})}, _):
+        count[0]++;
+        var replacement:Expr = macro if (nxIsImportName(_proxy._c, id0)) $e;
+        replacement.pos = e.pos;
+        replacement;
+      default:
+        ExprTools.map(e, (sub) -> rewriteImportLoop(sub, count));
+    };
+  }
+
+  /**
+   * Interp.get/set (INC-74): every field read and write looks the object up in
+   * PolymodScriptClass.blacklistedStaticFields, an ObjectMap whose keys are classes (FlxG, FlxSave...). On hxcpp an
+   * ObjectMap lookup of an arbitrary object first gives it an object id, which is not cheap, and it happens for every
+   * `note.x` a script reads. An instance can never be one of those keys, so the lookup is skipped when the object
+   * has a class (Type.getClass is null for classes and anonymous objects, which still look it up). Same result.
+   * Disable with -Dnx_hscript_static_blacklist_scan.
+   */
+  static function applyHscriptStaticBlacklist(fields:Array<Field>):Void
+  {
+    var pos = Context.currentPos();
+    var count:Array<Int> = [0];
+    for (field in fields)
+    {
+      if (field.name != 'get' && field.name != 'set') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          f.expr = rewriteStaticBlacklist(f.expr, count);
+        default:
+      }
+    }
+    if (count[0] != 2) Context.fatalError('NXLibraryPatches: expected blacklistedStaticFields.exists(o) once in polymod Interp.get and once in set, found ${count[0]}. Update applyHscriptStaticBlacklist.', pos);
+  }
+
+  static function rewriteStaticBlacklist(e:Expr, count:Array<Int>):Expr
+  {
+    return switch (e.expr)
+    {
+      case ECall({expr: EField({expr: EField({expr: EConst(CIdent('PolymodScriptClass'))}, 'blacklistedStaticFields', _)}, 'exists', _)}, [{expr: EConst(CIdent('o'))}]):
+        count[0]++;
+        var replacement:Expr = macro (Type.getClass(o) == null && $e);
+        replacement.pos = e.pos;
+        replacement;
+      default:
+        ExprTools.map(e, (sub) -> rewriteStaticBlacklist(sub, count));
+    };
   }
 
   // What each stock case of Interp.expr must contain (the throwing versions this patch replaces).

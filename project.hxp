@@ -1045,10 +1045,7 @@ class Project extends HXProject
 
     // Enable stack trace tracking. Good for debugging but has a (minor) performance impact.
     setHaxedef("HXCPP_CHECK_POINTER");
-    // Switch (INC-74): no per-statement line tracking. It writes the line number on every statement the game and the
-    // script interpreter run, measurable on the console's CPU; crash reports keep the function names (STACK_TRACE)
-    // and native addresses (decode_switch_crash.py). -Dnx_stack_line puts it back.
-    if (!isSwitch() || hasDefine("nx_stack_line")) setHaxedef("HXCPP_STACK_LINE");
+    setHaxedef("HXCPP_STACK_LINE");
     setHaxedef("HXCPP_STACK_TRACE");
     setHaxedef("hscriptPos");
 

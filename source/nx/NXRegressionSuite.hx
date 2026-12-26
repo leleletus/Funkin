@@ -662,6 +662,8 @@ class NXRegressionSuite
           timeout: 900,
           enter: () -> {
             repeatRestarted = false;
+            // Again for every song: the counter comes back after one (a result screen restores the setting).
+            funkin.Preferences.debugDisplay = funkin.ui.debug.FunkinDebugDisplay.DebugDisplayMode.Off;
             launchFreeplayChart(songId, variation, difficulty);
           },
           poll: () -> perfRound()
@@ -1855,17 +1857,23 @@ class NXRegressionSuite
   }
 
   static var peakNativeMb:Float = 0.0;
+  static var peakCheckCounter:Int = 0;
 
   public static function update():Void
   {
     if (!running || index < 0 || index >= steps.length) return;
     #if switch
-    // Record every new native memory peak, so a crash log shows how high memory went before it.
+    // Record every new native memory peak, so a crash log shows how high memory went before it. Every 10th frame:
+    // mallinfo walks the heap (2.7 % of the main thread in a PERF_SONGS profile when it ran every frame).
+    peakCheckCounter++;
+    if (peakCheckCounter % 10 == 0)
+    {
     var native:Float = NXPerformance.getNativeHeapUsed();
     if (native > peakNativeMb + 50.0)
     {
       peakNativeMb = native;
       NXDeepTrace.writeEntry('MEMORY', '[PEAK] native ${Math.round(native)} MB, largest free block ${Math.round(NXPerformance.getLargestAllocatableMB())} MB at step ${index + 1} (${describeState()})');
+    }
     }
     #end
     var step = steps[index];

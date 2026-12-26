@@ -149,6 +149,144 @@ static double nxfp_io_ms(int which)
   }
 }
 static double nxfp_ticks_ms(uint64_t t) { return (double)t * 1000.0 / 19200000.0; }
+
+// ---- Sampling profiler (test builds; the build keeps HXCPP_STACK_TRACE, so every thread has a stack of Haxe frames).
+// A thread on core 2 reads the top frame of the main thread every millisecond while a song plays and counts the function
+// (StackPosition) it is in, and its caller. Every pointer is checked against the stack of the main thread, the heap and the
+// image of the game before it is followed, so a read that races with a push or a pop is dropped, never dereferenced.
+#ifdef HXCPP_STACK_TRACE
+extern char *fake_heap_start;
+extern char *fake_heap_end;
+static hx::StackContext *nxfp_ctx = 0;
+static uintptr_t nxfp_img_lo = 0, nxfp_img_hi = 0, nxfp_stk_lo = 0, nxfp_stk_hi = 0;
+static volatile int nxfp_sampling = 0;
+static volatile uint32_t nxfp_samples = 0, nxfp_unknown = 0;
+#define NXFP_SLOTS 4096
+static const void *volatile nxfp_key[NXFP_SLOTS];
+static volatile uint32_t nxfp_cnt[NXFP_SLOTS];
+static const void *volatile nxfp_pkey[NXFP_SLOTS][2];
+static volatile uint32_t nxfp_pcnt[NXFP_SLOTS];
+static Thread nxfp_prof_thread;
+
+static int nxfp_in(uintptr_t p, uintptr_t lo, uintptr_t hi) { return p >= lo && p < hi; }
+static int nxfp_in_img(const void *p) { return nxfp_in((uintptr_t)p, nxfp_img_lo, nxfp_img_hi); }
+
+static void nxfp_count1(const void *k)
+{
+  uint32_t h = (uint32_t)(((uintptr_t)k >> 3) * 2654435761u) & (NXFP_SLOTS - 1);
+  for (int n = 0; n < NXFP_SLOTS; n++, h = (h + 1) & (NXFP_SLOTS - 1))
+  {
+    if (nxfp_key[h] == k) { nxfp_cnt[h]++; return; }
+    if (nxfp_key[h] == 0) { nxfp_key[h] = k; nxfp_cnt[h] = 1; return; }
+  }
+}
+
+static void nxfp_count2(const void *a, const void *b)
+{
+  uint32_t h = (uint32_t)((((uintptr_t)a >> 3) * 2654435761u) ^ (((uintptr_t)b >> 3) * 40503u)) & (NXFP_SLOTS - 1);
+  for (int n = 0; n < NXFP_SLOTS; n++, h = (h + 1) & (NXFP_SLOTS - 1))
+  {
+    if (nxfp_pkey[h][0] == a && nxfp_pkey[h][1] == b) { nxfp_pcnt[h]++; return; }
+    if (nxfp_pkey[h][0] == 0) { nxfp_pkey[h][0] = a; nxfp_pkey[h][1] = b; nxfp_pcnt[h] = 1; return; }
+  }
+}
+
+static const hx::StackPosition *nxfp_frame_pos(hx::StackFrame **frames, int i)
+{
+  hx::StackFrame *f = frames[i];
+  if (!nxfp_in((uintptr_t)f, nxfp_stk_lo, nxfp_stk_hi)) return 0;
+  const hx::StackPosition *pos = f->position;
+  if (!nxfp_in_img(pos) || !nxfp_in_img(pos->fullName)) return 0;
+  return pos;
+}
+
+static void nxfp_prof_loop(void *arg)
+{
+  (void)arg;
+  while (1)
+  {
+    svcSleepThread(1000000ULL);
+    if (!nxfp_sampling || nxfp_ctx == 0) continue;
+    int size = nxfp_ctx->mStackFrames.mSize;
+    hx::StackFrame **frames = nxfp_ctx->mStackFrames.mPtr;
+    if (size <= 0 || size > 100000 || !nxfp_in((uintptr_t)frames, (uintptr_t)fake_heap_start, (uintptr_t)fake_heap_end)) continue;
+    const hx::StackPosition *top = nxfp_frame_pos(frames, size - 1);
+    nxfp_samples++;
+    if (!top) { nxfp_unknown++; continue; }
+    nxfp_count1(top);
+    const hx::StackPosition *parent = size > 1 ? nxfp_frame_pos(frames, size - 2) : 0;
+    if (parent) nxfp_count2(parent, top);
+  }
+}
+
+static void nxfp_region(uintptr_t addr, uintptr_t *lo, uintptr_t *hi)
+{
+  MemoryInfo mi; u32 pi;
+  if (R_FAILED(svcQueryMemory(&mi, &pi, addr))) return;
+  *lo = mi.addr; *hi = mi.addr + mi.size;
+}
+
+static void nxfp_prof_init(void)
+{
+  if (nxfp_ctx) return;
+  nxfp_ctx = hx::StackContext::getCurrent();
+  // The game image: the code region of this function and the code/data regions that follow it.
+  MemoryInfo mi; u32 pi;
+  uintptr_t a = (uintptr_t)&nxfp_prof_loop;
+  if (R_FAILED(svcQueryMemory(&mi, &pi, a))) return;
+  nxfp_img_lo = mi.addr; nxfp_img_hi = mi.addr + mi.size;
+  // An .nro loaded by hbloader is mapped as module code (text and rodata static, data mutable); a program as code.
+  while (R_SUCCEEDED(svcQueryMemory(&mi, &pi, nxfp_img_hi)))
+  {
+    u32 t = mi.type & 0xff;
+    if (t != MemType_CodeStatic && t != MemType_CodeMutable && t != MemType_ModuleCodeStatic && t != MemType_ModuleCodeMutable) break;
+    nxfp_img_hi = mi.addr + mi.size;
+  }
+  int local = 0;
+  nxfp_region((uintptr_t)&local, &nxfp_stk_lo, &nxfp_stk_hi);
+  if (R_SUCCEEDED(threadCreate(&nxfp_prof_thread, nxfp_prof_loop, 0, NULL, 0x4000, 0x20, 2))) threadStart(&nxfp_prof_thread);
+}
+
+static void nxfp_prof_reset(void)
+{
+  for (int i = 0; i < NXFP_SLOTS; i++) { nxfp_key[i] = 0; nxfp_cnt[i] = 0; nxfp_pkey[i][0] = 0; nxfp_pkey[i][1] = 0; nxfp_pcnt[i] = 0; }
+  nxfp_samples = 0; nxfp_unknown = 0;
+}
+
+// The n most sampled functions (or caller > callee pairs), as "share% name; ...".
+static ::String nxfp_prof_top(int n, int pairs)
+{
+  static int used[NXFP_SLOTS];
+  for (int i = 0; i < NXFP_SLOTS; i++) used[i] = 0;
+  ::String out = HX_CSTRING("");
+  uint32_t total = nxfp_samples ? nxfp_samples : 1;
+  for (int k = 0; k < n; k++)
+  {
+    int best = -1; uint32_t bestc = 0;
+    for (int i = 0; i < NXFP_SLOTS; i++)
+    {
+      uint32_t c = pairs ? nxfp_pcnt[i] : nxfp_cnt[i];
+      if (!used[i] && c > bestc) { best = i; bestc = c; }
+    }
+    if (best < 0) break;
+    used[best] = 1;
+    char buf[512];
+    if (pairs)
+      snprintf(buf, sizeof(buf), "%.1f%% %s > %s; ", bestc * 100.0 / total,
+        ((const hx::StackPosition *)nxfp_pkey[best][0])->fullName, ((const hx::StackPosition *)nxfp_pkey[best][1])->fullName);
+    else
+      snprintf(buf, sizeof(buf), "%.1f%% %s; ", bestc * 100.0 / total, ((const hx::StackPosition *)nxfp_key[best])->fullName);
+    out = out + ::String(buf);
+  }
+  return out;
+}
+#else
+static void nxfp_prof_init(void) {}
+static void nxfp_prof_reset(void) {}
+static volatile int nxfp_sampling = 0;
+static volatile uint32_t nxfp_samples = 0, nxfp_unknown = 0;
+static ::String nxfp_prof_top(int n, int pairs) { return HX_CSTRING("(no HXCPP_STACK_TRACE)"); }
+#endif
 ')
 #end
 class NXFrameProfiler
@@ -225,6 +363,7 @@ class NXFrameProfiler
     var gl:Int = untyped __cpp__('nxfp_gl_init()');
     untyped __cpp__('nxfp_main_thread = threadGetCurHandle()');
     untyped __cpp__('nxfp_start_samplers()');
+    untyped __cpp__('nxfp_prof_init()');
     startWriter();
     log('START pacing=${NXFramePacing.mode} gpu_timer=${gl == 1 ? "yes" : "no"} window=${WINDOW_MS}ms slow>${SLOW_MS}ms miss>${MISS_MS}ms');
     #end
@@ -295,9 +434,20 @@ class NXFrameProfiler
     var songKey:String = inSong ? label.split('@')[0] : '';
     if (songKey != songLabel)
     {
-      if (song != null && song.frames > 0) log(song.summary('SUMMARY $songLabel'));
+      if (song != null && song.frames > 0)
+      {
+        log(song.summary('SUMMARY $songLabel'));
+        var samples:Int = untyped __cpp__('(int)nxfp_samples');
+        var unknown:Int = untyped __cpp__('(int)nxfp_unknown');
+        var top:String = untyped __cpp__('nxfp_prof_top(30, 0)');
+        var pairs:String = untyped __cpp__('nxfp_prof_top(30, 1)');
+        log('PROFILE $songLabel samples $samples (dropped $unknown), self: $top');
+        log('PROFILE $songLabel caller > callee: $pairs');
+      }
       song = (songKey != '') ? new Window() : null;
       songLabel = songKey;
+      untyped __cpp__('nxfp_prof_reset()');
+      untyped __cpp__('nxfp_sampling = {0}', songKey != '' ? 1 : 0);
     }
     if (win == null) win = new Window();
 
