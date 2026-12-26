@@ -40,6 +40,7 @@ class NXDevTools
   static var cfgVideoSimd:Bool = true;
   // hxcpp keeps free GC memory equal to this share of the memory in use (its default, 100, doubles the GC heap); 0 = default.
   static var cfgGcFreePercent:Int = 0;
+  static var cfgFrameProfiler:Bool = false;
   static var botplayOverride:Null<Bool> = null;
 
   /**
@@ -90,6 +91,10 @@ class NXDevTools
               cfgVideoBackend = (raw == 'ffmpeg') ? 'ffmpeg' : 'sheets';
             case 'video_simd':
               cfgVideoSimd = value;
+            case 'frame_profiler':
+              cfgFrameProfiler = value;
+            case 'frame_pacing':
+              NXFramePacing.setMode(raw);
             case 'gc_free_space_percent':
               var percent:Null<Int> = Std.parseInt(raw);
               cfgGcFreePercent = (percent != null && percent > 0) ? percent : 0;
@@ -106,10 +111,14 @@ class NXDevTools
     #if switch
     NXAudioDriver.setHighThreadPriority(cfgAudioThreadHigh);
     #end
+    // nx.NXFrameProfiler hooks flixel's signals, which exist once the game has been created.
+    if (cfgFrameProfiler) haxe.Timer.delay(NXFrameProfiler.enable, 1000);
+    // After InitState, which sets the frame rate.
+    haxe.Timer.delay(NXFramePacing.apply, 1500);
     #if cpp
     if (cfgGcFreePercent > 0) untyped __global__.__hxcpp_set_target_free_space_percentage(cfgGcFreePercent);
     #end
-    NXDeepTrace.writeEntry('DEVTOOLS', 'Test build: botplay_toggle=$cfgBotplayToggle botplay_start=$cfgBotplayStart heap_cap_mb=$cfgHeapCapMb single_copy_decode=${NXImageDecode.enabled} ordered_release=${NXTextureMemory.orderedRelease} banded_upload=${NXTextureUpload.enabled} combo_lr=${cfgComboLR == "" ? "off" : cfgComboLR} combo_zlzr=${cfgComboZLZR == "" ? "off" : cfgComboZLZR} audio_thread_priority=${cfgAudioThreadHigh ? "high" : "default"} video_backend=$cfgVideoBackend video_simd=$cfgVideoSimd gc_free_space_percent=${cfgGcFreePercent == 0 ? "default" : Std.string(cfgGcFreePercent)} from $source');
+    NXDeepTrace.writeEntry('DEVTOOLS', 'Test build: botplay_toggle=$cfgBotplayToggle botplay_start=$cfgBotplayStart heap_cap_mb=$cfgHeapCapMb single_copy_decode=${NXImageDecode.enabled} ordered_release=${NXTextureMemory.orderedRelease} banded_upload=${NXTextureUpload.enabled} combo_lr=${cfgComboLR == "" ? "off" : cfgComboLR} combo_zlzr=${cfgComboZLZR == "" ? "off" : cfgComboZLZR} audio_thread_priority=${cfgAudioThreadHigh ? "high" : "default"} video_backend=$cfgVideoBackend video_simd=$cfgVideoSimd gc_free_space_percent=${cfgGcFreePercent == 0 ? "default" : Std.string(cfgGcFreePercent)} frame_profiler=$cfgFrameProfiler frame_pacing=${NXFramePacing.mode} from $source');
     #if switch
     NXDeepTrace.writeEntry('MEMORY', '[HEAP] boot: ${NXPerformance.describeHeapBounds()} | ${NXPerformance.describeHeap()}');
     // Citron's heap is ~98 MB larger than the console's: heap_cap_mb lets long-session tests run with the console's ceiling.

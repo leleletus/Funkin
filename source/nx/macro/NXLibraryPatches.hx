@@ -113,6 +113,274 @@ class NXLibraryPatches
     return fields;
   }
 
+  /**
+   * polymod.hscript._internal.Interp (the HScript interpreter that runs every mod and game script): `return`,
+   * `break` and `continue` without exceptions (INC-74).
+   *
+   * Stock hscript implements them by throwing an enum (`throw SReturn`), caught at the function boundary
+   * (`exprReturn`), and wraps every loop iteration in a closure and a try/catch (`loopRun(() -> expr(e))`). On hxcpp a
+   * thrown exception unwinds through C++ frames, which costs a lot on the Switch CPU: vs. Sonic.exe spent 25-35 ms
+   * per frame inside the scripts at 1020 MHz. Here they set `nxStop` (1 break, 2 continue, 3 return) and return
+   * null; a block stops at the first expression that set it, a loop clears break/continue and passes a return up,
+   * and exprReturn clears it and hands back `returnValue`. Same results as stock: the value of a function without a
+   * return is still its last expression, and a break or continue outside a loop still fails ("Invalid break").
+   * Disable with -Dnx_hscript_exceptions for A/B tests.
+   */
+  public static function hscriptControlFlow():Array<Field>
+  {
+    if (!Context.defined('switch') || Context.defined('nx_hscript_exceptions')) return null;
+    var fields:Array<Field> = Context.getBuildFields();
+    var pos = Context.currentPos();
+    fields.push({name: 'nxStop', access: [], kind: FVar(macro :Int, macro 0), pos: pos});
+
+    var bodies:Map<String, Expr> = [
+      'exprReturn' => macro {
+        var v:Dynamic = expr(e);
+        var stop:Int = nxStop;
+        nxStop = 0;
+        if (stop == 3)
+        {
+          v = returnValue;
+          returnValue = null;
+        }
+        else if (stop == 1) throw "Invalid break";
+        else if (stop == 2) throw "Invalid continue";
+        return v;
+      },
+      'whileLoop' => macro {
+        var old = declared.length;
+        while (expr(econd) == true)
+        {
+          expr(e);
+          if (nxStop != 0)
+          {
+            if (nxStop == 2) nxStop = 0;
+            else
+            {
+              if (nxStop == 1) nxStop = 0;
+              break;
+            }
+          }
+        }
+        restore(old);
+      },
+      'doWhileLoop' => macro {
+        var old = declared.length;
+        do
+        {
+          expr(e);
+          if (nxStop != 0)
+          {
+            if (nxStop == 2) nxStop = 0;
+            else
+            {
+              if (nxStop == 1) nxStop = 0;
+              break;
+            }
+          }
+        }
+        while (expr(econd) == true);
+        restore(old);
+      },
+      'forLoop' => macro {
+        var old = declared.length;
+        declared.push({n: n, old: locals.get(n)});
+        var it = makeIterator(expr(it));
+        while (it.hasNext())
+        {
+          locals.set(n, {r: it.next()});
+          expr(e);
+          if (nxStop != 0)
+          {
+            if (nxStop == 2) nxStop = 0;
+            else
+            {
+              if (nxStop == 1) nxStop = 0;
+              break;
+            }
+          }
+        }
+        restore(old);
+      },
+      'forKeyValueLoop' => macro {
+        var old = declared.length;
+        declared.push({n: vk, old: locals.get(vk)});
+        declared.push({n: vv, old: locals.get(vv)});
+        var it = makeKeyValueIterator(expr(it));
+        while (it.hasNext())
+        {
+          var v = it.next();
+          locals.set(vk, {r: v.key});
+          locals.set(vv, {r: v.value});
+          expr(e);
+          if (nxStop != 0)
+          {
+            if (nxStop == 2) nxStop = 0;
+            else
+            {
+              if (nxStop == 1) nxStop = 0;
+              break;
+            }
+          }
+        }
+        restore(old);
+      },
+    ];
+    // The stock bodies these replace: they must still be the throwing versions.
+    var stockMarks:Map<String, String> = [
+      'exprReturn' => 'SReturn',
+      'whileLoop' => 'loopRun',
+      'doWhileLoop' => 'loopRun',
+      'forLoop' => 'loopRun',
+      'forKeyValueLoop' => 'loopRun',
+    ];
+    var replaced:Map<String, Bool> = [];
+    var caseCount:Map<String, Int> = ['EBlock' => 0, 'EBreak' => 0, 'EContinue' => 0, 'EReturn' => 0];
+    for (field in fields)
+    {
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          if (bodies.exists(field.name))
+          {
+            if (ExprTools.toString(f.expr).indexOf(stockMarks.get(field.name)) == -1)
+              Context.fatalError('NXLibraryPatches: polymod Interp.${field.name} no longer has its stock ${stockMarks.get(field.name)}. Update hscriptControlFlow for this polymod version.', pos);
+            f.expr = bodies.get(field.name);
+            replaced.set(field.name, true);
+          }
+          else if (field.name == 'expr')
+          {
+            f.expr = rewriteHscriptCases(f.expr, caseCount);
+          }
+        default:
+      }
+    }
+    for (name in bodies.keys())
+      if (!replaced.exists(name)) Context.fatalError('NXLibraryPatches: polymod Interp.$name not found. Update hscriptControlFlow for this polymod version.', pos);
+    for (name => count in caseCount)
+      if (count != 1) Context.fatalError('NXLibraryPatches: expected exactly one stock case $name in polymod Interp.expr, found $count. Update hscriptControlFlow for this polymod version.', pos);
+    Context.getLocalClass().get().meta.add(':nxHscriptFlow', [], pos);
+    return fields;
+  }
+
+  /**
+   * polymod.hscript._internal.PolymodScriptClass.findVar: remember the names that are not variables of the script
+   * (INC-74). Interp asks findVar for every identifier a scripted class reads or writes (locals, imports such as
+   * FlxG or Math, functions), to see whether it is a property with a getter or setter. buildCaches already put every
+   * variable of the class in _cachedVarDecls, so for any other name the stock fallback loops over all the fields of
+   * the script, comparing names, and finds nothing, again on every access. Here a name that the loop did not find is
+   * remembered per instance and answered at once next time. The class fields never change after parsing, so the
+   * results are the same. Disable with -Dnx_hscript_findvar_scan.
+   */
+  public static function hscriptVarMisses():Array<Field>
+  {
+    if (!Context.defined('switch') || Context.defined('nx_hscript_findvar_scan')) return null;
+    var fields:Array<Field> = Context.getBuildFields();
+    var pos = Context.currentPos();
+    var found:Int = 0;
+    for (field in fields)
+    {
+      if (field.name != 'findVar') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          var stock:String = ExprTools.toString(f.expr);
+          for (mark in ['_cachedVarDecls.exists(name)', 'if (cacheOnly) return null', 'for (f in _c.fields)', 'case KVar(v)', 'AStatic'])
+            if (stock.indexOf(mark) == -1)
+              Context.fatalError('NXLibraryPatches: polymod PolymodScriptClass.findVar changed ("$mark" missing). Update hscriptVarMisses for this polymod version.', pos);
+          f.expr = macro {
+            if (_cachedVarDecls != null && _cachedVarDecls.exists(name)) return _cachedVarDecls.get(name);
+            if (cacheOnly) return null;
+            if (nxVarMisses.exists(name)) return null;
+            for (f in _c.fields)
+            {
+              if (f.name == name)
+              {
+                switch (f.kind)
+                {
+                  case KVar(v):
+                    if (excludeStatic && f.access.contains(AStatic)) return null;
+                    _cachedVarDecls?.set(name, v);
+                    return v;
+                  case _:
+                }
+              }
+            }
+            nxVarMisses.set(name, true);
+            return null;
+          };
+          found++;
+        default:
+      }
+    }
+    if (found != 1) Context.fatalError('NXLibraryPatches: polymod PolymodScriptClass.findVar not found. Update hscriptVarMisses.', pos);
+    fields.push({name: 'nxVarMisses', access: [APrivate], kind: FVar(macro :Map<String, Bool>, macro new Map<String, Bool>()), pos: pos});
+    return fields;
+  }
+
+  // What each stock case of Interp.expr must contain (the throwing versions this patch replaces).
+  static final STOCK_HSCRIPT_CASES:Map<String, Array<String>> = [
+    'EBlock' => ['for (e in exprs)', 'restore(old)', 'return v'],
+    'EBreak' => ['throw SBreak'],
+    'EContinue' => ['throw SContinue'],
+    'EReturn' => ['returnValue = ', 'throw SReturn'],
+  ];
+
+  static function rewriteHscriptCases(e:Expr, count:Map<String, Int>):Expr
+  {
+    switch (e.expr)
+    {
+      case ESwitch(subject, cases, def):
+        for (c in cases)
+        {
+          if (c.values.length != 1) continue;
+          var name:String = switch (c.values[0].expr)
+          {
+            case EConst(CIdent(n)): n;
+            case ECall({expr: EConst(CIdent(n))}, _): n;
+            default: null;
+          };
+          if (name == null || !STOCK_HSCRIPT_CASES.exists(name) || c.expr == null) continue;
+          var stock:String = ExprTools.toString(c.expr);
+          var isStock:Bool = true;
+          for (mark in STOCK_HSCRIPT_CASES.get(name))
+            if (stock.indexOf(mark) == -1) isStock = false;
+          if (!isStock) continue;
+          count.set(name, count.get(name) + 1);
+          c.expr = switch (name)
+          {
+            case 'EBlock': macro {
+                var old = declared.length;
+                var v = null;
+                for (e in exprs)
+                {
+                  v = expr(e);
+                  if (nxStop != 0) break;
+                }
+                restore(old);
+                return v;
+              };
+            case 'EBreak': macro {
+                nxStop = 1;
+                return null;
+              };
+            case 'EContinue': macro {
+                nxStop = 2;
+                return null;
+              };
+            default: macro {
+                returnValue = e == null ? null : expr(e);
+                nxStop = 3;
+                return null;
+              };
+          };
+        }
+        return {expr: ESwitch(rewriteHscriptCases(subject, count), cases, def), pos: e.pos};
+      default:
+        return ExprTools.map(e, (sub) -> rewriteHscriptCases(sub, count));
+    }
+  }
+
   static function removeLodBias(e:Expr, count:Array<Int>):Expr
   {
     return switch (e.expr)

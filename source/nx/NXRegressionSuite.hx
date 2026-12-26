@@ -630,6 +630,50 @@ class NXRegressionSuite
    * checkpoint after every round logs [PLAYTHROUGH], [HEAP], [CACHE] and [LIVE] lines; [NXMemoryGuard] gives the heap
    * in use after each load.
    */
+  /**
+   * PERF_SONGS=<song>[:<variation>[:<difficulty>]],...: each song played once to the end from Freeplay, with its music
+   * and botplay, with nx.NXFrameProfiler on (logs/frameprof.log: a line every 2 s and a SUMMARY per song). The scenes
+   * for performance work: measure, change one thing, measure again in the same conditions.
+   */
+  public static function startPerfSongs(spec:String):Void
+  {
+    NXFrameProfiler.enable();
+    // What a player sees: no FPS/RAM counter (it costs time of its own).
+    funkin.Preferences.debugDisplay = funkin.ui.debug.FunkinDebugDisplay.DebugDisplayMode.Off;
+    NXDevTools.setBotplay(true);
+    captureSongFrames = false;
+    fullLength = true;
+    skipConversations = true;
+    continueOnFail = true;
+    playedCharts = [];
+    chartReports = [];
+    steps = [];
+    for (entry in spec.toLowerCase().split(','))
+    {
+      var parts:Array<String> = entry.split(':');
+      var songId:String = parts[0];
+      if (songId == '') continue;
+      var variation:String = parts.length > 1 && parts[1] != '' ? parts[1] : Constants.DEFAULT_VARIATION;
+      var difficulty:String = parts.length > 2 && parts[2] != '' ? parts[2] : 'hard';
+      steps.push(
+        {
+          name: 'Perf: $songId ($variation, $difficulty) to the end',
+          covers: "Performance",
+          timeout: 900,
+          enter: () -> {
+            repeatRestarted = false;
+            launchFreeplayChart(songId, variation, difficulty);
+          },
+          poll: () -> perfRound()
+        });
+    }
+    results = [];
+    index = -1;
+    running = true;
+    trace('[AUTOTEST] PERF_SONGS: $spec');
+    nextStep();
+  }
+
   public static function startRepeatSong(spec:String):Void
   {
     var parts:Array<String> = spec.toLowerCase().split(':');
@@ -679,6 +723,41 @@ class NXRegressionSuite
   static var repeatRestarted:Bool = false;
 
   /** One REPEAT_SONG round once the song plays: 0 = jump to the end, 1 = reload it and then end, 2 = leave mid-song. */
+  /**
+   * PERF_SONGS: the song plays to its natural end. Only what comes before it (dialogue, an opening cutscene) is
+   * skipped; videos during the song are part of what is measured.
+   */
+  static function perfRound():Null<Bool>
+  {
+    if (findResults() != null)
+    {
+      if (now() - mark > 1.5)
+      {
+        tapAccept();
+        mark = now();
+      }
+      return null;
+    }
+    var ps = PlayState.instance;
+    if (ps == null || !songPlaying())
+    {
+      if (phase >= 1 && ps == null && !Std.isOfType(FlxG.state, LoadingState)) return true;
+      if (phase == 0)
+      {
+        if (ps != null && ps.currentConversation != null) ps.currentConversation.skipConversation();
+        if (NXVideoPlayer.isCutscenePlaying() && now() - mark > 2.0) NXVideoPlayer.finishCutscene();
+      }
+      return null;
+    }
+    if (phase == 0)
+    {
+      phase = 1;
+      mark = now();
+      if (continueOnFail) startChartReport(ps);
+    }
+    return null;
+  }
+
   static function repeatRound(songId:String, mode:Int):Null<Bool>
   {
     if (findResults() != null)

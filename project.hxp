@@ -1045,7 +1045,10 @@ class Project extends HXProject
 
     // Enable stack trace tracking. Good for debugging but has a (minor) performance impact.
     setHaxedef("HXCPP_CHECK_POINTER");
-    setHaxedef("HXCPP_STACK_LINE");
+    // Switch (INC-74): no per-statement line tracking. It writes the line number on every statement the game and the
+    // script interpreter run, measurable on the console's CPU; crash reports keep the function names (STACK_TRACE)
+    // and native addresses (decode_switch_crash.py). -Dnx_stack_line puts it back.
+    if (!isSwitch() || hasDefine("nx_stack_line")) setHaxedef("HXCPP_STACK_LINE");
     setHaxedef("HXCPP_STACK_TRACE");
     setHaxedef("hscriptPos");
 
@@ -1103,6 +1106,7 @@ class Project extends HXProject
       if (isSwitchNativeVideo()) configureSwitchNativeVideo();
       if (isSwitchSdAssets()) configureSwitchSdAssets();
       configureSwitchGpuChipset();
+      configureSwitchIoProfile();
     }
   }
 
@@ -1188,6 +1192,9 @@ class Project extends HXProject
     // Switch: no GL_TEXTURE_LOD_BIAS in sampler state changes; the context is OpenGL ES, where it raises GL_INVALID_ENUM
     // (the 0x500 seen every frame). -Dnx_stock_lod_bias keeps OpenFL's call.
     if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.glesSamplerState())', 'openfl.display3D.textures.TextureBase')");
+    // HScript return/break/continue without C++ exceptions (INC-74): the mod scripts' biggest cost on Switch.
+    if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.hscriptControlFlow())', 'polymod.hscript._internal.Interp')");
+    if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.hscriptVarMisses())', 'polymod.hscript._internal.PolymodScriptClass')");
     // Switch: OpenFL's mask shaders. The fork starts their sources with #pragma header, but they extend the plain Shader,
     // which has no header, so the GL program had no declarations and the game closed the first time a mask was drawn
     // (INC-70). These are the declarations of the official OpenFL 9.5.2 sources, as headers on the constructor (where
@@ -1866,6 +1873,18 @@ class Project extends HXProject
     setHaxedef("NX_GPU_CHIPSET_FIX");
     var libs:String = config.getString("switch.libs", "");
     config.set("switch.libs", (libs == "" ? "" : libs + ",") + "nx -Xlinker --wrap=nouveau_device_new");
+  }
+
+  /**
+   * Test builds: fread goes through nx.NXFrameProfiler, which counts the time the main thread spends reading files
+   * (SD card) per frame. Public builds read as always.
+   */
+  function configureSwitchIoProfile():Void
+  {
+    if (!(hasDefine("NX_DEV_TOOLS") || this.haxedefs.exists("NX_DEV_TOOLS"))) return;
+    setHaxedef("NX_IO_PROFILE");
+    var libs:String = config.getString("switch.libs", "");
+    config.set("switch.libs", (libs == "" ? "" : libs + ",") + "nx -Xlinker --wrap=fread");
   }
 
   function configureSwitchNativeVideo():Void

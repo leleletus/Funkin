@@ -1077,7 +1077,13 @@ class PlayState extends MusicBeatSubState
   {
     if (criticalFailure) return;
 
+    #if (switch && NX_DEV_TOOLS)
+    var nxZone:Float = nx.NXFrameProfiler.zoneStart();
+    #end
     super.update(elapsed);
+    #if (switch && NX_DEV_TOOLS)
+    nx.NXFrameProfiler.zoneEnd(nx.NXFrameProfiler.ZONE_SUPER, nxZone);
+    #end
 
     updateHealthBar();
     updateScoreText();
@@ -1526,7 +1532,13 @@ class PlayState extends MusicBeatSubState
     if (isInCutscene && !disableKeys) handleCutsceneKeys(elapsed);
 
     // Moving notes into position is now done by Strumline.update().
+    #if (switch && NX_DEV_TOOLS)
+    var nxNotes:Float = nx.NXFrameProfiler.zoneStart();
+    #end
     if (!isInCutscene) processNotes(elapsed);
+    #if (switch && NX_DEV_TOOLS)
+    nx.NXFrameProfiler.zoneEnd(nx.NXFrameProfiler.ZONE_NOTES, nxNotes);
+    #end
 
     #if mobile
     if ((VideoCutscene.isPlaying() || isInCutscene) && !pauseButton.visible) pauseButton.visible = true;
@@ -1719,6 +1731,9 @@ class PlayState extends MusicBeatSubState
     // ORDER: Module, Song, Events, Notes, Stage, Conversation, Characters
     // Modules should get the first chance to cancel the event.
 
+    #if (switch && NX_DEV_TOOLS)
+    var nxScripts:Float = nx.NXFrameProfiler.scriptsStart();
+    #end
     // super.dispatchEvent(event) dispatches event to module scripts.
     super.dispatchEvent(event);
     // Dispatch event to song script.
@@ -1738,6 +1753,9 @@ class PlayState extends MusicBeatSubState
 
     // Dispatch event to character script(s).
     if (currentStage != null) currentStage.dispatchToCharacters(event);
+    #if (switch && NX_DEV_TOOLS)
+    nx.NXFrameProfiler.scriptsEnd(nxScripts);
+    #end
   }
 
   /**
