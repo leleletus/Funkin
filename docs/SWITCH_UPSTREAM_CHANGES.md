@@ -270,6 +270,11 @@ En GitHub, la 0.8.6 aparece como "Latest" porque la 0.8.7 (igual que la 0.8.5) s
 | **Assets reorganizados**: el submódulo pasa de `preload/`, `shared/`, `songs/`... a `gameplay/`, `ui/`, `exclude/` (`c779466f80`, 514 commits) | Funkin.assets | Rompe rutas del instalador (`gen_asset_manifest.py`, manifiestos), del convertidor de la 3DS y de los mods antiguos. Rehacer listas y comprobar `Paths`. |
 | Semana 8 | — | No aparece en los repositorios públicos (ni datos de nivel ni canciones); puede llegar solo con la versión publicada. |
 
+**Revisión del 2026-12-26** (82 commits más en la rama; `lime` `0cdce151aa` y `openfl` `c8c2056570` con SDL y miniaudio más nuevos, `IntroSubState`/`AttractState` con `FunkinVideoSprite`, ajustes de BGFX). **polymod** pasa de `acfdc2e` a `74015274bf` (373 commits): ejecución de funciones de script "con ámbito local", comprobación de acceso a campos privados (`@:privateAccess`, `@:allow`, `@:access`), interfaces, funciones `dynamic`. Para Switch:
+
+- Los parches del intérprete de INC-74 (`NXLibraryPatches.hscriptControlFlow` y `hscriptVarMisses`, ver `SWITCH_PERFORMANCE.md`) buscan el código exacto de polymod y **harán fallar la compilación** si cambió: es lo esperado. Hay que releer `Interp.expr`/`resolve`/`assignValue`/`get`/`set` y `PolymodScriptClass.findVar`/`superHasField`, adaptar cada parche (o quitarlo si polymod ya lo resuelve) y volver a medir con `PERF_SONGS=triple-trouble,final-escape` a relojes de serie (referencia: 60,2 y 55,4 fps con la build 50).
+- Las comprobaciones de acceso privado añaden trabajo a cada lectura de campo de un script: medir antes y después, y si pesan, aplicar la misma técnica (resultado por clase y campo).
+
 Cuando salga el tag: `tools/nx-tools/update_upstream.py status`, después `merge`, y añadir aquí la sección de esa versión.
 
 ## Plantilla para la próxima versión

@@ -198,6 +198,7 @@ class NXPerformance
     lastDockedState = NXMain.IS_DOCKED;
     NXClocks.init();
     NXSwitch2.init();
+    NXGlThread.init();
     applyResolutionMode(Preferences.switchResolutionMode);
     updatePerfHud();
     NXTextureMemory.init();

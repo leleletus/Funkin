@@ -24,7 +24,7 @@ Actúa como **Lead C++/Haxe Engine Architect** del port de **Friday Night Funkin
    - El repositorio solo contiene código, herramientas y documentación del port: nada de archivos de configuración de herramientas externas en la raíz, y commits, tags y releases sin firmas automáticas ni líneas `Co-Authored-By`. Toda la documentación vive en `docs/`.
    - Todo cambio, rama y tag se sube al remoto `personal`. Nada debe quedar solo en local.
 5. **Citron**
-   - Cerrar siempre el emulador al terminar cada prueba (consume ~10 GB de RAM). Comprobar con `ps -eo pid,comm | awk '$2=="citron"'`.
+   - Cerrar siempre el emulador al terminar cada prueba (Citron se sustituyó por Lichii, `~/Applications/lichii*.AppImage`; `run_citron_autotest.sh` lo usa si está instalado) (consume ~10 GB de RAM). Comprobar con `ps -eo pid,comm | awk '$2=="citron"'`.
    - No recompilar mientras Citron está ejecutando el `.nro`.
    - Si una compilación se queda parada sin ningún `cc1plus` corriendo, es un error de C++ que hxcpp no muestra con varios hilos (INC-62): matarla y relanzarla con `-DHXCPP_COMPILE_THREADS=1`. El código C nuevo (por ejemplo `source/nx/installer/`) se compila antes a mano en modo estricto (`-std=c++11`, sin funciones GNU como `strdup`).
 
@@ -60,6 +60,7 @@ Actúa como **Lead C++/Haxe Engine Architect** del port de **Friday Night Funkin
 | `tools/nx-tools/switch2/build_switch2.sh` (`DEV=1` build de pruebas, `ASSETS=<carpeta>` escribe los assets oficiales) | **Build de Switch 2** (kaiHEN). Compila en una copia aparte (`~/switch-builds/switch2/Funkin-s2`, sigue el HEAD de `nx-develop`: hacer commit antes) para no pisar el build de Switch 1. Resultado: `Funkin-s2/export/release/switch/bin/Funkin-sd.nro`, publicado como `Funkin-Switch2.nro`. Detalle: `docs/SWITCH2.md`. |
 | `tools/nx-tools/switch2/make_overlay.sh` | devkitPro superpuesto para Switch 2 a partir de la imagen de podman `ounce-devkit` (no instalar el repositorio `[ounce]` en el sistema: rompe el build de Switch 1). Volver a correrlo tras actualizar la imagen. |
 | `python3 tools/nx-tools/review_forks.py` (`--patch <sha>`) | Lo que tienen los forks del repositorio y el port no; las decisiones quedan en `docs/SWITCH_FORKS.md`. |
+| `PERF_SONGS=<canción>,...` en `autotest.cfg` + `logs/frameprof.log` | Rendimiento: cada canción entera con su música; desglose por imagen (lógica, dibujado, OpenGL, GPU, espera), por núcleo, lecturas de la SD, GC y perfil por muestreo de funciones (`PROFILE`). Método y resultados en `docs/SWITCH_PERFORMANCE.md`. Medir a relojes de serie: la consola del responsable tiene overclock global en horizon-oc (ver ese documento). |
 | `python3 tools/nx-tools/decode_switch_crash.py [log]` | Traduce backtraces nativos (Citron o Atmosphère) a funciones con `aarch64-none-elf-addr2line`. |
 | `./tools/nx-tools/check_ogg_overflow.sh` | Verifica que ningún `.ogg` desborde el decodificador de lime-nx (INC-37). |
 | `python3 tools/nx-tools/prepare_switch_assets.py` | Genera las cinemáticas de Switch desde los vídeos oficiales (lo ejecuta `project.hxp` automáticamente). |

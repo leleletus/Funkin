@@ -49,7 +49,7 @@ Con el overclock global de la consola (CPU 1963 MHz) la misma lógica tarda la m
 
 ## 3. Cambios probados
 
-Todas a relojes de serie, en la misma consola y condiciones. FPS medios de la canción entera.
+Todas a relojes de serie, en la misma consola y condiciones. FPS medios de la canción entera. Repetibilidad: la build 6 medida dos veces dio 60,2/55,4 y 60,2/55,2 fps.
 
 | Cambio | Interruptor | Triple Trouble | Final Escape | Decisión |
 |---|---|---|---|---|
@@ -58,6 +58,8 @@ Todas a relojes de serie, en la misma consola y condiciones. FPS medios de la ca
 | 2. + caché de nombres que no son variables del script (`NXLibraryPatches.hscriptVarMisses`) | `-Dnx_hscript_findvar_scan` | **42,2 fps** (`scr` 15,0, >34 ms 3,3 %, p95 33 ms) | **38,4 fps** (`scr` 17,8, p95 42 ms) | se queda |
 | 4. + `superHasField` con un conjunto en vez de `indexOf` sobre los cientos de campos del padre, y nombres que acaban en un campo estático del script (las constantes `static final` de los mods) recordados por clase en `Interp.resolve` (antes: tres búsquedas lineales y dos excepciones por lectura) | `-Dnx_hscript_super_scan`, `-Dnx_hscript_static_scan` | **51,6 fps** (`scr` 9,9 ms, >34 ms 0,9 %) | **39,9 fps** (`scr` 16,7) | se queda |
 | 5. + en `assignValue`, el recorrido de todas las importaciones del script en cada `local.campo = valor` solo si el nombre es el de una importación (`applyHscriptImportNames`); la prueba mide la memoria 1 de cada 10 imágenes | `-Dnx_hscript_import_scan` | **59,8 fps** (`scr` 7,0 ms, >34 ms 0,3 %, p95 20 ms; 61 fps hasta el segundo 300, 54-57 en la fase final) | **53,4 fps** (`scr` 8,9, p95 25 ms; 59-61 al principio, 39-50 en el último tercio) | se queda |
+| 6. + en `get`/`set`, la lista negra de campos estáticos (un `ObjectMap` cuyas claves son clases) no se consulta para instancias (`applyHscriptStaticBlacklist`) | `-Dnx_hscript_static_blacklist_scan` | **60,2 fps** (`scr` 6,6 ms, p95 19 ms, p99 23 ms) | **55,4 fps** (`scr` 8,3, p95 24 ms) | se queda |
+| 7. + glthread de Mesa en Switch 1 (`nx.NXGlThread`, variable `mesa_glthread` antes del contexto) | `glthread=true` en `nx_devtools.cfg` | 60,4 fps (sin él 60,2; `ren` 4,6 igual, núcleos 1 y 2 igual de parados) | 55,7 fps (sin él 55,4) | **sin efecto: apagado** (el driver de Switch 1 no lo aplica o su hilo cae en el núcleo 0; en Switch 2, con Zink, sí sirve) |
 | 3b. + operadores sin mapa ni cierre y nombre de tipo por clase en `get`/`set` (`applyHscriptFastOps`) | `-Dnx_hscript_slow_ops` | 41,6 fps (1+2: 42,2) | 37,9 fps (1+2: 38,4) | **sin ganancia en consola: descartado** (en el PC, con el intérprete de `eval`, el mismo cambio era 2,4 veces más rápido: en C++ la búsqueda en el mapa ya era barata) |
 | 3a. + sin `HXCPP_STACK_LINE` (número de línea por sentencia) | — | 43,1 fps en los mismos 171 s en que 1+2 daba 44,2 (`scr` 15,0 frente a 14,9) | 37,7 fps (1+2: 38,4) | **sin ganancia: descartado**, se deja como el juego oficial (líneas en los informes de error) |
 
