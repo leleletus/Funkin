@@ -348,6 +348,9 @@ class NXFrameProfiler
   static var writer:Null<sys.thread.Deque<String>> = null;
   #end
 
+  /** Test scenarios: while set, everything counts as one "song" with this name (its own SUMMARY and PROFILE). */
+  public static var captureLabel:Null<String> = null;
+
   public static function enable():Void
   {
     #if (switch && cpp && NX_DEV_TOOLS)
@@ -473,6 +476,7 @@ class NXFrameProfiler
 
   static function where():String
   {
+    if (captureLabel != null) return captureLabel + '@';
     var ps = funkin.play.PlayState.instance;
     if (ps != null)
     {

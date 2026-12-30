@@ -83,4 +83,26 @@ class NXAudioNative
     return 0;
     #end
   }
+
+  /**
+   * Stops the audio thread from mixing until releaseMixer(): keep it for a few OpenAL calls only (NXVocalSync).
+   * @return The SDL device id to give back (0 if none was found).
+   */
+  public static function holdMixer():Int
+  {
+    #if (switch && cpp)
+    var id:Int = untyped __cpp__('(int)nx_findOpenAudioDevice()');
+    if (id != 0) untyped __cpp__('SDL_LockAudioDevice((SDL_AudioDeviceID){0})', id);
+    return id;
+    #else
+    return 0;
+    #end
+  }
+
+  public static function releaseMixer(id:Int):Void
+  {
+    #if (switch && cpp)
+    if (id != 0) untyped __cpp__('SDL_UnlockAudioDevice((SDL_AudioDeviceID){0})', id);
+    #end
+  }
 }

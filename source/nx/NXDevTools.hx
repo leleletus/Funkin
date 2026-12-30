@@ -91,6 +91,12 @@ class NXDevTools
               cfgVideoBackend = (raw == 'ffmpeg') ? 'ffmpeg' : 'sheets';
             case 'video_simd':
               cfgVideoSimd = value;
+            case 'group_vocals_miss_mute':
+              funkin.play.PlayState.groupVocalsMissMute = value;
+            case 'vocal_align':
+              NXVocalSync.enabled = value;
+            case 'freeplay_prefetch':
+              NXImagePrefetch.enabled = value;
             case 'frame_profiler':
               cfgFrameProfiler = value;
             case 'frame_pacing':
@@ -170,7 +176,7 @@ class NXDevTools
   public static function isBotplayOn():Bool
   {
     init();
-    if (NXAutoTest.isActive()) return true;
+    if (NXAutoTest.isActive()) return !NXHumanPlayer.isOn();
     if (botplayOverride != null) return botplayOverride;
     return cfgBotplayStart || NXAutoTest.isActive();
   }

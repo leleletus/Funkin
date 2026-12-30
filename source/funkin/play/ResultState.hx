@@ -156,6 +156,9 @@ class ResultState extends MusicBeatSubState
   override function create():Void
   {
     if (FlxG.sound.music != null) FlxG.sound.music.stop();
+    #if switch
+    nx.NXImagePrefetch.prepare('results', 1.5);
+    #end
 
     // We need multiple cameras so we can put one at an angle.
     cameraScroll.canvas.rotation = -3.8;

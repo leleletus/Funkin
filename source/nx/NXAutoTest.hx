@@ -172,7 +172,17 @@ class NXAutoTest
       }
       else if (scenario.indexOf("PERF_SONGS=") != -1)
       {
-        NXRegressionSuite.startPerfSongs(scenario.substr(scenario.indexOf("PERF_SONGS=") + "PERF_SONGS=".length).split(" ")[0]);
+        #if NX_DEV_TOOLS
+        if (scenario.indexOf(" HUMAN") != -1) NXHumanPlayer.enable();
+        // The vocals and the instrumental started 30 ms apart; NOALIGN leaves them like that.
+        if (scenario.indexOf(" RACE") != -1) NXVocalSync.testDelay = 0.03;
+        if (scenario.indexOf(" NOALIGN") != -1) NXVocalSync.enabled = false;
+        #end
+        NXRegressionSuite.startPerfSongs(scenario.substr(scenario.indexOf("PERF_SONGS=") + "PERF_SONGS=".length).split(" ")[0], scenario.indexOf(" HUMAN") == -1);
+      }
+      else if (scenario.indexOf("FREEPLAY_ENTRY") != -1)
+      {
+        NXRegressionSuite.startFreeplayEntry();
       }
       else if (scenario.indexOf("REPEAT_SONG=") != -1)
       {
@@ -339,7 +349,7 @@ class NXAutoTest
     }
 
     if (currentScenario.indexOf("REGRESSION") != -1 || currentScenario.indexOf("SOAK") != -1 || currentScenario.indexOf("AUDIO_STARVE") != -1
-      || currentScenario.indexOf("AUDIO_DRIVER_STALL") != -1 || currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("PERF_SONGS") != -1 || currentScenario.indexOf("CUTSCENE_SKIP") != -1
+      || currentScenario.indexOf("AUDIO_DRIVER_STALL") != -1 || currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("PERF_SONGS") != -1 || currentScenario.indexOf("FREEPLAY_ENTRY") != -1 || currentScenario.indexOf("CUTSCENE_SKIP") != -1
       || currentScenario.indexOf("INC49_REPRO") != -1 || currentScenario.indexOf("MEMORY_BUDGET") != -1)
     {
       NXRegressionSuite.update();

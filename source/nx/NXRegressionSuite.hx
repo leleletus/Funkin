@@ -635,12 +635,12 @@ class NXRegressionSuite
    * and botplay, with nx.NXFrameProfiler on (logs/frameprof.log: a line every 2 s and a SUMMARY per song). The scenes
    * for performance work: measure, change one thing, measure again in the same conditions.
    */
-  public static function startPerfSongs(spec:String):Void
+  public static function startPerfSongs(spec:String, botplay:Bool = true):Void
   {
     NXFrameProfiler.enable();
     // What a player sees: no FPS/RAM counter (it costs time of its own).
     funkin.Preferences.debugDisplay = funkin.ui.debug.FunkinDebugDisplay.DebugDisplayMode.Off;
-    NXDevTools.setBotplay(true);
+    NXDevTools.setBotplay(botplay);
     captureSongFrames = false;
     fullLength = true;
     skipConversations = true;
@@ -722,6 +722,77 @@ class NXRegressionSuite
     nextStep();
   }
 
+  /**
+   * FREEPLAY_ENTRY: Freeplay opened from the main menu several times, in turns with its images prefetched
+   * (NXImagePrefetch) and without. Logs [FREEPLAY_ENTRY] with the frozen time of each entry (frames over 34 ms).
+   */
+  public static function startFreeplayEntry():Void
+  {
+    NXFrameProfiler.enable();
+    funkin.Preferences.debugDisplay = funkin.ui.debug.FunkinDebugDisplay.DebugDisplayMode.Off;
+    continueOnFail = true;
+    playedCharts = [];
+    chartReports = [];
+    steps = [];
+    // The first one only warms up the file caches.
+    for (round in 0...7)
+    {
+      var prefetch:Bool = round % 2 == 1;
+      steps.push(
+        {
+          name: 'Freeplay entry ${round} (${round == 0 ? "warm up" : prefetch ? "prefetched" : "as before"})',
+          covers: "Performance",
+          timeout: 30,
+          enter: () -> {
+            NXImagePrefetch.enabled = prefetch;
+            NXImagePrefetch.drop();
+            entryFrozen = entryWorst = 0;
+            FlxG.switchState(() -> new funkin.ui.mainmenu.MainMenuState());
+          },
+          poll: () -> freeplayEntryRound(round, prefetch)
+        });
+    }
+    results = [];
+    index = -1;
+    running = true;
+    trace('[AUTOTEST] FREEPLAY_ENTRY: ${steps.length} entries');
+    nextStep();
+  }
+
+  static var entryFrozen:Float = 0;
+  static var entryWorst:Float = 0;
+  static var entryLast:Float = 0;
+
+  static function freeplayEntryRound(round:Int, prefetch:Bool):Null<Bool>
+  {
+    var menu = Std.downcast(FlxG.state, funkin.ui.mainmenu.MainMenuState);
+    switch (phase)
+    {
+      case 0:
+        if (menu == null) return null;
+        phase = 1;
+        mark = now();
+      case 1:
+        // What a person takes to choose Freeplay.
+        if (now() - mark < 2.0) return null;
+        phase = 2;
+        mark = entryLast = now();
+        NXFrameProfiler.captureLabel = 'freeplay-entry-$round-${prefetch ? "prefetched" : "as-before"}';
+        @:privateAccess for (item in menu.menuItems.members) if (item.name == 'freeplay') item.callback();
+      case 2:
+        var ms:Float = (now() - entryLast) * 1000;
+        entryLast = now();
+        if (ms > 34) entryFrozen += ms;
+        if (ms > entryWorst) entryWorst = ms;
+        if (now() - mark > 1.4) NXFrameProfiler.captureLabel = null;
+        if (now() - mark < 3.5) return null;
+        NXDeepTrace.writeEntry('PERF',
+          '[FREEPLAY_ENTRY] $round prefetch=$prefetch: worst frame ${Math.round(entryWorst)} ms, frozen ${Math.round(entryFrozen)} ms');
+        return true;
+    }
+    return null;
+  }
+
   static var repeatRestarted:Bool = false;
 
   /** One REPEAT_SONG round once the song plays: 0 = jump to the end, 1 = reload it and then end, 2 = leave mid-song. */
@@ -729,17 +800,22 @@ class NXRegressionSuite
    * PERF_SONGS: the song plays to its natural end. Only what comes before it (dialogue, an opening cutscene) is
    * skipped; videos during the song are part of what is measured.
    */
+  static var resultsSince:Float = -1;
+
   static function perfRound():Null<Bool>
   {
     if (findResults() != null)
     {
-      if (now() - mark > 1.5)
+      // A person reads the results first (NXImagePrefetch works meanwhile).
+      if (resultsSince < 0) resultsSince = now();
+      if (now() - mark > 1.5 && now() - resultsSince > 8)
       {
         tapAccept();
         mark = now();
       }
       return null;
     }
+    resultsSince = -1;
     var ps = PlayState.instance;
     if (ps == null || !songPlaying())
     {

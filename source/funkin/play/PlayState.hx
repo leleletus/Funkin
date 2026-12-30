@@ -3201,11 +3201,15 @@ class PlayState extends MusicBeatSubState
       // trace('${vocals.time}');
 
       vocals.play();
+      #if (switch && NX_DEV_TOOLS)
+      if (nx.NXVocalSync.testDelay > 0) Sys.sleep(nx.NXVocalSync.testDelay);
+      #end
     }
 
     FlxG.sound.music.play();
 
     #if switch
+    nx.NXVocalSync.align(vocals, FlxG.sound.music, 'song start');
     nx.NXAudioDiagnostics.onSongStart(FlxG.sound.music.time);
     #end
 
@@ -3256,6 +3260,7 @@ class PlayState extends MusicBeatSubState
     // and only move the vocals to the instrumental (restarting the instrumental stream stalls the mixer).
     if (vocals.playing && Math.abs(vocals.time - FlxG.sound.music.time) < 25.0)
     {
+      nx.NXVocalSync.align(vocals, FlxG.sound.music, 'resync');
       return;
     }
 
@@ -3266,6 +3271,7 @@ class PlayState extends MusicBeatSubState
       vocals.pause();
       vocals.time = vocalTargetTime;
       vocals.play();
+      nx.NXVocalSync.align(vocals, FlxG.sound.music, 'resync');
     }
     #else
     var timeToPlayAt:Float = Math.min(FlxG.sound.music.length - 1,
@@ -3592,6 +3598,9 @@ class PlayState extends MusicBeatSubState
               if (vocals != null)
               {
                 if (vocals.legacyVoiceSystem && !vocals.legacyVoiceUsesPlayer) vocals.opponentVolume = 0;
+                #if switch
+                if (!hasGroupVocals())
+                #end
                 vocals.playerVolume = 0;
               }
               #if switch
@@ -3875,7 +3884,7 @@ class PlayState extends MusicBeatSubState
     if (playSound)
     {
       var tempVocals:Bool = currentStage != null && currentStage.getBoyfriend()?.tempVocals;
-      if (vocals != null && !tempVocals) vocals.playerVolume = 0;
+      if (vocals != null && !tempVocals #if switch && !hasGroupVocals() #end) vocals.playerVolume = 0;
       #if switch
       playMissSound(0.5, 0.6);
       #else
@@ -3921,7 +3930,7 @@ class PlayState extends MusicBeatSubState
     if (event.playSound)
     {
       var tempVocals:Bool = currentStage != null && currentStage.getBoyfriend()?.tempVocals;
-      if (vocals != null && !tempVocals) vocals.playerVolume = 0;
+      if (vocals != null && !tempVocals #if switch && !hasGroupVocals() #end) vocals.playerVolume = 0;
       #if switch
       playMissSound(0.1, 0.2);
       #else
@@ -3931,6 +3940,22 @@ class PlayState extends MusicBeatSubState
   }
 
   #if switch
+  /**
+   * Test builds: `group_vocals_miss_mute=true` in nx_devtools.cfg brings back the official behaviour, to compare.
+   */
+  public static var groupVocalsMissMute:Bool = false;
+
+  /**
+   * Whether the only vocal track has everybody's voice (Spaghetti: the whole group is in the player's track and the
+   * opponent has no notes). The official game mutes the player's track until the next hit after a miss, which here
+   * silences all the singers and chops the song up (INC-75), so on Switch such a track keeps playing.
+   */
+  function hasGroupVocals():Bool
+  {
+    return !groupVocalsMissMute && vocals != null && vocals.legacyVoiceSystem && vocals.legacyVoiceUsesPlayer
+      && @:privateAccess opponentStrumline.noteData.length == 0;
+  }
+
   var lastMissSoundTime:Float = -1.0;
   static final MISS_SOUND_COOLDOWN:Float = 0.12; // 120ms cooldown to avoid OpenAL buffer exhaustion
 

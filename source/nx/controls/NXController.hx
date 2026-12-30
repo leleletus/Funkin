@@ -211,6 +211,9 @@ class NXController {
      */
     public function isPressed(key:NXControlButton):Bool {
         #if switch
+        #if NX_DEV_TOOLS
+        if (nx.NXHumanPlayer.isHolding(key)) return true;
+        #end
         return keyPressed & getHidButton(key) != 0;
         #else
         return false;

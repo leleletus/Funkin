@@ -54,13 +54,37 @@ class NXImageDecode
   #if (switch && lime_cffi && !macro)
   static var decodeMutex:sys.thread.Mutex = new sys.thread.Mutex();
 
+  /** Runs `job` with the decode mutex held (see NXImagePrefetch). */
+  public static function locked(job:Void->Void):Void
+  {
+    decodeMutex.acquire();
+    try
+    {
+      job();
+    }
+    catch (e:Dynamic)
+    {
+      decodeMutex.release();
+      throw e;
+    }
+    decodeMutex.release();
+  }
+
   @:access(lime._internal.backend.native.NativeCFFI)
   public static function loadFile(path:String):ImageBuffer
   {
     decodeMutex.acquire();
     try
     {
-      var result:ImageBuffer = decodeFileLocked(path);
+      #if NX_DEV_TOOLS
+      var start:Float = Sys.time();
+      #end
+      var result:Null<ImageBuffer> = NXImagePrefetch.take(path);
+      if (result == null) result = decodeFileLocked(path);
+      #if NX_DEV_TOOLS
+      var ms:Float = (Sys.time() - start) * 1000;
+      if (ms >= 4) NXDeepTrace.writeEntry('MEMORY', '[IMG] ${Math.round(ms)} ms $path');
+      #end
       decodeMutex.release();
       return result;
     }
@@ -89,7 +113,7 @@ class NXImageDecode
   }
 
   @:access(lime._internal.backend.native.NativeCFFI)
-  static function decodeFileLocked(path:String):ImageBuffer
+  public static function decodeFileLocked(path:String):ImageBuffer
   {
     var header:Null<ImageBuffer> = enabled ? NativeCFFI.lime_png_decode_file(path, false, emptyBuffer()) : null;
     var presized:Null<ImageBuffer> = presize(header, path);

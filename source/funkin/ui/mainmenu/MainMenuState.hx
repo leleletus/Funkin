@@ -110,6 +110,9 @@ class MainMenuState extends MusicBeatState
     #end
 
     if (!overrideMusic) playMenuMusic();
+    #if switch
+    if (!overrideMusic) nx.NXImagePrefetch.prepare('menu', 0.3);
+    #end
 
     // We want the state to always be able to begin with being able to accept inputs and show the anims of the menu items.
     persistentUpdate = true;
@@ -163,7 +166,8 @@ class MainMenuState extends MusicBeatState
     createMenuItem('freeplay', 'mainmenu/freeplay', function()
     {
       #if switch
-      funkin.FunkinMemory.purgeStageCache(null);
+      // No garbage collection: leaving the song already did it, and here it is part of the freeze (INC-75).
+      funkin.FunkinMemory.purgeStageCache(null, !nx.NXImagePrefetch.enabled);
       #end
       persistentDraw = true;
       persistentUpdate = false;

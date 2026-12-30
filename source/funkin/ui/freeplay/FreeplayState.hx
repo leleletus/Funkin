@@ -265,6 +265,10 @@ class FreeplayState extends MusicBeatSubState
 
   public function new(?params:FreeplayStateParams, ?stickers:StickerSubState)
   {
+    #if switch
+    nx.NXImagePrefetch.onFreeplayEnter();
+    #end
+
     var fetchPlayableCharacter = function():PlayableCharacter
     {
       var targetCharId = params?.character ?? rememberedCharacterId;

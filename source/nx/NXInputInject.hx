@@ -62,6 +62,14 @@ class NXInputInject
     #end
   }
 
+  /** Presses (or releases) `button` and leaves it like that. */
+  public static function push(button:Int, down:Bool):Void
+  {
+    #if (switch && cpp)
+    untyped __cpp__('nx_pushControllerButton({0}, {1})', button, down);
+    #end
+  }
+
   static function releaseLater():Void
   {
     #if (switch && cpp)

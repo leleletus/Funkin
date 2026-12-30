@@ -174,8 +174,9 @@ class FunkinMemory
    * while safeguarding UI (healthBar, icons, fonts, ui/), FlxBar, and Polymod scripts.
    * Runs Gc.run(true) and Gc.compact() to consolidate unified memory on Switch.
    * @param stageId Optional stage ID to purge. If null, purges all previous stages, cutscenes, and temporary characters.
+   * @param collect Whether to run the two full garbage collections afterwards (they freeze the game).
    */
-  public static function purgeStageCache(?stageId:String):Void
+  public static function purgeStageCache(?stageId:String, collect:Bool = true):Void
   {
     @:privateAccess
     if (FlxG.bitmap._cache == null) return;
@@ -291,8 +292,11 @@ class FunkinMemory
     }
 
     #if (cpp || neko || hl)
-    cpp.vm.Gc.run(true);
-    cpp.vm.Gc.compact();
+    if (collect)
+    {
+      cpp.vm.Gc.run(true);
+      cpp.vm.Gc.compact();
+    }
     #end
   }
 

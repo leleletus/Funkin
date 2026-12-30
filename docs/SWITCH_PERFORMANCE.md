@@ -100,7 +100,18 @@ El autor del mod siguió el informe: los scripts colocan carriles y HUD solo cua
 
 Fallo encontrado en esta prueba, en el cambio 1: una función flecha con `return` explícito, `(x) -> return v`, se lee como `return (return v)`, y el `return` exterior pisaba con `null` el valor del interior (en el original la excepción del interior corta el exterior). Devolvía `null`: en Freeplay, `BoyfriendFreeplayDJ.getRandomFlashToon()#149: Invalid access to field replace` (el filtro de los dibujos de la tele quedaba vacío). Es el único script con ese patrón (`assets/preload/scripts/players/djs/bf.hxc`; el mod no lo usa), así que las medidas siguen valiendo. Arreglado en `EReturn` (si el valor ya dejó un `nxStop` pendiente, se respeta); en PC, 16 casos nuevos de funciones flecha y los 29 anteriores dan lo mismo que el intérprete original.
 
-## 4. Pendiente
+## 4. Entrada a Freeplay (INC-75, 2026-12-30)
+
+`FREEPLAY_ENTRY` en Lichii, peor frame de cada entrada desde el menú (la primera, de calentamiento, no cuenta):
+
+| | Entradas | Peor frame |
+|---|---|---|
+| Como antes | 3 | 990, 1012, 1008 ms |
+| Imágenes adelantadas y sin recolección repetida | 3 | 824, 796, 770 ms |
+
+Lo que queda es trabajo repartido: textos (HarfBuzz, desenfoque), listados de archivos de Polymod, sombreadores, atlas del DJ. En consola (perfil del 26 de diciembre, volviendo de una canción del mod) decodificar era el 47 % del tiempo, frente al 12 % en Lichii, así que ahí la ganancia debería ser mayor; **sin medir todavía**.
+
+## 5. Pendiente
 
 - **Pausas del recolector**: una cada ~10 s en Triple Trouble (mediana 81 ms, máx. ~115 ms) y 7-9 por Spaghetti, tres de ellas en los primeros 15 s (95-155 ms), donde parece que las voces "saltan" porque la imagen se congela con el sonido corriendo. Ni repartir sus hilos (8) ni el modo generacional (9) sirven tal cual. Ideas: generacional arreglando el runtime de hxcpp (fork propio), recolecciones más pequeñas y frecuentes en vez de grandes (`__hxcpp_set_target_free_space_percentage` con valores bajos, medido), menos basura por imagen en el intérprete (arrays de argumentos, objetos de variables locales), y en Spaghetti mirar qué se crea al principio.
 - Las partes más pesadas de los scripts del mod (Final Escape a partir del segundo 210, final de Triple Trouble): informe para su autor.

@@ -255,6 +255,7 @@ class LoadingState extends MusicBeatSubState
     {
       #if switch
       FlxG.signals.preStateSwitch.addOnce(function() {
+        nx.NXImagePrefetch.drop();
         funkin.FunkinMemory.clearFreeplay();
         funkin.FunkinMemory.purgeCache(true);
         openfl.Assets.cache.clear();
