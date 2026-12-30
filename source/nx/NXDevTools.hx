@@ -97,6 +97,12 @@ class NXDevTools
               NXVocalSync.enabled = value;
             case 'freeplay_prefetch':
               NXImagePrefetch.enabled = value;
+            case 'mod_text_folders':
+              NXModTextFolders.enabled = value;
+            case 'text_shapes':
+              NXTextShapes.enabled = value;
+            case 'small_files':
+              NXSmallFiles.enabled = value;
             case 'frame_profiler':
               cfgFrameProfiler = value;
             case 'frame_pacing':

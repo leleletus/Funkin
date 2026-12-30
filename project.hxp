@@ -1192,6 +1192,12 @@ class Project extends HXProject
     // HScript return/break/continue without C++ exceptions (INC-74): the mod scripts' biggest cost on Switch.
     if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.hscriptControlFlow())', 'polymod.hscript._internal.Interp')");
     if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.hscriptVarMisses())', 'polymod.hscript._internal.PolymodScriptClass')");
+    // Installed mods without _merge/_append folders are not searched for every text file, and texts already shaped by
+    // HarfBuzz are not shaped again (INC-76): half of what Freeplay took to open on Switch 1.
+    if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.modTextFolders())', 'polymod.util.Util')");
+    if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.modTextFoldersReset())', 'polymod.backends.PolymodAssetLibrary')");
+    if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.textShapes())', 'openfl.text._internal.TextLayout')");
+    if (isSwitch()) addHaxeMacro("addMetadata('@:build(nx.macro.NXLibraryPatches.smallFiles())', 'lime.utils.AssetLibrary')");
     // Switch: OpenFL's mask shaders. The fork starts their sources with #pragma header, but they extend the plain Shader,
     // which has no header, so the GL program had no declarations and the game closed the first time a mask was drawn
     // (INC-70). These are the declarations of the official OpenFL 9.5.2 sources, as headers on the constructor (where

@@ -100,16 +100,28 @@ El autor del mod siguió el informe: los scripts colocan carriles y HUD solo cua
 
 Fallo encontrado en esta prueba, en el cambio 1: una función flecha con `return` explícito, `(x) -> return v`, se lee como `return (return v)`, y el `return` exterior pisaba con `null` el valor del interior (en el original la excepción del interior corta el exterior). Devolvía `null`: en Freeplay, `BoyfriendFreeplayDJ.getRandomFlashToon()#149: Invalid access to field replace` (el filtro de los dibujos de la tele quedaba vacío). Es el único script con ese patrón (`assets/preload/scripts/players/djs/bf.hxc`; el mod no lo usa), así que las medidas siguen valiendo. Arreglado en `EReturn` (si el valor ya dejó un `nxStop` pendiente, se respeta); en PC, 16 casos nuevos de funciones flecha y los 29 anteriores dan lo mismo que el intérprete original.
 
-## 4. Entrada a Freeplay (INC-75, 2026-12-30)
+## 4. Entrada a Freeplay (INC-75 e INC-76, 2026-12-30)
 
-`FREEPLAY_ENTRY` en Lichii, peor frame de cada entrada desde el menú (la primera, de calentamiento, no cuenta):
+Switch 1 de serie (1020 MHz), escenario `VERSUS_FREEPLAY` (6 entradas desde el menú), tiempo congelado. Lichii no sirve para esto: ahí la misma entrada da ~1 s y escondía casi todo el problema.
 
-| | Entradas | Peor frame |
+| | Arranque hasta el menú | Primera entrada | Siguientes |
+|---|---|---|---|
+| `v1.2.0`, mod 0.6.0 instalado | | 6,2 s | 4,6 s |
+| Como antes, mod 0.6.0 instalado | 16,4 s | 6,3 s | 4,8 s |
+| Como antes, sin mods | 9,1 s | 3,7 s | 3,3 s |
+| Con INC-75 (c) | 16,4 s | 5,3 s | 3,6 s |
+| **Con INC-76, mod 0.6.0 instalado** | **12,3 s** | **3,6 s** | **1,6 s** |
+
+El mod instalado costaba 1,5 s por entrada y 7 s de arranque. `Util.mergeAndAppendText` de Polymod pregunta, por cada texto que lee el juego y por cada mod, si existen `_merge/<archivo>` y `_append/<archivo>`, sin guardar la respuesta; en un sistema que no es Windows, un archivo que falta hace además que recorra las carpetas hacia arriba y liste la del mod. Todo en la microSD. Afecta a cualquier carga, no solo a Freeplay.
+
+| Cambio | Qué hace | Interruptor |
 |---|---|---|
-| Como antes | 3 | 990, 1012, 1008 ms |
-| Imágenes adelantadas y sin recolección repetida | 3 | 824, 796, 770 ms |
+| `nx.NXModTextFolders` | Pregunta una vez por mod si tiene la carpeta `_merge` / `_append`; sin carpeta no busca nada. Se olvida al recargar los mods. | `mod_text_folders` |
+| `nx.NXTextShapes` | Guarda la composición de HarfBuzz por fuente, tamaño y texto. Cada `TextField` abría la fuente y componía de nuevo (3-4 ms), y Freeplay hace cuatro por canción. | `text_shapes` |
+| `nx.NXSmallFiles` | Los archivos pequeños que Freeplay lee al abrirse se quedan en memoria. Eran 110 aperturas (380 ms): `gaussianBlur.frag` 35 veces y `grayscale.frag` 33. | `small_files` |
+| `nx.NXImagePrefetch` | La primera entrada adelanta ya las 48 imágenes que usa (antes 10). | `freeplay_prefetch` |
 
-Lo que queda es trabajo repartido: textos (HarfBuzz, desenfoque), listados de archivos de Polymod, sombreadores, atlas del DJ. En consola (perfil del 26 de diciembre, volviendo de una canción del mod) decodificar era el 47 % del tiempo, frente al 12 % en Lichii, así que ahí la ganancia debería ser mayor; **sin medir todavía**.
+Lo que queda está repartido: desenfoque de los textos, preparar sombreadores (uno por canción), atlas del DJ, listados de Polymod. El siguiente paso sería construir las fichas en varios frames.
 
 ## 5. Pendiente
 

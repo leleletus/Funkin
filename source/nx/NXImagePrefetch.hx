@@ -29,9 +29,18 @@ class NXImagePrefetch
   /** After this long in Freeplay, whatever was not used is dropped. */
   static final ENTRY_SECONDS:Float = 3;
 
+  /** For the first entry: what Freeplay decodes with Boyfriend, the biggest first. */
   static final SEEDS:Array<String> = [
-    'freeplay/freeplay-boyfriend/spritemap1', 'freeplay/freeplayCapsule/capsule/freeplayCapsule', 'digital_numbers', 'freeplay/freeplayBGweek1-bf',
-    'freeplay/beatglow', 'freeplay/cardGlow', 'freeplay/confirmGlow', 'freeplay/confirmGlow2', 'freeplay/pinkBack', 'freeplay/rankVignette'
+    'digital_numbers', 'freeplay/freeplay-boyfriend/spritemap1', 'freeplay/freeplayCapsule/capsule/freeplayCapsule', 'freeplay/freeplayBGweek1-bf', 'freeplay/beatglow',
+    'freeplay/cardGlow', 'freeplay/confirmGlow', 'freeplay/confirmGlow2', 'freeplay/pinkBack', 'freeplay/rankVignette', 'freeplay/glowingText',
+    'freeplay/backing-text-yeah/spritemap1', 'freeplay/albumRoll/freeplayAlbum/spritemap1', 'freeplay/freeplayFlame', 'freeplay/freeplayStars/spritemap1',
+    'freeplay/albumRoll/volume1-text', 'freeplay/miniArrow', 'freeplay/sortedLetters/spritemap1', 'freeplay/seperator', 'freeplay/freeplaySelector/freeplaySelector',
+    'freeplay/freeplayeasy', 'freeplay/freeplaynormal', 'freeplay/freeplayhard', 'freeplay/freeplayerect', 'freeplay/freeplaynightmare', 'freeplay/dotPulse',
+    'freeplay/highscore', 'freeplay/clearBox', 'freeplay/freeplayCapsule/bpmtext', 'freeplay/freeplayCapsule/difficultytext', 'freeplay/freeplayCapsule/new',
+    'freeplay/freeplayCapsule/bignumbers', 'freeplay/freeplayCapsule/smallnumbers', 'freeplay/rankbadges', 'freeplay/sparkle', 'freeplay/favHeart',
+    'freeplay/icons/gfpixel', 'freeplay/icons/dadpixel', 'freeplay/icons/spookypixel', 'freeplay/icons/monsterpixel', 'freeplay/icons/picopixel',
+    'freeplay/icons/mompixel', 'freeplay/icons/parents-christmaspixel', 'freeplay/icons/senpaipixel', 'freeplay/icons/spiritpixel', 'freeplay/icons/tankmanpixel',
+    'freeplay/icons/darnellpixel', 'freeplay/icons/sserafim-kazuhapixel'
   ];
 
   /** Files each kind of entry decoded last time. The one after a song also builds the main menu. */
@@ -120,6 +129,10 @@ class NXImagePrefetch
     hits++;
     return buffer;
   }
+
+  /** True while Freeplay is being built. */
+  public static inline function entering():Bool
+    return recording != null;
 
   /** Freeplay starts being built. */
   public static function onFreeplayEnter():Void

@@ -158,7 +158,8 @@ class NXAutoTest
     }
     try
     {
-      if (scenario.indexOf("HAPTICS") != -1)
+      if (scenario.indexOf("VERSUS") != -1) NXVersusTest.start(scenario);
+      else if (scenario.indexOf("HAPTICS") != -1)
       {
         startHapticsProbe();
       }
@@ -338,6 +339,7 @@ class NXAutoTest
   {
     if (!isRunning) return;
     testTimer += FlxG.elapsed;
+    if (currentScenario.indexOf("VERSUS") != -1) return;
 
     // Timeout de seguridad global por si algo se bloquea por completo
     var globalTimeout:Float = (currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("PERF_SONGS") != -1) ? 12.0 * 3600.0 : (currentScenario == "REFCAPTURE") ? 3600.0 : (currentScenario.indexOf("SCREENSHOTS") != -1) ? 900.0 : (currentScenario.indexOf("MEMORY_BUDGET") != -1) ? 7200.0 : (currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("INC49_REPRO") != -1) ? 4500.0 : (currentScenario.indexOf("CUTSCENE_SKIP") != -1) ? 600.0 : (currentScenario.indexOf("SOAK") != -1) ? 2700.0 : (currentScenario.indexOf("WEEKEND1_FULL") != -1) ? 1500.0 : ((currentScenario.indexOf("PLAYLIST") != -1

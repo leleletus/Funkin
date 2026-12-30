@@ -556,6 +556,151 @@ class NXLibraryPatches
     };
   }
 
+  /**
+   * polymod.util.Util.mergeAndAppendText: its two `fileSystem.exists` go through nx.NXModTextFolders, which asks once
+   * per mod whether it has a `_merge` / `_append` folder at all (INC-76). Disable with -Dnx_stock_mod_text_folders.
+   */
+  public static function modTextFolders():Array<Field>
+  {
+    if (!Context.defined('switch') || Context.defined('nx_stock_mod_text_folders')) return null;
+    var fields:Array<Field> = Context.getBuildFields();
+    var count:Array<Int> = [0];
+    for (field in fields)
+    {
+      if (field.name != 'mergeAndAppendText') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          f.expr = rewriteModTextExists(f.expr, count);
+        default:
+      }
+    }
+    if (count[0] != 2)
+      Context.fatalError('NXLibraryPatches: expected fileSystem.exists(pathMerge(id, d)) and fileSystem.exists(pathAppend(id, d)) in polymod Util.mergeAndAppendText, found ${count[0]}. Update modTextFolders for this polymod version.', Context.currentPos());
+    return fields;
+  }
+
+  static function rewriteModTextExists(e:Expr, count:Array<Int>):Expr
+  {
+    return switch (e.expr)
+    {
+      case ECall({expr: EField({expr: EConst(CIdent('fileSystem'))}, 'exists', _)}, [path = {expr: ECall({expr: EConst(CIdent(name))}, [{expr: EConst(CIdent('id'))}, {expr: EConst(CIdent('d'))}])}])
+        if (name == 'pathMerge' || name == 'pathAppend'):
+        count[0]++;
+        var folder:Expr = (name == 'pathMerge') ? macro PolymodConfig.mergeFolder : macro PolymodConfig.appendFolder;
+        var replacement:Expr = macro nx.NXModTextFolders.exists(fileSystem, $path, d, $folder);
+        replacement.pos = e.pos;
+        replacement;
+      default:
+        ExprTools.map(e, (sub) -> rewriteModTextExists(sub, count));
+    };
+  }
+
+  /** polymod.backends.PolymodAssetLibrary: nx.NXModTextFolders forgets its answers whenever the mods are loaded. */
+  public static function modTextFoldersReset():Array<Field>
+  {
+    if (!Context.defined('switch') || Context.defined('nx_stock_mod_text_folders')) return null;
+    var fields:Array<Field> = Context.getBuildFields();
+    var count:Int = 0;
+    for (field in fields)
+    {
+      if (field.name != 'init' && field.name != '_clearCaches') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          var body:Expr = f.expr;
+          f.expr = macro {
+            nx.NXModTextFolders.clear();
+            $body;
+          };
+          count++;
+        default:
+      }
+    }
+    if (count != 2) Context.fatalError('NXLibraryPatches: polymod PolymodAssetLibrary.init/_clearCaches not found. Update modTextFoldersReset.', Context.currentPos());
+    return fields;
+  }
+
+  /**
+   * openfl.text._internal.TextLayout.__position: texts already shaped with the same font and size come from
+   * nx.NXTextShapes instead of HarfBuzz (INC-76). Disable with -Dnx_stock_text_shapes.
+   */
+  public static function textShapes():Array<Field>
+  {
+    if (!Context.defined('switch') || Context.defined('nx_stock_text_shapes')) return null;
+    var fields:Array<Field> = Context.getBuildFields();
+    var found:Bool = false;
+    for (field in fields)
+    {
+      if (field.name != '__position') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null && f.args.length == 0 && ExprTools.toString(f.expr).indexOf('HB.shape(__hbFont, __hbBuffer)') != -1):
+          fields.push({name: 'nxShape', access: [APrivate], kind: FFun({args: [], ret: f.ret, expr: f.expr}), pos: field.pos});
+          f.expr = macro {
+            if (!nx.NXTextShapes.enabled || text == null || text == '' || font == null || font.src == null)
+            {
+              nxShape();
+              return;
+            }
+            var nxKey:String = size + '|' + letterSpacing + '|' + autoHint + '|' + direction + '|' + script + '|' + language + '|' + text;
+            var nxKnown = nx.NXTextShapes.get(font, nxKey);
+            if (nxKnown != null)
+            {
+              // What the stock function leaves behind besides the positions: the font at this size.
+              @:privateAccess font.__setSize(size);
+              positions = nxKnown;
+              return;
+            }
+            nxShape();
+            nx.NXTextShapes.put(font, nxKey, text, positions);
+          };
+          found = true;
+        default:
+      }
+      if (found) break;
+    }
+    if (!found) Context.fatalError('NXLibraryPatches: openfl TextLayout.__position no longer calls HB.shape(__hbFont, __hbBuffer). Update textShapes for this OpenFL version.', Context.currentPos());
+    return fields;
+  }
+
+  /**
+   * lime.utils.AssetLibrary.getBytes: files are read through nx.NXSmallFiles, which keeps the small ones Freeplay reads
+   * every time it opens (INC-76). Disable with -Dnx_stock_asset_bytes.
+   */
+  public static function smallFiles():Array<Field>
+  {
+    if (!Context.defined('switch') || Context.defined('nx_stock_asset_bytes')) return null;
+    var fields:Array<Field> = Context.getBuildFields();
+    var count:Array<Int> = [0];
+    for (field in fields)
+    {
+      if (field.name != 'getBytes') continue;
+      switch (field.kind)
+      {
+        case FFun(f) if (f.expr != null):
+          f.expr = rewriteBytesFromFile(f.expr, count);
+        default:
+      }
+    }
+    if (count[0] != 1) Context.fatalError('NXLibraryPatches: expected one Bytes.fromFile(getPath(id)) in lime AssetLibrary.getBytes, found ${count[0]}. Update smallFiles for this lime version.', Context.currentPos());
+    return fields;
+  }
+
+  static function rewriteBytesFromFile(e:Expr, count:Array<Int>):Expr
+  {
+    return switch (e.expr)
+    {
+      case ECall({expr: EField({expr: EConst(CIdent('Bytes'))}, 'fromFile', _)}, [path = {expr: ECall({expr: EConst(CIdent('getPath'))}, _)}]):
+        count[0]++;
+        var replacement:Expr = macro nx.NXSmallFiles.read($path);
+        replacement.pos = e.pos;
+        replacement;
+      default:
+        ExprTools.map(e, (sub) -> rewriteBytesFromFile(sub, count));
+    };
+  }
+
   // What each stock case of Interp.expr must contain (the throwing versions this patch replaces).
   static final STOCK_HSCRIPT_CASES:Map<String, Array<String>> = [
     'EBlock' => ['for (e in exprs)', 'restore(old)', 'return v'],
