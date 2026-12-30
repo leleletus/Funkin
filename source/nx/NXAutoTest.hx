@@ -158,8 +158,14 @@ class NXAutoTest
     }
     try
     {
-      if (scenario.indexOf("VERSUS") != -1) NXVersusTest.start(scenario);
-      else if (scenario.indexOf("HAPTICS") != -1)
+      #if (switch && NX_DEV_TOOLS)
+      if (scenario.indexOf("VERSUS") != -1)
+      {
+        NXVersusTest.start(scenario);
+        return;
+      }
+      #end
+      if (scenario.indexOf("HAPTICS") != -1)
       {
         startHapticsProbe();
       }
