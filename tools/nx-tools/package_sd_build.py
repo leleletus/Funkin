@@ -27,6 +27,8 @@ DEVKITPRO = os.environ.get('DEVKITPRO', '/opt/devkitpro')
 TITLE = "Friday Night Funkin' (unofficial port)"
 AUTHOR = 'leleletus'
 
+TEST_UPDATE_REPO = 'leleletus/Funkin'
+
 # Everything the asset-less RomFS may contain (paths relative to the RomFS root).
 ALLOWED = re.compile(r'^(manifest/[A-Za-z0-9_-]+\.json|nx/assets-manifest\.tsv|nx/release\.txt|LICENSE\.md|CHANGELOG\.md|assets/fonts/Noto(Sans|Serif|Mono)-Regular\.ttf)$')
 
@@ -47,7 +49,8 @@ def main():
     ap.add_argument('--version', help='version shown in the homebrew menu (default: the game version)')
     ap.add_argument('--debug', action='store_true', help='package a -debug build (export/debug/switch), for Citron diagnostics')
     ap.add_argument('--update-repo', help='owner/name of the GitHub repository whose releases this build updates from '
-                    '(with --version, written to nx/release.txt for nx.installer.NXUpdater; publish_release.py passes it)')
+                    '(with --version, written to nx/release.txt for nx.installer.NXUpdater; publish_release.py passes it). '
+                    'Test builds (-DNX_DEV_TOOLS) without --version get the last tag and ' + TEST_UPDATE_REPO)
     args = ap.parse_args()
     bin_dir = os.path.join(ROOT, 'export', 'debug', 'switch', 'bin') if args.debug else BIN
     if args.out is None:
@@ -57,6 +60,16 @@ def main():
     built_romfs = os.path.join(bin_dir, 'SWITCH_ASSETS', 'romfs')
     if not os.path.exists(elf) or not os.path.isdir(os.path.join(built_romfs, 'manifest')):
         sys.exit('[package_sd_build] build for Switch with -DNX_SD_ASSETS first')
+
+    if not args.version:
+        with open(elf, 'rb') as f:
+            test_build = b'[DEVTOOLS]' in f.read()
+        if test_build:
+            # A test build tells its player about newer releases too (NXUpdater), as the version of the last tag.
+            tag = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', '*-nx-*'],
+                                 cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+            args.version = f'{tag[1:]} ({game_version()})'
+            args.update_repo = args.update_repo or TEST_UPDATE_REPO
 
     staging = os.path.join(ROOT, 'export', 'release', 'switch', 'sd-romfs')
     shutil.rmtree(staging, ignore_errors=True)
@@ -84,7 +97,7 @@ def main():
                     os.path.join(staging, 'nx', 'assets-manifest.tsv')], check=True)
     if args.version and args.update_repo:
         # The self-update check (NXUpdater) compares this version with the repository's latest release. Builds
-        # without it (tests) never update themselves.
+        # without it never update themselves.
         port_version = args.version.split(' ')[0]
         with open(os.path.join(staging, 'nx', 'release.txt'), 'w', encoding='utf-8') as f:
             f.write(f'version {port_version}\nrepo {args.update_repo}\n')

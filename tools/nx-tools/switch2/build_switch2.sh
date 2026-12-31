@@ -25,6 +25,7 @@ if [ ! -d "$COPY/.git" ]; then
 else
   echo "== $COPY follows $BRANCH of $REPO"
   git -C "$COPY" pull --ff-only "$REPO" "$BRANCH"
+  git -C "$COPY" fetch -q --tags "$REPO"  # a test build takes its version from the last tag
   git -C "$COPY" submodule update --init --recursive
 fi
 
@@ -53,7 +54,7 @@ PORT_VERSION=${PORT_VERSION:-$(git -C "$REPO" describe --tags --abbrev=0 --match
 GAME_VERSION=$(sed -n 's/.*static final VERSION:String = "\([^"]*\)".*/\1/p' project.hxp | head -1)
 TITLE="Friday Night Funkin' (unofficial port) - Switch 2"
 if [ -n "${DEV:-}" ]; then
-  echo "== package_sd_build (test build: no release version, no updates)"
+  echo "== package_sd_build (test build: version of the last tag)"
   python3 tools/nx-tools/package_sd_build.py --title "$TITLE"
 else
   echo "== package_sd_build $PORT_VERSION ($GAME_VERSION), updates from ${UPDATE_REPO:-leleletus/Funkin}"

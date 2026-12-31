@@ -196,10 +196,13 @@ class NXInstaller
   static function showScreen():Void
   {
     screen = new Sprite();
-    screen.graphics.beginFill(0x000000);
-    screen.graphics.drawRect(0, 0, 1280, 720);
-    screen.graphics.endFill();
-    title = makeText(60, 50, 1160, 34, 0xFFFFFF);
+    // Plain rectangles only: OpenFL draws those without Cairo, which Switch builds don't have.
+    fillRect(0, 0, 1280, 720, 0x140C22); // background
+    fillRect(0, 0, 1280, 96, 0x2B1450); // title band
+    fillRect(0, 96, 1280, 4, 0xF2388F);
+    fillRect(0, 626, 1280, 94, 0x1F1238); // buttons band
+    fillRect(0, 624, 1280, 2, 0x31A2FD);
+    title = makeText(60, 24, 1160, 34, 0xFFFFFF);
     body = makeText(60, 120, 1160, 21, 0xD8D8D8);
     footer = makeText(60, 640, 1160, 22, 0xFFFFFF);
     percentText = makeText(60, 500, 1160, 56, 0xFFFFFF);
@@ -225,6 +228,13 @@ class NXInstaller
     for (gamepad in Gamepad.devices)
       watchGamepad(gamepad);
     Gamepad.onConnect.add(watchGamepad);
+  }
+
+  static function fillRect(x:Float, y:Float, width:Float, height:Float, color:Int):Void
+  {
+    screen.graphics.beginFill(color);
+    screen.graphics.drawRect(x, y, width, height);
+    screen.graphics.endFill();
   }
 
   static var labels:Array<{field:TextField, image:Bitmap, drawn:Null<String>}> = [];
@@ -539,12 +549,12 @@ class NXInstaller
   static function drawBar(fraction:Float):Void
   {
     bar.graphics.clear();
-    bar.graphics.beginFill(0x333333);
+    bar.graphics.beginFill(0x3A2560);
     bar.graphics.drawRect(0, 0, 1160, 18);
     bar.graphics.endFill();
     if (fraction > 0)
     {
-      bar.graphics.beginFill(0x31A2FD);
+      bar.graphics.beginFill(0xF2388F);
       bar.graphics.drawRect(0, 0, 1160 * Math.min(1, fraction), 18);
       bar.graphics.endFill();
     }

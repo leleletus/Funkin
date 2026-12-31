@@ -6,8 +6,9 @@ import openfl.events.Event;
 /**
  * Self-update of the Switch port, run at boot right after the asset installer (NXInstaller) and before the game:
  *
- * 1. The release build knows its own version and repository (romfs:/nx/release.txt, written by package_sd_build.py
- *    --version). Test builds have none and skip this, unless nx_devtools.cfg sets update_version (to test it).
+ * 1. The build knows its own version and repository (romfs:/nx/release.txt, written by package_sd_build.py). Test
+ *    builds carry the version of the last tag, so they also hear about newer releases; the offer warns that the update
+ *    is the public build, without the test options. Automated tests (autotest.cfg) skip the check.
  * 2. If the console is online (nifm), it asks GitHub's API for the latest release (at most 6 s; no internet or no
  *    answer: the game starts as usual).
  * 3. When that release is newer, a screen shows its version and notes: [A] update now, [B] later, [X] skip this
@@ -175,6 +176,14 @@ class NXUpdater
       next();
       return;
     }
+    #if NX_DEV_TOOLS
+    if (!autostart && sys.FileSystem.exists(nx.NXAssetRoot.ROOT + 'autotest.cfg'))
+    {
+      NXInstaller.log('update: automated test, no check');
+      next();
+      return;
+    }
+    #end
     if (untyped __cpp__('nxupd_online()') == 0)
     {
       NXInstaller.log('update: offline (nifm), no check');
@@ -317,8 +326,12 @@ class NXUpdater
     active = true;
     mode = 'offer';
     NXInstaller.title.text = 'Update available: $latest';
-    var intro:String = 'You have $current. The update downloads Funkin.nro (${NXInstaller.formatBytes(size)}) from the port\'s '
+    var assetName:String = untyped __cpp__('::String(nxupd_asset)');
+    var intro:String = 'You have $current. The update downloads $assetName (${NXInstaller.formatBytes(size)}) from the port\'s '
       + 'GitHub releases ($repo), checks its SHA-256 and replaces the game. Your saves, settings, mods and game files are kept.\n\n';
+    #if NX_DEV_TOOLS
+    intro += 'This is a test build: the update replaces it with the public one, without botplay and the other test options.\n\n';
+    #end
     var lines:Array<String> = summary(notes);
     NXInstaller.body.text = intro + lines.join('\n');
     // Whole lines are dropped from the end until the notes fit above the footer.
