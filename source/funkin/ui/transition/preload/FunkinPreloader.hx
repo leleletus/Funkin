@@ -95,6 +95,9 @@ class FunkinPreloader extends FlxBasePreloader
   var progressBarPieces:Array<Sprite>;
   var progressLeftText:TextField;
   var progressRightText:TextField;
+  #if switch
+  var portCreditText:TextField;
+  #end
   var dspText:TextField;
   var fnfText:TextField;
   var enhancedText:TextField;
@@ -188,6 +191,11 @@ class FunkinPreloader extends FlxBasePreloader
     progressRightText = makeText(BAR_PADDING, this._height - BAR_PADDING - BAR_HEIGHT - 16 - 4, '0%', Constants.COLOR_PRELOADER_BAR);
     progressRightText.defaultTextFormat = progressRightTextFormat;
     addChild(progressRightText);
+
+    #if switch
+    portCreditText = makeText(BAR_PADDING, progressRightText.y, nx.NXMain.PORT_CREDIT, Constants.COLOR_PRELOADER_BAR);
+    addChild(portCreditText);
+    #end
 
     // note: on mobile we generally dont want to scale these texts down
     // however should test on android + iPad to see how it fits!
@@ -988,6 +996,11 @@ class FunkinPreloader extends FlxBasePreloader
 
       stereoText.defaultTextFormat = new TextFormat('Inconsolata Bold', 36, Constants.COLOR_PRELOADER_BAR, false);
       stereoText.text = 'NATURAL STEREO';
+
+      #if switch
+      portCreditText.defaultTextFormat = new TextFormat('Quantico', 16, Constants.COLOR_PRELOADER_BAR, false);
+      portCreditText.text = nx.NXMain.PORT_CREDIT;
+      #end
     }
   }
 
@@ -1025,6 +1038,9 @@ class FunkinPreloader extends FlxBasePreloader
     // Fade out progress bar too.
     progressLeftText.alpha = alphaToFade;
     progressRightText.alpha = alphaToFade;
+    #if switch
+    portCreditText.alpha = alphaToFade;
+    #end
     rTextGroup.alpha = alphaToFade;
     progressLines.alpha = alphaToFade;
 

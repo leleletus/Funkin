@@ -585,6 +585,9 @@ class InitState extends FlxState
     PlayStatePlaylist.playlistSongIds = currentLevel.getSongs();
     PlayStatePlaylist.isStoryMode = true;
     PlayStatePlaylist.campaignScore = 0;
+    #if switch
+    PlayStatePlaylist.campaignUsedBotplay = false;
+    #end
 
     var targetSongId:Null<String> = PlayStatePlaylist.playlistSongIds.shift();
 

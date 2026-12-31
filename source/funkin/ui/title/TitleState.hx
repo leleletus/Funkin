@@ -195,6 +195,14 @@ class TitleState extends MusicBeatState
     ngSpr.updateHitbox();
     ngSpr.screenCenter(X);
 
+    #if switch
+    // Under the intro's texts and the prompt, on top of the intro's black screen.
+    var portCredit = new flixel.text.FlxText(0, FlxG.height - 34, FlxG.width, NXMain.PORT_CREDIT, 24);
+    portCredit.setFormat(Paths.font('vcr.ttf'), 24, FlxColor.WHITE, CENTER, OUTLINE, FlxColor.BLACK);
+    portCredit.borderSize = 3;
+    add(portCredit);
+    #end
+
     FlxG.mouse.visible = false;
 
     if (initialized) skipIntro();

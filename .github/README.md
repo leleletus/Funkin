@@ -201,4 +201,5 @@ Known limitations:
 - This port started from the first V-Slice 0.8.1 Switch port by [FunkinNXTeam](https://github.com/FunkinNXTeam) (ヴェン, Andres_Github and the team), which brought the game to the console for the first time. Thank you for that first attempt.
 - [Slushi](https://github.com/Slushi-Github) made [lime-nx](https://github.com/Slushi-Github/lime-nx), the Switch backend of lime this port runs on, and [hx_libnx](https://github.com/Slushi-Github/hx_libnx), and also made [Switch Funkin'](https://github.com/Slushi-Github/Switch-Funkin), a Psych Engine port. This project is a separate port of the official V-Slice engine.
 - [devkitPro](https://devkitpro.org/) (devkitA64, libnx and the Switch portlibs), [Citron](https://citron-emu.org/) for automated testing, and the HaxeFlixel, OpenFL and lime projects.
+- This port is made by djvemo ([leleletus](https://github.com/leleletus)); mtvemo ([serqwjahk](https://github.com/Serqwjahk)) had the idea of making it.
 - Friday Night Funkin' by [The Funkin' Crew](https://github.com/FunkinCrew): ninjamuffin99, PhantomArcade, evilsk8r and Kawai Sprite. Please support the official game.

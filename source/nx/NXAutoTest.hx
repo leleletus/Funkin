@@ -191,6 +191,12 @@ class NXAutoTest
       {
         NXRegressionSuite.startFreeplayEntry();
       }
+      #if NX_SD_ASSETS
+      else if (scenario.indexOf("HUD_PANEL") != -1)
+      {
+        NXRegressionSuite.startHudPanel();
+      }
+      #end
       else if (scenario.indexOf("REPEAT_SONG=") != -1)
       {
         NXRegressionSuite.startRepeatSong(scenario.substr(scenario.indexOf("REPEAT_SONG=") + "REPEAT_SONG=".length).split(" ")[0]);
@@ -360,7 +366,7 @@ class NXAutoTest
     }
 
     if (currentScenario.indexOf("REGRESSION") != -1 || currentScenario.indexOf("SOAK") != -1 || currentScenario.indexOf("AUDIO_STARVE") != -1
-      || currentScenario.indexOf("AUDIO_DRIVER_STALL") != -1 || currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("PERF_SONGS") != -1 || currentScenario.indexOf("FREEPLAY_ENTRY") != -1 || currentScenario.indexOf("CUTSCENE_SKIP") != -1
+      || currentScenario.indexOf("AUDIO_DRIVER_STALL") != -1 || currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("PERF_SONGS") != -1 || currentScenario.indexOf("FREEPLAY_ENTRY") != -1 || currentScenario.indexOf("HUD_PANEL") != -1 || currentScenario.indexOf("CUTSCENE_SKIP") != -1
       || currentScenario.indexOf("INC49_REPRO") != -1 || currentScenario.indexOf("MEMORY_BUDGET") != -1)
     {
       NXRegressionSuite.update();
@@ -1405,8 +1411,25 @@ class NXAutoTest
       trace('[AUTOTEST] [CREDITS] entries $entries, text lines $lines, drawn with glyphs $drawn, font ${@:privateAccess funkin.ui.credits.CreditsState.CREDITS_FONT}');
       if (entries <= 0) failTest('credits data did not load');
       else if (drawn == 0) failTest('credits text has no glyphs (font missing)');
-      else passTest();
+      else checkPortCredits(cast FlxG.state);
     }, 8000);
+  }
+
+  /** Jumps to the last block, the port's own, which has to come after everything of the game's file. */
+  @:access(funkin.ui.credits.CreditsState)
+  static function checkPortCredits(state:funkin.ui.credits.CreditsState):Void
+  {
+    var left:Int = state.entriesToBuild.length;
+    state.entriesToBuild.splice(0, left - 1);
+    haxe.Timer.delay(function() {
+      var found:Int = 0;
+      FlxG.state.forEachOfType(flixel.text.FlxText, function(text:flixel.text.FlxText) {
+        if (text.exists && text.textField.textWidth > 0 && (text.text.indexOf('djvemo') == 0 || text.text.indexOf('mtvemo') == 0)) found++;
+      }, true);
+      trace('[AUTOTEST] [CREDITS] names of the port: $found');
+      if (left < 2 || found != 2) failTest('the names of the port are missing in the credits');
+      else haxe.Timer.delay(passTest, 2000);
+    }, 5000);
   }
 
   static function passTest():Void

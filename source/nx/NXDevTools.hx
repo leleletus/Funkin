@@ -3,11 +3,11 @@ package nx;
 /**
  * Test-only tools of the Switch port (botplay and automated tests).
  *
- * Compiled in only when building with `-DNX_DEV_TOOLS` (test builds). A build without it (public
- * release) has no botplay at all: the R3 shortcut is gone, songs never start in botplay and
- * `autotest.cfg` is ignored, so nobody can use it to cheat.
+ * Compiled in only when building with `-DNX_DEV_TOOLS` (test builds). A build without it (public release) ignores
+ * `autotest.cfg` and every option below except the two of botplay, which are off unless `nx_devtools.cfg` turns them on:
+ * without that file R3 does nothing. A song or week in which the bot hit a note is never saved (PlayState.endSong).
  *
- * In test builds the options come from `nx_devtools.cfg` next to the .nro (copied by
+ * The options come from `nx_devtools.cfg` next to the .nro (copied by
  * tools/nx-tools/deploy_switch.sh from tools/nx-tools/nx_devtools.cfg on every deploy):
  *
  *   botplay_toggle=true   # R3 (right stick click) toggles botplay during a song
@@ -27,10 +27,44 @@ package nx;
  */
 class NXDevTools
 {
-  #if NX_DEV_TOOLS
   static var loaded:Bool = false;
-  static var cfgBotplayToggle:Bool = true;
+  static var cfgBotplayToggle:Bool = #if NX_DEV_TOOLS true #else false #end;
   static var cfgBotplayStart:Bool = false;
+  static var botplayOverride:Null<Bool> = null;
+
+  /** The `key=value` lines of nx_devtools.cfg, in lower case; null when there is no file. */
+  static function readOptions():Null<Map<String, String>>
+  {
+    #if sys
+    try
+    {
+      var path:String = #if switch NXMain.getSafeAppSubPath('nx_devtools.cfg') #else 'nx_devtools.cfg' #end;
+      if (!sys.FileSystem.exists(path)) return null;
+      var options:Map<String, String> = [];
+      for (rawLine in sys.io.File.getContent(path).split('\n'))
+      {
+        var line:String = StringTools.trim(rawLine.split('#')[0]);
+        var eq:Int = line.indexOf('=');
+        if (eq > 0) options.set(StringTools.trim(line.substr(0, eq)).toLowerCase(), StringTools.trim(line.substr(eq + 1)).toLowerCase());
+      }
+      return options;
+    }
+    catch (e:Dynamic) {}
+    #end
+    return null;
+  }
+
+  static function isTrue(raw:Null<String>):Bool
+  {
+    return ['1', 'true', 'yes', 'on'].contains(raw);
+  }
+
+  public static function setBotplay(value:Bool):Void
+  {
+    botplayOverride = value;
+  }
+
+  #if NX_DEV_TOOLS
   static var cfgHeapCapMb:Int = 0;
   static var cfgComboLR:String = '';
   static var cfgComboZLZR:String = '';
@@ -41,7 +75,6 @@ class NXDevTools
   // hxcpp keeps free GC memory equal to this share of the memory in use (its default, 100, doubles the GC heap); 0 = default.
   static var cfgGcFreePercent:Int = 0;
   static var cfgFrameProfiler:Bool = false;
-  static var botplayOverride:Null<Bool> = null;
 
   /**
    * Reads nx_devtools.cfg once (missing file = defaults) and logs the active options.
@@ -50,76 +83,61 @@ class NXDevTools
   {
     if (loaded) return;
     loaded = true;
-    var source:String = 'defaults (no nx_devtools.cfg)';
-    #if sys
-    try
+    var options = readOptions();
+    var source:String = (options == null) ? 'defaults (no readable nx_devtools.cfg)' : 'nx_devtools.cfg';
+    if (options != null)
     {
-      var path:String = #if switch NXMain.getSafeAppSubPath('nx_devtools.cfg') #else 'nx_devtools.cfg' #end;
-      if (sys.FileSystem.exists(path))
+      for (key => raw in options)
       {
-        source = path;
-        for (rawLine in sys.io.File.getContent(path).split('\n'))
+        var value:Bool = isTrue(raw);
+        switch (key)
         {
-          var line:String = StringTools.trim(rawLine.split('#')[0]);
-          var eq:Int = line.indexOf('=');
-          if (eq <= 0) continue;
-          var key:String = StringTools.trim(line.substr(0, eq)).toLowerCase();
-          var raw:String = StringTools.trim(line.substr(eq + 1)).toLowerCase();
-          var value:Bool = ['1', 'true', 'yes', 'on'].contains(raw);
-          switch (key)
-          {
-            case 'botplay_toggle':
-              cfgBotplayToggle = value;
-            case 'botplay_start':
-              cfgBotplayStart = value;
-            case 'heap_cap_mb':
-              var mb:Null<Int> = Std.parseInt(raw);
-              cfgHeapCapMb = (mb != null && mb > 0) ? mb : 0;
-            case 'single_copy_decode':
-              NXImageDecode.enabled = value;
-            case 'ordered_release':
-              NXTextureMemory.orderedRelease = value;
-            case 'banded_upload':
-              NXTextureUpload.enabled = value;
-            case 'combo_lr':
-              cfgComboLR = comboValue(raw);
-            case 'combo_zlzr':
-              cfgComboZLZR = comboValue(raw);
-            case 'audio_thread_priority':
-              cfgAudioThreadHigh = (raw != 'default');
-            case 'video_backend':
-              cfgVideoBackend = (raw == 'ffmpeg') ? 'ffmpeg' : 'sheets';
-            case 'video_simd':
-              cfgVideoSimd = value;
-            case 'group_vocals_miss_mute':
-              funkin.play.PlayState.groupVocalsMissMute = value;
-            case 'vocal_align':
-              NXVocalSync.enabled = value;
-            case 'freeplay_prefetch':
-              NXImagePrefetch.enabled = value;
-            case 'mod_text_folders':
-              NXModTextFolders.enabled = value;
-            case 'text_shapes':
-              NXTextShapes.enabled = value;
-            case 'small_files':
-              NXSmallFiles.enabled = value;
-            case 'frame_profiler':
-              cfgFrameProfiler = value;
-            case 'frame_pacing':
-              NXFramePacing.setMode(raw);
-            case 'gc_free_space_percent':
-              var percent:Null<Int> = Std.parseInt(raw);
-              cfgGcFreePercent = (percent != null && percent > 0) ? percent : 0;
-            default:
-          }
+          case 'botplay_toggle':
+            cfgBotplayToggle = value;
+          case 'botplay_start':
+            cfgBotplayStart = value;
+          case 'heap_cap_mb':
+            var mb:Null<Int> = Std.parseInt(raw);
+            cfgHeapCapMb = (mb != null && mb > 0) ? mb : 0;
+          case 'single_copy_decode':
+            NXImageDecode.enabled = value;
+          case 'ordered_release':
+            NXTextureMemory.orderedRelease = value;
+          case 'banded_upload':
+            NXTextureUpload.enabled = value;
+          case 'combo_lr':
+            cfgComboLR = comboValue(raw);
+          case 'combo_zlzr':
+            cfgComboZLZR = comboValue(raw);
+          case 'audio_thread_priority':
+            cfgAudioThreadHigh = (raw != 'default');
+          case 'video_backend':
+            cfgVideoBackend = (raw == 'ffmpeg') ? 'ffmpeg' : 'sheets';
+          case 'video_simd':
+            cfgVideoSimd = value;
+          case 'group_vocals_miss_mute':
+            funkin.play.PlayState.groupVocalsMissMute = value;
+          case 'vocal_align':
+            NXVocalSync.enabled = value;
+          case 'freeplay_prefetch':
+            NXImagePrefetch.enabled = value;
+          case 'mod_text_folders':
+            NXModTextFolders.enabled = value;
+          case 'text_shapes':
+            NXTextShapes.enabled = value;
+          case 'small_files':
+            NXSmallFiles.enabled = value;
+          case 'frame_profiler':
+            cfgFrameProfiler = value;
+          case 'frame_pacing':
+            NXFramePacing.setMode(raw);
+          case 'gc_free_space_percent':
+            var percent:Null<Int> = Std.parseInt(raw);
+            cfgGcFreePercent = (percent != null && percent > 0) ? percent : 0;
+          default:
         }
       }
     }
-    catch (e:Dynamic)
-    {
-      source = 'defaults (nx_devtools.cfg unreadable: $e)';
-    }
-    #end
     #if switch
     NXAudioDriver.setHighThreadPriority(cfgAudioThreadHigh);
     #end
@@ -138,9 +156,6 @@ class NXDevTools
     #end
   }
 
-  /**
-   * Whether the R3 botplay shortcut works in songs.
-   */
   static function comboValue(raw:String):String
   {
     return (raw == '' || raw == 'off' || raw == 'false' || raw == 'none') ? '' : raw.toUpperCase();
@@ -170,6 +185,9 @@ class NXDevTools
     return cfgVideoSimd;
   }
 
+  /**
+   * Whether the R3 botplay shortcut works in songs.
+   */
   public static function botplayToggleAllowed():Bool
   {
     init();
@@ -187,21 +205,27 @@ class NXDevTools
     return cfgBotplayStart || NXAutoTest.isActive();
   }
 
-  public static function setBotplay(value:Bool):Void
-  {
-    botplayOverride = value;
-  }
-
   /**
    * Whether autotest.cfg may start an automated test.
    */
   public static inline function autotestsAllowed():Bool
     return true;
   #else
-  public static inline function init():Void {}
+  public static function init():Void
+  {
+    if (loaded) return;
+    loaded = true;
+    var options = readOptions();
+    if (options == null) return;
+    cfgBotplayToggle = isTrue(options.get('botplay_toggle'));
+    cfgBotplayStart = isTrue(options.get('botplay_start'));
+  }
 
-  public static inline function botplayToggleAllowed():Bool
-    return false;
+  public static function botplayToggleAllowed():Bool
+  {
+    init();
+    return cfgBotplayToggle;
+  }
 
   public static inline function videoBackend():String
     return #if NX_NATIVE_VIDEO 'ffmpeg' #else 'sheets' #end;
@@ -209,10 +233,11 @@ class NXDevTools
   public static inline function videoSimd():Bool
     return true;
 
-  public static inline function isBotplayOn():Bool
-    return false;
-
-  public static inline function setBotplay(value:Bool):Void {}
+  public static function isBotplayOn():Bool
+  {
+    init();
+    return botplayOverride ?? cfgBotplayStart;
+  }
 
   public static inline function autotestsAllowed():Bool
     return false;

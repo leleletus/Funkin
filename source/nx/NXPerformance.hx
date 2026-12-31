@@ -238,6 +238,9 @@ class NXPerformance
 
     NXAudioDiagnostics.checkSystemSuspension();
     NXHaptics.update();
+    #if NX_SD_ASSETS
+    NXHud.update();
+    #end
 
     #if NX_DEV_TOOLS
     updatePerfTelemetry();

@@ -35,7 +35,7 @@ El build público lleva su versión y el repositorio de actualizaciones (`releas
 como `Funkin-Switch2.nro`. Su actualizador (`NXUpdater`) descarga solo ese archivo: una Switch 1 nunca baja el build de
 Switch 2 ni al revés, y una versión publicada sin `Funkin-Switch2.nro` no ofrece nada en Switch 2. El build de pruebas
 (`DEV=1`) lleva la versión de la última etiqueta: también avisa de las versiones nuevas, y la pantalla advierte de que la
-actualización es la pública, sin botplay ni las demás opciones de pruebas. El ASTC nativo solo se usa si el driver anuncia
+actualización es la pública, sin las opciones de pruebas (el botplay sigue si está activado en `nx_devtools.cfg`). El ASTC nativo solo se usa si el driver anuncia
 `GL_KHR_texture_compression_astc_ldr`; si no, se descomprime como en Switch 1.
 
 ## Requisitos

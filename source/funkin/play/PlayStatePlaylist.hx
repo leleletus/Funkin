@@ -25,6 +25,11 @@ class PlayStatePlaylist
    */
   public static var campaignScore:Int = 0;
 
+  #if switch
+  /** The bot played part of this week: its score is not saved. */
+  public static var campaignUsedBotplay:Bool = false;
+  #end
+
   /**
    * The title of this playlist, for example `Week 4` or `Weekend 1`.
    */
@@ -46,6 +51,9 @@ class PlayStatePlaylist
     isStoryMode = false;
     playlistSongIds = [];
     campaignScore = 0;
+    #if switch
+    campaignUsedBotplay = false;
+    #end
     campaignTitle = 'UNKNOWN';
     campaignId = null;
     campaignDifficulty = Constants.DEFAULT_DIFFICULTY;

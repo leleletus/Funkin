@@ -37,6 +37,8 @@ class NXInputInject
    */
   public static inline final SWITCH_PLUS:Int = 6;
 
+  public static inline final SWITCH_MINUS:Int = 4;
+
   public static inline final SWITCH_DPAD_DOWN:Int = 12;
 
   public static inline final SWITCH_DPAD_UP:Int = 11;

@@ -17,7 +17,7 @@ licences and credits live in the README.
 Steps, each one stops the script if it fails:
   1. Checks: tag name, notes, nx-develop with no uncommitted changes, Citron closed, gh logged in.
   2. Public build without assets (-DNX_SD_ASSETS, no -DNX_DEV_TOOLS) and package_sd_build.py.
-  3. No test code in the binary: "Toggled Botplay" and "nx_devtools.cfg" must not appear in Funkin.elf.
+  3. No test code in the binary: "autotest.cfg" and "heap_cap_mb" must not appear in Funkin.elf.
   4. PUBLIC_SMOKE in Citron with that .nro.
   5. tools/nx-tools/store/pkgbuild.json gets the new version, URL and changelog, and is committed.
   6. Push of nx-develop, annotated tag with the notes, GitHub release (marked latest) with Funkin.nro.
@@ -53,7 +53,7 @@ FEATURE_BRANCHES = ['feature/switch-performance', 'feature/switch-lime83-sdl3']
 TAG_RE = re.compile(r'^v(\d+\.\d+\.\d+)$')
 LEGACY_TAG_RE = re.compile(r'^v(\d+\.\d+\.\d+)-nx-release-(\d+)$')
 NOTES_LIMIT = 1500  # characters; longer notes make an unreadable store changelog
-TEST_STRINGS = [b'Toggled Botplay', b'nx_devtools.cfg']
+TEST_STRINGS = [b'autotest.cfg', b'heap_cap_mb']
 
 
 def step(msg):

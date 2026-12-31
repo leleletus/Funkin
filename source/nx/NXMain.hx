@@ -41,6 +41,9 @@ enum AppletStateMode
 #end
 class NXMain
 {
+  /** Who made the port: shown while the game loads and on the title screen. The credits menu has it too (CreditsState). */
+  public static inline final PORT_CREDIT:String = 'Switch port: djvemo - Idea: mtvemo';
+
   /**
    * Controller manager for Nintendo Switch controllers
    */

@@ -118,6 +118,22 @@ class CreditsState extends MusicBeatState
       });
     }
 
+    #if switch
+    // After the game's own credits, which stay as they are.
+    entriesToBuild.push({
+      data: {
+        header: 'Switch port (unofficial)',
+        body: [{line: 'djvemo (leleletus) - port'}, {line: 'mtvemo (serqwjahk) - idea of the port'}],
+        appendBackers: false
+      },
+      lineIndexToBuild: 0,
+      backerIndexToBuild: 0,
+      hasBuiltHeader: false,
+      hasBuiltBody: false,
+      hasBuiltBackers: true
+    });
+    #end
+
     // Background
     var bg = new FlxSprite(Paths.image('menuDesat'));
     bg.scrollFactor.x = 0;

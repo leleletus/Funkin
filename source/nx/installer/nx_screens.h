@@ -40,6 +40,14 @@ static int nxs_init(const void *font, int spanish, const char *version, int test
   return lnx_ui_font(font);
 }
 
+/* The keys, and at the right end of their band who made the port. */
+static void nxs_buttons(const char *spec)
+{
+  static const char *by = "Port: djvemo  \xC2\xB7  Idea: mtvemo";
+  lnx_ui_buttons(&nxs_theme, spec);
+  lnx_ui_text(LNX_SCREEN_W - LNX_MARGIN_X - lnx_ui_width(by, 17), 663, 400, 17, nxs_theme.text_muted, by, 1, 1);
+}
+
 static void nxs_row(int y, int mark, const char *title, const char *text)
 {
   lnx_ui_round(60, y, 740, 146, 14, nxs_theme.card_bg);
@@ -77,7 +85,7 @@ static void nxs_files_needed(const char *size, const char *space, int files, int
                 "Estos archivos son de The Funkin' Crew Inc. y tienen derechos de autor. No los compartas."));
   nxs_qr_card(NXS_T("To copy them from a PC: scan it with your phone, or press Y to see the steps.",
                     "Para copiarlos desde un PC: escan\xC3\xA9" "alo con el m\xC3\xB3vil o pulsa Y para ver los pasos."));
-  lnx_ui_buttons(&nxs_theme, online ? NXS_T("[A] Download [Y] Copy from a PC [+] Exit", "[A] Descargar [Y] Copiar desde un PC [+] Salir")
+  nxs_buttons(online ? NXS_T("[A] Download [Y] Copy from a PC [+] Exit", "[A] Descargar [Y] Copiar desde un PC [+] Salir")
                                     : NXS_T("[A] Try again [Y] Copy from a PC [+] Exit", "[A] Reintentar [Y] Copiar desde un PC [+] Salir"));
 }
 
@@ -106,7 +114,7 @@ static void nxs_pc_steps(const char *game_version)
     lnx_ui_text(152, y + (106 - h) / 2, 620, 21, nxs_theme.text_body, steps[i], 3, 1);
   }
   nxs_qr_card(NXS_GUIDE_SHORT);
-  lnx_ui_buttons(&nxs_theme, NXS_T("[B] Back [+] Exit", "[B] Volver [+] Salir"));
+  nxs_buttons(NXS_T("[B] Back [+] Exit", "[B] Volver [+] Salir"));
 }
 
 static void nxs_progress(const char *title, const char *line, const char *below, double fraction, const char *buttons)
@@ -118,7 +126,7 @@ static void nxs_progress(const char *title, const char *line, const char *below,
   lnx_ui_text(60, 300, 1160, 64, nxs_theme.text_main, percent, 1, 1);
   lnx_ui_bar(&nxs_theme, 60, 410, 1160, 22, fraction);
   lnx_ui_text(60, 452, 1160, 20, nxs_theme.text_muted, below, 2, 1);
-  lnx_ui_buttons(&nxs_theme, buttons);
+  nxs_buttons(buttons);
 }
 
 /* `speed` and `left` may be empty. `waiting` > 0: seconds until the next try; `limited`: GitHub asked to slow down. */
@@ -156,8 +164,8 @@ static void nxs_update_offer(const char *version, const char *current, const cha
   y = 120 + lnx_ui_text(60, 120, 1160, 21, nxs_theme.text_body, s, 0, 1) + 18;
   if (test_build)
   {
-    const char *warning = NXS_T("This is a test build. The update installs the public one, without botplay or the other test options.",
-                                "Esta es una versi\xC3\xB3n de prueba. Se instala la p\xC3\xBA" "blica, sin botplay ni las otras opciones de prueba.");
+    const char *warning = NXS_T("This is a test build. The update installs the public one, without the test options.",
+                                "Esta es una versi\xC3\xB3n de prueba. Se instala la p\xC3\xBA" "blica, sin las opciones de prueba.");
     lnx_ui_round(60, y, 1160, 52, 12, nxs_theme.warn_bg);
     lnx_ui_text(84, y + 12, 1112, 20, nxs_theme.warn_text, warning, 1, 1);
     y += 52 + 18;
@@ -169,7 +177,7 @@ static void nxs_update_offer(const char *version, const char *current, const cha
     lnx_ui_text(60, y + lines * 28, 1160, 20, nxs_theme.text_muted, NXS_T("More in the release notes on GitHub.", "El resto est\xC3\xA1 en las notas de la versi\xC3\xB3n en GitHub."), 1, 1);
   }
   lnx_ui_text(60, y, 1160, 20, nxs_theme.text_muted, notes, lines, 1);
-  lnx_ui_buttons(&nxs_theme, NXS_T("[A] Update now [B] Later [X] Skip this version", "[A] Actualizar [B] M\xC3\xA1s tarde [X] Saltar esta versi\xC3\xB3n"));
+  nxs_buttons(NXS_T("[A] Update now [B] Later [X] Skip this version", "[A] Actualizar [B] M\xC3\xA1s tarde [X] Saltar esta versi\xC3\xB3n"));
 }
 
 static void nxs_message(const char *title, int mark, const char *text, const char *buttons)
@@ -179,7 +187,7 @@ static void nxs_message(const char *title, int mark, const char *text, const cha
   lnx_ui_round(60, 210, 1160, 260, 14, nxs_theme.card_bg);
   lnx_ui_mark(110, 300, 80, mark, &nxs_theme);
   lnx_ui_text(240, 340 - h / 2, 940, 24, nxs_theme.text_body, text, 6, 1);
-  lnx_ui_buttons(&nxs_theme, buttons);
+  nxs_buttons(buttons);
 }
 
 enum { NXS_FILES_READY, NXS_FILES_FAILED, NXS_FILES_LIMITED, NXS_FILES_CLOCK, NXS_FILES_STOPPED, NXS_UPDATED, NXS_UPDATE_FAILED, NXS_UPDATE_CANCELLED, NXS_UPDATE_NOT_INSTALLED };

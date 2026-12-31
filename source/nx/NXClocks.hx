@@ -117,6 +117,16 @@ class NXClocks
     #end
   }
 
+  /** Current clock in MHz: 0 CPU, 1 GPU, 2 memory; 0 when the console does not tell. */
+  public static function mhz(domain:Int):Int
+  {
+    #if (switch && cpp)
+    return Std.int(Math.max(0, untyped __cpp__('(int)nxc_mhz({0})', domain)));
+    #else
+    return 0;
+    #end
+  }
+
   /**
    * Current clocks for the logs, e.g. 'cpu 1020 gpu 460 mem 1331 MHz (config 0x92220008)'.
    */

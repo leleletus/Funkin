@@ -1056,6 +1056,9 @@ class PauseSubState extends MusicBeatSubState
     if (difficulty != PlayState.instance.currentDifficulty)
     {
       PlayStatePlaylist.campaignScore = 0;
+      #if switch
+      PlayStatePlaylist.campaignUsedBotplay = false;
+      #end
       PlayStatePlaylist.campaignDifficulty = difficulty;
       PlayState.instance.previousDifficulty = PlayState.instance.currentDifficulty;
       PlayState.instance.currentDifficulty = PlayStatePlaylist.campaignDifficulty;

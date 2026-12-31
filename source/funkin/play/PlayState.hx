@@ -395,6 +395,9 @@ class PlayState extends MusicBeatSubState
   #if switch
   var lastR3PressTime:Float = -1.0;
   var botplayNotificationText:Null<FlxText> = null;
+
+  /** The bot hit a note of this song: nothing of it is saved, even if botplay is off again at the end. */
+  var usedBotplay:Bool = false;
   #end
 
   /**
@@ -1170,6 +1173,9 @@ class PlayState extends MusicBeatSubState
 
       health = Constants.HEALTH_STARTING;
       songScore = 0.0;
+      #if switch
+      usedBotplay = false;
+      #end
       Highscore.tallies.combo = 0;
 
       // so the song doesn't start too early :D
@@ -1376,7 +1382,7 @@ class PlayState extends MusicBeatSubState
     if ((controls.PAUSE_P || androidPause || pauseButtonCheck)) pause();
 
     #if switch
-    // Dynamic shortcut to toggle Botplay in-game: Exclusively R3 (Right Stick click). Test builds only (nx.NXDevTools).
+    // Dynamic shortcut to toggle Botplay in-game: Exclusively R3 (Right Stick click), if nx_devtools.cfg allows it (nx.NXDevTools).
     if (!isGamePaused && !isInCutscene && !isSongEnd #if switch && nx.NXDevTools.botplayToggleAllowed() #end)
     {
       var r3Pressed:Bool = false;
@@ -3426,6 +3432,7 @@ class PlayState extends MusicBeatSubState
       {
         if (note.noteData.time <= Conductor.instance.songPosition && !note.hasBeenHit && !note.hasMissed)
         {
+          usedBotplay = true;
           goodNoteHit(note);
           continue;
         }
@@ -3436,6 +3443,7 @@ class PlayState extends MusicBeatSubState
       if (r.botplayHit)
       {
         #if switch
+        usedBotplay = true;
         goodNoteHit(note);
         continue;
         #else
@@ -4207,6 +4215,10 @@ class PlayState extends MusicBeatSubState
     var suffixedDifficulty = (currentVariation != Constants.DEFAULT_VARIATION
       && currentVariation != 'erect') ? '$currentDifficulty-${currentVariation}' : currentDifficulty;
 
+    #if switch
+    if (usedBotplay) isBotPlayMode = true;
+    #end
+
     var isNewHighscore = false;
     var prevScoreData:Null<SaveScoreData> = Save.instance.getSongScore(currentSong.id, suffixedDifficulty);
 
@@ -4299,6 +4311,9 @@ class PlayState extends MusicBeatSubState
       isNewHighscore = false;
 
       PlayStatePlaylist.campaignScore += Std.int(songScore);
+      #if switch
+      if (isBotPlayMode) PlayStatePlaylist.campaignUsedBotplay = true;
+      #end
 
       // Pop the next song ID from the list.
       // Returns null if the list is empty.
@@ -4306,7 +4321,10 @@ class PlayState extends MusicBeatSubState
 
       if (targetSongId == null)
       {
-        if (currentSong.validScore)
+        #if switch
+        if (PlayStatePlaylist.campaignUsedBotplay) isBotPlayMode = true; // for the results screen
+        #end
+        if (currentSong.validScore #if switch && !PlayStatePlaylist.campaignUsedBotplay #end)
         {
           var data = {
             score: PlayStatePlaylist.campaignScore,

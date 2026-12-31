@@ -726,6 +726,115 @@ class NXRegressionSuite
     nextStep();
   }
 
+  #if NX_SD_ASSETS
+  /**
+   * HUD_PANEL: during a song, + and - held together (- one frame later) show the performance panel (NXHud), the same hides
+   * it, and neither pauses the song; + alone still pauses. Before that, a song the bot played in part is ended with
+   * botplay off, as the last one of a week: neither score may reach the save.
+   */
+  public static function startHudPanel():Void
+  {
+    NXDevTools.setBotplay(true);
+    steps = [
+      {
+        name: 'A song and a week with notes hit by the bot are not saved',
+        covers: "Save",
+        timeout: 90,
+        enter: () -> launchFreeplayChart('dadbattle', 'default', 'hard'),
+        poll: () -> botplayScore()
+      },
+      {
+        name: 'Performance panel with + and - during a song',
+        covers: "Input",
+        timeout: 90,
+        enter: () -> launchFreeplayChart('dadbattle', 'default', 'hard'),
+        poll: () -> hudPanel()
+      }];
+    results = [];
+    index = -1;
+    running = true;
+    nextStep();
+  }
+
+  @:access(funkin.play.PlayState)
+  static function botplayScore():Null<Bool>
+  {
+    var ps = PlayState.instance;
+    failReason = 'waiting for the bot to hit a note';
+    if (ps == null || !Std.isOfType(FlxG.state, PlayState) || ps.startingSong || !ps.usedBotplay) return null;
+    var save = funkin.save.Save.instance;
+    var describe = () -> 'song ${save.getSongScore('dadbattle', 'hard')?.score}, week ${save.getLevelScore('week1', 'hard')?.score}';
+    var before:String = describe();
+    PlayStatePlaylist.isStoryMode = true;
+    PlayStatePlaylist.playlistSongIds = [];
+    PlayStatePlaylist.campaignId = 'week1';
+    PlayStatePlaylist.campaignDifficulty = 'hard';
+    ps.isBotPlayMode = false;
+    ps.songScore = 99999999;
+    ps.endSong(true);
+    var after:String = describe();
+    trace('[AUTOTEST] Scores before: $before; after: $after');
+    failReason = 'a score made with botplay was saved ($before -> $after)';
+    return before == after && ps.currentSong.validScore;
+  }
+
+  static function hudPanel():Null<Bool>
+  {
+    var ps = PlayState.instance;
+    var t:Float = now() - mark;
+    if (phase > 0 && phase < 8 && findPauseSubState() != null)
+    {
+      failReason = 'holding + and - paused the song (phase $phase)';
+      return false;
+    }
+    switch (phase)
+    {
+      case 0:
+        failReason = 'waiting for the song';
+        if (ps == null || !Std.isOfType(FlxG.state, PlayState) || @:privateAccess ps.startingSong) mark = now();
+        else if (t > 3) next();
+      case 1 | 4:
+        NXInputInject.push(NXInputInject.SWITCH_PLUS, true);
+        next();
+      case 2 | 5:
+        if (counter++ == 0) NXInputInject.push(NXInputInject.SWITCH_MINUS, true);
+        if (t > 2)
+        {
+          counter = 0;
+          NXInputInject.push(NXInputInject.SWITCH_PLUS, false);
+          NXInputInject.push(NXInputInject.SWITCH_MINUS, false);
+          if (NXHud.visible != (phase == 2))
+          {
+            failReason = 'the panel is ${NXHud.visible ? "still up" : "not up"} after holding + and -';
+            return false;
+          }
+          trace('[AUTOTEST] Panel ${NXHud.visible ? "shown" : "hidden"}');
+          next();
+        }
+      case 3:
+        if (t > 8) next();
+      case 6:
+        if (t > 1.5) next();
+      case 7:
+        NXInputInject.tap(NXInputInject.SWITCH_PLUS);
+        phase = 8;
+        mark = now();
+      case 8:
+        failReason = '+ alone did not pause the song';
+        if (findPauseSubState() != null) return true;
+        if (t > 3) return false;
+      default:
+    }
+    return null;
+  }
+
+  static function next():Void
+  {
+    phase++;
+    mark = now();
+  }
+  #end
+
   /**
    * FREEPLAY_ENTRY: Freeplay opened from the main menu several times, in turns with its images prefetched
    * (NXImagePrefetch) and without. Logs [FREEPLAY_ENTRY] with the frozen time of each entry (frames over 34 ms).
