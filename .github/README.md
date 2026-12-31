@@ -95,7 +95,7 @@ Release builds (Switch 1 and Switch 2) check this repository's latest GitHub rel
 - The new `Funkin.nro` is written next to the running one as `Funkin.nro.new` and checked against the SHA-256 that GitHub publishes for the release asset. Only then is it swapped in; the previous `.nro` is kept as `Funkin.nro.old` until the next launch, so a failed or interrupted update never leaves the console without a working game.
 - The game then asks to be closed (**A**); the next launch is the new version. The game files in `assets/` and the mods are not touched.
 
-The Switch 2 build does the same with `Funkin-Switch2.nro`: each console downloads only its own file, and a release without it offers nothing. Builds without a release version (development and test builds) never check, unless `nx_devtools.cfg` sets `update_version` and `update_repo` to test the whole flow.
+The Switch 2 build does the same with `Funkin-Switch2.nro`: each console downloads only its own file, and a release without it offers nothing. Test builds (`-DNX_DEV_TOOLS`) check too, as the version of the last tag; the screen warns that the update is the public build, without the test options. `update_version` and `update_repo` in `nx_devtools.cfg` test the whole flow.
 
 ## Building
 

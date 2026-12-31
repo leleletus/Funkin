@@ -17,7 +17,7 @@ licences and credits live in the README.
 Steps, each one stops the script if it fails:
   1. Checks: tag name, notes, nx-develop with no uncommitted changes, Citron closed, gh logged in.
   2. Public build without assets (-DNX_SD_ASSETS, no -DNX_DEV_TOOLS) and package_sd_build.py.
-  3. No test code in the binary: "Toggled Botplay" and "[DEVTOOLS]" must not appear in Funkin.elf.
+  3. No test code in the binary: "Toggled Botplay" and "nx_devtools.cfg" must not appear in Funkin.elf.
   4. PUBLIC_SMOKE in Citron with that .nro.
   5. tools/nx-tools/store/pkgbuild.json gets the new version, URL and changelog, and is committed.
   6. Push of nx-develop, annotated tag with the notes, GitHub release (marked latest) with Funkin.nro.
@@ -36,6 +36,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from package_sd_build import game_version
 
@@ -52,7 +53,7 @@ FEATURE_BRANCHES = ['feature/switch-performance', 'feature/switch-lime83-sdl3']
 TAG_RE = re.compile(r'^v(\d+\.\d+\.\d+)$')
 LEGACY_TAG_RE = re.compile(r'^v(\d+\.\d+\.\d+)-nx-release-(\d+)$')
 NOTES_LIMIT = 1500  # characters; longer notes make an unreadable store changelog
-TEST_STRINGS = [b'Toggled Botplay', b'[DEVTOOLS]']
+TEST_STRINGS = [b'Toggled Botplay', b'nx_devtools.cfg']
 
 
 def step(msg):
@@ -226,7 +227,7 @@ def publish(args, tag, version, notes_path, nro, tag_exists):
     return asset
 
 
-def publish_switch2(args, tag, version):
+def publish_switch2(args, tag, version, notes):
     """--switch2: the Switch 2 build of the same commit, uploaded to the same release as Funkin-Switch2.nro (its updater
     downloads only that asset; docs/SWITCH2.md). Needs the ounce-devkit overlay (tools/nx-tools/switch2/make_overlay.sh)."""
     if not args.switch2:
@@ -247,7 +248,23 @@ def publish_switch2(args, tag, version):
         with open(checksum, 'w', encoding='utf-8') as f:
             f.write(f'{sha256(asset)}  Funkin-Switch2.nro\n')
         print(f'  Funkin-Switch2.nro: {os.path.getsize(asset) / 1048576:.1f} MB, sha256 {sha256(asset)}')
-    run(['gh', 'release', 'upload', tag, asset, checksum, '--repo', REPO, '--clobber'], dry=args.dry_run)
+    # hpak (Switch 2 package manager) reads package.json and icon.png from the latest release once a day.
+    package = os.path.join(stage, 'package.json')
+    icon = os.path.join(stage, 'icon.png')
+    if not args.dry_run:
+        with open(os.path.join(STORE, 'switch2', 'package.json'), encoding='utf-8') as f:
+            pkg = json.load(f)
+        pkg.update(version=version, changelog=notes_changelog(notes), date=time.strftime('%d/%m/%Y %H:%M', time.gmtime()))
+        with open(package, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(pkg, indent=2, ensure_ascii=False) + '\n')
+        shutil.copy2(os.path.join(HERE, 'branding', 'icon.png'), icon)
+    run(['gh', 'release', 'upload', tag, asset, checksum, package, icon, '--repo', REPO, '--clobber'], dry=args.dry_run)
+    if not args.dry_run:
+        with tempfile.TemporaryDirectory() as tmp:
+            run(['gh', 'release', 'download', tag, '--repo', REPO, '-p', 'Funkin-Switch2.nro', '-D', tmp])
+            if sha256(os.path.join(tmp, 'Funkin-Switch2.nro')) != sha256(asset):
+                fail('the uploaded Funkin-Switch2.nro differs from the local one')
+        print('  same SHA-256 on GitHub')
 
 
 def verify(args, tag, asset):
@@ -295,7 +312,7 @@ def main():
         update_store_package(args, tag, version, notes)
     asset = publish(args, tag, version, notes_path, nro, tag_exists)
     verify(args, tag, asset)
-    publish_switch2(args, tag, version)
+    publish_switch2(args, tag, version, notes)
     sync_branches(args)
     step(f'Done: https://github.com/{REPO}/releases/tag/{tag}')
     print('  The Homebrew App Store bot will open its update pull request on its next pass.')

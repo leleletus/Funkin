@@ -63,7 +63,7 @@ def main():
 
     if not args.version:
         with open(elf, 'rb') as f:
-            test_build = b'[DEVTOOLS]' in f.read()
+            test_build = b'nx_devtools.cfg' in f.read()  # only -DNX_DEV_TOOLS code names it
         if test_build:
             # A test build tells its player about newer releases too (NXUpdater), as the version of the last tag.
             tag = subprocess.run(['git', 'describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', '--exclude', '*-nx-*'],
