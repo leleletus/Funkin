@@ -1,0 +1,15 @@
+{
+  "title": "Friday Night Funkin' V-Slice",
+  "author": "leleletus",
+  "version": "",
+  "description": "Unofficial port of Friday Night Funkin' V-Slice 0.8.7, with mods and self-updates.",
+  "details": "The PC game, native on Switch 2: every week, Weekend 1, Erect and Pico mixes, Freeplay, Character Select, cutscenes and V-Slice (Polymod) mods.\n\nFirst launch: this app comes without the game's art and music. It downloads the official files (about 734 MB) from The Funkin' Crew's GitHub, checks each one and starts. A lost connection picks up where it left off. You need about 1.1 GB free. The first screen also explains how to copy the files from a computer.\n\nMods go in sdmc:/switch/Friday-Night-Funkin/mods/. Saves are kept in the same folder.\n\nThe game checks GitHub for a newer version at launch and offers to install it.\n\nUnofficial fan port, not affiliated with The Funkin' Crew Inc. or Nintendo. Friday Night Funkin' and its art, music and characters belong to The Funkin' Crew Inc.",
+  "license": "Apache-2.0",
+  "changelog": "",
+  "date": "",
+  "dependencies": {},
+  "requiredDeletion": [],
+  "userDeletion": [
+    "sdmc:/switch/Friday-Night-Funkin"
+  ]
+}
