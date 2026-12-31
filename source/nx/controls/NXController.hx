@@ -146,9 +146,11 @@ class NXController {
             vibration.update(FlxG.elapsed);
         }
 
-        keyDown = Pad.padGetButtonsDown(Pointer.addressOf(pad)).toInt();
-        keyPressed = Pad.padGetButtons(Pointer.addressOf(pad)).toInt();
-        keyUp = Pad.padGetButtonsUp(Pointer.addressOf(pad)).toInt();
+        var held:Int = Pad.padGetButtons(Pointer.addressOf(pad)).toInt();
+        NXPads.update(held);
+        keyDown = NXPads.map(Pad.padGetButtonsDown(Pointer.addressOf(pad)).toInt());
+        keyPressed = NXPads.map(held);
+        keyUp = NXPads.map(Pad.padGetButtonsUp(Pointer.addressOf(pad)).toInt());
 
         stickL = Pad.padGetStickPos(Pointer.addressOf(pad), 0);
         stickR = Pad.padGetStickPos(Pointer.addressOf(pad), 1);

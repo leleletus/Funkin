@@ -27,6 +27,8 @@ static SDL_JoystickID nxhud_ids[NXHUD_PADS];
 static int nxhud_pads = 0;
 static volatile int nxhud_down[NXHUD_PADS][2]; /* +, - as the controller has them */
 static int nxhud_sent[NXHUD_PADS][2];          /* ... and as the game has them */
+static int nxhud_slot[NXHUD_PADS][2];          /* where each of the two buttons went when it was pressed */
+static volatile int nxhud_swap = 0;             /* one Joy-Con: SDL has its + or - as - and its stick as + */
 static SDL_EventFilter nxhud_next = NULL;
 static void *nxhud_next_data = NULL;
 
@@ -40,7 +42,9 @@ static int nxhud_filter(void *data, SDL_Event *e)
     if (i < NXHUD_PADS)
     {
       if (i == nxhud_pads) nxhud_ids[nxhud_pads++] = e->cbutton.which;
-      nxhud_down[i][e->cbutton.button == SDL_CONTROLLER_BUTTON_BACK] = e->type == SDL_CONTROLLERBUTTONDOWN;
+      int minus = e->cbutton.button == SDL_CONTROLLER_BUTTON_BACK, down = e->type == SDL_CONTROLLERBUTTONDOWN;
+      if (down) nxhud_slot[i][minus] = minus ^ nxhud_swap;
+      nxhud_down[i][nxhud_slot[i][minus]] = down;
       return 0;
     }
   }
@@ -176,6 +180,7 @@ class NXHud
       ready = true;
       untyped __cpp__('nxhud_init()');
     }
+    untyped __cpp__('nxhud_swap = {0}', nx.controls.NXPads.isSingle());
     var now:Float = haxe.Timer.stamp() * 1e9;
     if (untyped __cpp__('nxhud_buttons((uint64_t){0}) != 0', now))
     {

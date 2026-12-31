@@ -1389,7 +1389,9 @@ class PlayState extends MusicBeatSubState
       #if switch
       if (nx.NXMain.nxController != null)
       {
-        r3Pressed = nx.NXMain.nxController.isJustPressed(nx.controls.NXControlButton.STICK_R);
+        // Both sticks in: the controller screen (nx.controls.NXPads).
+        r3Pressed = nx.NXMain.nxController.isJustPressed(nx.controls.NXControlButton.STICK_R)
+          && !nx.NXMain.nxController.isPressed(nx.controls.NXControlButton.STICK_L);
       }
       else if (FlxG.gamepads != null)
       {

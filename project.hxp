@@ -1102,6 +1102,7 @@ class Project extends HXProject
       config.set("switch.ip", SWITCH_IP);
       if (isSwitchNativeVideo()) configureSwitchNativeVideo();
       if (isSwitchSdAssets()) configureSwitchSdAssets();
+      configureSwitchControllerScreen();
       configureSwitchGpuChipset();
       configureSwitchIoProfile();
     }
@@ -1888,6 +1889,16 @@ class Project extends HXProject
     setHaxedef("NX_IO_PROFILE");
     var libs:String = config.getString("switch.libs", "");
     config.set("switch.libs", (libs == "" ? "" : libs + ",") + "nx -Xlinker --wrap=fread");
+  }
+
+  /**
+   * SDL2's joystick driver opens the controller screen of the system by itself: nx.controls.NXPads takes that call and
+   * opens the screen when it is needed (INC-73).
+   */
+  function configureSwitchControllerScreen():Void
+  {
+    var libs:String = config.getString("switch.libs", "");
+    config.set("switch.libs", (libs == "" ? "" : libs + ",") + "nx -Xlinker --wrap=hidLaShowControllerSupportForSystem");
   }
 
   function configureSwitchNativeVideo():Void
