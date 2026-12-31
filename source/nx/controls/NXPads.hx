@@ -12,6 +12,9 @@ package nx.controls;
  *
  * Held sideways, the buttons of a Joy-Con count by their position, the same as SDL's driver does: `map` turns what libnx
  * reads into the buttons of a whole controller. The stick arrives as if the Joy-Con were upright.
+ *
+ * SDL's driver only does that for the device types of the first Joy-Cons. The Joy-Cons of the Switch 2 may report another one, and it
+ * took one of them for a whole controller: hidGetNpadDeviceType is wrapped as well, to answer by how the Joy-Con is held.
  */
 @:cppFileCode('
 #include <switch.h>
@@ -21,6 +24,19 @@ enum { NXP_NONE, NXP_HALF, NXP_HANDHELD, NXP_PRO, NXP_PAIR, NXP_LEFT, NXP_RIGHT 
 extern "C" Result __wrap_hidLaShowControllerSupportForSystem(HidLaControllerSupportResultInfo *info, const HidLaControllerSupportArg *arg, bool flag)
 {
   return 0;
+}
+
+extern "C" u32 __real_hidGetNpadDeviceType(HidNpadIdType id);
+
+extern "C" u32 __wrap_hidGetNpadDeviceType(HidNpadIdType id)
+{
+  u32 s = hidGetNpadStyleSet(id);
+  if (!(s & (HidNpadStyleTag_NpadFullKey | HidNpadStyleTag_NpadJoyDual)))
+  {
+    if (s & HidNpadStyleTag_NpadJoyLeft) return HidDeviceTypeBits_JoyLeft;
+    if (s & HidNpadStyleTag_NpadJoyRight) return HidDeviceTypeBits_JoyRight;
+  }
+  return __real_hidGetNpadDeviceType(id);
 }
 
 /* A controller of its own goes before the Joy-Cons on the console, as in SDL. */
@@ -131,7 +147,9 @@ class NXPads
     var current:Int = untyped __cpp__('nxp_style()');
     if (current != style)
     {
-      NXDeepTrace.writeEntry('PAD', 'Controller: ${NAMES[current]}');
+      var styles:Int = untyped __cpp__('(int)hidGetNpadStyleSet(HidNpadIdType_No1)');
+      var type:Int = untyped __cpp__('(int)__real_hidGetNpadDeviceType(HidNpadIdType_No1)');
+      NXDeepTrace.writeEntry('PAD', 'Controller: ${NAMES[current]} (styles 0x${StringTools.hex(styles)}, type 0x${StringTools.hex(type)})');
       // One Joy-Con of a pair lacks half of the buttons: the player chooses how to hold it.
       lostAt = (current == 1 || (current == 0 && style > 0)) ? now : -1;
       style = current;
