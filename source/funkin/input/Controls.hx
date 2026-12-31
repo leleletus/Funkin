@@ -372,7 +372,7 @@ class Controls extends FlxActionSet
 
   inline function get_CUTSCENE_ADVANCE():Bool
   {
-    return _cutscene_advance.check();
+    return _cutscene_advance.check() #if switch || nx.controls.NXTouch.sceneTapped() #end;
   }
 
   #if FEATURE_DEBUG_MENU
@@ -594,6 +594,10 @@ class Controls extends FlxActionSet
 
   public function getDialogueNameFromToken(token:String, ?ignoreSurrounding:Bool = false):String
   {
+    #if switch
+    // "Skip [ PAUSE ]": what the scenes of the songs say on a phone, where that button is the one of the screen.
+    if (ignoreSurrounding && nx.controls.NXTouch.layout && token.toUpperCase() == 'CUTSCENE_ADVANCE') return 'PAUSE';
+    #end
     return getDialogueName(getActionFromControl(Control.createByName(token.toUpperCase())), ignoreSurrounding);
   }
 

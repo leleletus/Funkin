@@ -27,6 +27,19 @@ class FunkinBackButton extends FunkinButton
   var instant:Bool = false;
   var held:Bool = false;
 
+  #if switch
+  /**
+   * For the pages of the options, where every page has its button in the same place: it goes back as soon as the finger is
+   * lifted, without waiting for the animation, and a repeated tap does not count for the button of the next page.
+   */
+  public var quick:Bool = false;
+
+  static inline var REPEATED_TAP:Float = 0.4;
+  static var lastQuick:Float = -1;
+
+  var quickPress:Bool = false;
+  #end
+
   /**
    * Creates a new FunkinBackButton instance.
    *
@@ -84,6 +97,13 @@ class FunkinBackButton extends FunkinButton
 
   function playHoldAnim():Void
   {
+    #if switch
+    if (quick)
+    {
+      if (haxe.Timer.stamp() - lastQuick < REPEATED_TAP) return;
+      quickPress = enabled;
+    }
+    #end
     if (confirming || held || !enabled) return;
 
     held = true;
@@ -98,6 +118,24 @@ class FunkinBackButton extends FunkinButton
   function playConfirmAnim():Void
   {
     if (!enabled) return;
+
+    #if switch
+    if (quick)
+    {
+      if (!quickPress) return;
+      quickPress = held = false;
+      lastQuick = haxe.Timer.stamp();
+
+      FlxTween.cancelTweensOf(this);
+      HapticUtil.vibrate(0, 0.05, 0.5);
+      animation.play('idle');
+      FunkinSound.playOnce(Paths.sound('cancelMenu'));
+
+      onConfirmStart.dispatch();
+      onConfirmEnd.dispatch();
+      return;
+    }
+    #end
 
     if (instant)
     {
@@ -130,6 +168,9 @@ class FunkinBackButton extends FunkinButton
 
   function playOutAnim():Void
   {
+    #if switch
+    quickPress = false;
+    #end
     if (confirming || !enabled) return;
 
     FlxTween.cancelTweensOf(this);

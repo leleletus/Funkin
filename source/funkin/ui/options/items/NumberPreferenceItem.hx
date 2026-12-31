@@ -82,8 +82,9 @@ class NumberPreferenceItem extends TextMenuItem
       changeRateTimer -= elapsed;
     }
 
-    var jpLeft:Bool = controls().UI_LEFT_P #if FEATURE_TOUCH_CONTROLS || SwipeUtil.justSwipedLeft #end;
-    var jpRight:Bool = controls().UI_RIGHT_P #if FEATURE_TOUCH_CONTROLS || SwipeUtil.justSwipedRight #end;
+    // Switch: the finger that moves the page does not change the value.
+    var jpLeft:Bool = controls().UI_LEFT_P #if FEATURE_TOUCH_CONTROLS || #if switch !nx.controls.NXTouchScroll.scrolling && #end SwipeUtil.justSwipedLeft #end;
+    var jpRight:Bool = controls().UI_RIGHT_P #if FEATURE_TOUCH_CONTROLS || #if switch !nx.controls.NXTouchScroll.scrolling && #end SwipeUtil.justSwipedRight #end;
 
     if (jpLeft || jpRight)
     {
@@ -106,12 +107,12 @@ class NumberPreferenceItem extends TextMenuItem
 
     if (holdDelayTimer <= 0.0 && changeRateTimer <= 0.0)
     {
-      if (controls().UI_LEFT #if FEATURE_TOUCH_CONTROLS || (TouchUtil.touch != null && TouchUtil.touch.deltaX <= -dragThreshold) #end)
+      if (controls().UI_LEFT #if FEATURE_TOUCH_CONTROLS || (#if switch !nx.controls.NXTouchScroll.scrolling && #end TouchUtil.touch != null && TouchUtil.touch.deltaX <= -dragThreshold) #end)
       {
         shouldDecrease = true;
         changeRateTimer = CHANGE_RATE;
       }
-      else if (controls().UI_RIGHT #if FEATURE_TOUCH_CONTROLS || (TouchUtil.touch != null && TouchUtil.touch.deltaX >= dragThreshold) #end)
+      else if (controls().UI_RIGHT #if FEATURE_TOUCH_CONTROLS || (#if switch !nx.controls.NXTouchScroll.scrolling && #end TouchUtil.touch != null && TouchUtil.touch.deltaX >= dragThreshold) #end)
       {
         shouldIncrease = true;
         changeRateTimer = CHANGE_RATE;

@@ -216,6 +216,7 @@ class ControlsMenu extends Page<OptionsState.OptionsMenuPageName>
 
     #if switch
     if (!nx.controls.NXTouch.layout) return;
+    controlGrid.scroll = new nx.controls.NXTouchScroll(controlGrid, menuCamera, camFollow, margin, COLUMNS);
     #end
     #if FEATURE_TOUCH_CONTROLS
     var backButton:FunkinBackButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, function():Void
@@ -229,6 +230,9 @@ class ControlsMenu extends Page<OptionsState.OptionsMenuPageName>
         exit();
       }
     }, 1.0);
+    #if switch
+    backButton.quick = true;
+    #end
     add(backButton);
     #end
   }

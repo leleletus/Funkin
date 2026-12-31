@@ -387,6 +387,9 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
     PreciseInputManager.instance.onInputReleased.add(onKeyRelease);
 
     backButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, FlxColor.WHITE, handleMobileExit);
+    #if switch
+    backButton.quick = true;
+    #end
     #if FEATURE_TOUCH_CONTROLS // We do this here because we want to animate the back button (on Mobile), but we don't want it on Desktop.
     #if switch
     if (nx.controls.NXTouch.layout)

@@ -78,9 +78,13 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
 
     #if switch
     if (!nx.controls.NXTouch.layout) return;
+    items.scroll = new nx.controls.NXTouchScroll(items, menuCamera, camFollow, margin);
     #end
     #if FEATURE_TOUCH_CONTROLS
     var backButton:FunkinBackButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, exit, 1.0);
+    #if switch
+    backButton.quick = true;
+    #end
     add(backButton);
     #end
   }
@@ -387,6 +391,14 @@ class PreferencesMenu extends Page<OptionsState.OptionsMenuPageName>
 
   override function exit():Void
   {
+    #if switch
+    // Moved with the finger, the page stays where it was left.
+    if (items.scroll != null && items.scroll.isHeld())
+    {
+      super.exit();
+      return;
+    }
+    #end
     camFollow.setPosition(640, 30);
     menuCamera.snapToTarget();
     super.exit();

@@ -105,6 +105,9 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
   {
     super.update(elapsed);
 
+    #if switch
+    if (scroll != null) scroll.update(elapsed);
+    #end
     if (enabled && !busy && !pauseInput) updateControls();
   }
 
@@ -114,6 +117,9 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
 
   /** The selected item under a finger that has not moved yet, or -1. Lifting the finger accepts it, dragging does not. */
   var touchedItem:Int = -1;
+
+  /** A page longer than the screen: the finger moves it, instead of going from one item to the next one. */
+  public var scroll:Null<nx.controls.NXTouchScroll<T>> = null;
 
   override public function draw():Void
   {
@@ -138,10 +144,10 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
     var newIndex = 0;
 
     // Define unified input handlers
-    final inputUp:Bool = controls.UI_UP_P || (!_isMainMenuState && SwipeUtil.swipeUp);
-    final inputDown:Bool = controls.UI_DOWN_P || (!_isMainMenuState && SwipeUtil.swipeDown);
-    final inputLeft:Bool = controls.UI_LEFT_P || (!_isMainMenuState && SwipeUtil.swipeLeft);
-    final inputRight:Bool = controls.UI_RIGHT_P || (!_isMainMenuState && SwipeUtil.swipeRight);
+    final inputUp:Bool = controls.UI_UP_P || (!_isMainMenuState #if switch && scroll == null #end && SwipeUtil.swipeUp);
+    final inputDown:Bool = controls.UI_DOWN_P || (!_isMainMenuState #if switch && scroll == null #end && SwipeUtil.swipeDown);
+    final inputLeft:Bool = controls.UI_LEFT_P || (!_isMainMenuState #if switch && scroll == null #end && SwipeUtil.swipeLeft);
+    final inputRight:Bool = controls.UI_RIGHT_P || (!_isMainMenuState #if switch && scroll == null #end && SwipeUtil.swipeRight);
 
     // Keepin' these for keyboard/controller support on mobile platforms
     newIndex = switch (navControls)
@@ -171,11 +177,14 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
     if (touchedItem != -1)
     {
       var touch = TouchUtil.touch;
-      if (touch == null || touchedItem != selectedIndex || touch.getViewPosition().distanceTo(touch.justPressedPosition) > 25) touchedItem = -1;
+      if (touch == null || (scroll == null ? touchedItem != selectedIndex : scroll.caught) || touch.getViewPosition().distanceTo(touch.justPressedPosition) > 25) touchedItem = -1;
       else if (touch.justReleased)
       {
+        // In a page that moves with the finger, the first tap chooses the item when it is lifted.
+        if (touchedItem == selectedIndex) accept();
+        else
+          newIndex = touchedItem;
         touchedItem = -1;
-        accept();
       }
     }
     #end
@@ -203,6 +212,14 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
         if (item.available && isTouchingItem && TouchUtil.justPressed)
         {
           var prevIndex:Int = selectedIndex;
+
+          #if switch
+          if (scroll != null)
+          {
+            if (!scroll.caught) touchedItem = i;
+            break;
+          }
+          #end
 
           if (!_isMainMenuState && selectedIndex != i)
           {

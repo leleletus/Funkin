@@ -314,6 +314,9 @@ class OptionsMenu extends Page<OptionsMenuPageName>
     createItem('EXIT', exit);
     #else
     backButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, exit, 1.0);
+    #if switch
+    backButton.quick = true;
+    #end
     backButton.onConfirmStart.add(function()
     {
       items.busy = true;

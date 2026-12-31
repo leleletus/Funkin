@@ -12,6 +12,7 @@ import funkin.play.notes.Strumline;
 import funkin.ui.freeplay.FreeplayState;
 import funkin.ui.mainmenu.MainMenuState;
 import funkin.ui.options.OptionsState;
+import funkin.ui.options.OptionsState.OptionsMenu;
 import funkin.ui.options.PreferencesMenu;
 import funkin.ui.options.SwitchSettingsMenu;
 import funkin.ui.story.StoryMenuState;
@@ -90,6 +91,7 @@ class NXTouchTest
         {name: 'Title screen with a tap', timeout: 60, poll: titleStep},
         {name: 'Main menu: options', timeout: 30, poll: menuStep.bind('options', () -> Std.isOfType(FlxG.state, OptionsState))},
         {name: 'Options: down to a check box of the Switch page and back', timeout: 60, poll: optionsStep},
+        {name: 'Preferences: the page moves with the finger, three quick taps go back once', timeout: 60, poll: scrollStep},
         {name: 'Main menu: credits and back', timeout: 40, poll: creditsStep},
         {name: 'Main menu: story mode', timeout: 30, poll: menuStep.bind('storymode', () -> Std.isOfType(FlxG.state, StoryMenuState))},
         {name: 'Story mode: another week, difficulty and back', timeout: 40, poll: storyStep},
@@ -99,7 +101,10 @@ class NXTouchTest
         {name: 'Song played with fingers', timeout: 120, poll: songPlay.bind(20, 'song')},
         {name: 'Pause, resume and exit', timeout: 60, poll: pauseStep},
         {name: 'Game over and retry', timeout: 90, poll: gameOverStep},
-        {name: 'Buttons still work with the touch mode on', timeout: 40, poll: buttonsStep}
+        {name: 'Buttons still work with the touch mode on', timeout: 40, poll: buttonsStep},
+        {name: 'Spaghetti: the pause button skips the scene', timeout: 90, poll: sceneStep.bind('spaghetti')},
+        {name: 'Philly Nice (Pico): the pause button skips the scene', timeout: 90, poll: sceneStep.bind('philly-nice')},
+        {name: 'Ugh: the pause button skips the video', timeout: 90, poll: videoStep}
       ];
     results = [];
     index = from - 1;
@@ -150,7 +155,7 @@ class NXTouchTest
       failed = true;
       shot('fail-${index + 1}');
       // The next step does not pay for this one.
-      if (songs == null && index < 8) haxe.Timer.delay(() -> FlxG.switchState(() -> new MainMenuState()), 300);
+      if (songs == null && index < 9) haxe.Timer.delay(() -> FlxG.switchState(() -> new MainMenuState()), 300);
     }
     playing = false;
     index++;
@@ -357,6 +362,195 @@ class NXTouchTest
       case 9 | 10:
         if (waited(4)) return false;
       default:
+    }
+    return null;
+  }
+
+  static var scrolled:Float = 0;
+
+  /** From the main menu: a slow drag, a throw and three taps on the back button. */
+  static function scrollStep():Null<Bool>
+  {
+    var options = Std.downcast(FlxG.state, OptionsState);
+    if (options == null)
+    {
+      if (phase == 0) menuStep('options', () -> false);
+      if (phase < 8) return phase == 0 ? null : false;
+      return Std.isOfType(FlxG.state, MainMenuState) && waited(1) ? true : null;
+    }
+    if (phase == 0) next();
+    var page:Dynamic = options.optionsCodex.currentPage;
+    var preferences = Std.downcast(page, PreferencesMenu);
+
+    function back(times:Int):Void
+    {
+      for (i in 0...times) tap(FlxG.width - 150, FlxG.height - 130);
+    }
+
+    switch (phase)
+    {
+      case 1:
+        if (!waited(1)) return null;
+        options.optionsCodex.switchPage(Preferences);
+        next();
+      case 2:
+        if (!waited(1)) return null;
+        scrolled = preferences.menuCamera.scroll.y;
+        drag(500, 560, 500, 260, 24);
+        next();
+      case 3:
+        if (!waited(0.6)) return null;
+        var moved:Float = preferences.menuCamera.scroll.y - scrolled;
+        trace('[AUTOTEST] 300 px of finger moved the page ${Math.round(moved)} px; chosen: ${preferences.items.selectedIndex}');
+        reason = 'the page did not go with the finger ($moved px)';
+        if (moved < 240 || moved > 320) return false;
+        shot('preferences-dragged');
+        scrolled = preferences.menuCamera.scroll.y;
+        // Lifted while it moves.
+        for (i in 0...9) queue.push([[0, 500, 560 - i * 30]]);
+        for (i in 0...3) queue.push([]);
+        next();
+      case 4:
+        if (!waited(1.8)) return null;
+        var moved:Float = preferences.menuCamera.scroll.y - scrolled;
+        trace('[AUTOTEST] a throw of 240 px moved the page ${Math.round(moved)} px; chosen: ${preferences.items.selectedIndex}');
+        reason = 'the page did not keep going when thrown ($moved px)';
+        if (moved < 300) return false;
+        shot('preferences-thrown');
+        // To the end, and not back to the start.
+        for (i in 0...4) drag(500, 560, 500, 160, 12);
+        next();
+      case 5:
+        if (!waited(1)) return null;
+        var y:Float = preferences.items.members[preferences.items.length - 1].y - preferences.menuCamera.scroll.y;
+        reason = 'the last entry is at $y after going to the end';
+        if (y < 300 || y > 560) return false;
+        shot('preferences-end');
+        number = now();
+        back(3);
+        next();
+      case 6:
+        reason = 'the back button did not go back';
+        if (Std.isOfType(page, OptionsMenu))
+        {
+          trace('[AUTOTEST] back ${Math.round((now() - number) * 1000)} ms after the finger went down');
+          next();
+        }
+        else if (waited(1)) return false;
+      case 7:
+        reason = 'three taps on the back button left more than one page';
+        if (!Std.isOfType(page, OptionsMenu)) return false;
+        if (!waited(1.5)) return null;
+        back(1);
+        next();
+      default:
+        reason = 'the back button did not leave the options';
+        if (waited(5)) return false;
+    }
+    return null;
+  }
+
+  /** The scenes made with the characters: a tap on the pause button says it can be skipped and another one skips it. */
+  static function sceneStep(song:String):Null<Bool>
+  {
+    var ps = PlayState.instance;
+    if (phase == 0)
+    {
+      if (!waited(1)) return null;
+      var pico:Bool = song == 'philly-nice';
+      @:privateAccess NXRegressionSuite.launchFreeplayChart(song, pico ? 'pico' : 'default', 'hard');
+      next();
+      return null;
+    }
+    if (ps == null || ps.currentSong?.id != song || !Std.isOfType(FlxG.state, PlayState))
+    {
+      mark = now();
+      return null;
+    }
+    switch (phase)
+    {
+      case 1:
+        reason = 'the scene did not start';
+        if (!ps.isInCutscene || !waited(2)) return null;
+        number = now();
+        tapOn(ps.pauseButton, ps.camControls);
+        next();
+      case 2:
+        reason = 'the first tap already left the scene';
+        if (!ps.isInCutscene) return false;
+        if (!waited(1)) return null;
+        shot('scene-$song');
+        if (!waited(1.6)) return null;
+        tapOn(ps.pauseButton, ps.camControls);
+        next();
+      default:
+        reason = 'the second tap did not skip the scene';
+        if (ps.isInCutscene) return waited(2) ? false : null;
+        trace('[AUTOTEST] $song: scene skipped ${Math.round((now() - number) * 10) / 10} s after the first tap');
+        if (!waited(3)) return null;
+        reason = 'the song did not start after the scene';
+        if (ps.subState != null) return false;
+        shot('scene-$song-after');
+        return true;
+    }
+    return null;
+  }
+
+  /** A video: the pause button opens its menu, with the entry that skips it. */
+  static function videoStep():Null<Bool>
+  {
+    var ps = PlayState.instance;
+    if (phase == 0)
+    {
+      if (!waited(1)) return null;
+      @:privateAccess NXRegressionSuite.launchStory('week7');
+      next();
+      return null;
+    }
+    if (ps == null || ps.currentSong?.id != 'ugh' || !Std.isOfType(FlxG.state, PlayState))
+    {
+      mark = now();
+      return null;
+    }
+    var playingVideo:Bool = funkin.play.cutscene.VideoCutscene.isPlaying();
+    var menu = pause();
+    switch (phase)
+    {
+      case 1:
+        reason = 'the video did not start';
+        if (!playingVideo || !waited(3)) return null;
+        shot('video');
+        next();
+      case 2:
+        if (!waited(1)) return null;
+        tapOn(ps.pauseButton, ps.camControls);
+        next();
+      case 3:
+        reason = 'the pause button did not open the menu of the video';
+        if (menu == null) return waited(2) ? false : null;
+        if (!waited(1.5)) return null;
+        shot('video-pause');
+        reason = 'there is no entry to skip the video';
+        var found:Bool = false;
+        for (item in menu.currentMenuEntries)
+        {
+          if (item.text != 'Skip Cutscene') continue;
+          found = true;
+          tapOn(item.sprite, menu.camera);
+        }
+        if (!found) return false;
+        count++;
+        phase++;
+        mark = now();
+      default:
+        reason = 'the video was not skipped';
+        if (menu != null && waited(1.2) && count++ < 3)
+        {
+          for (item in menu.currentMenuEntries) if (item.text == 'Skip Cutscene') tapOn(item.sprite, menu.camera);
+          mark = now();
+        }
+        if (playingVideo || menu != null) return waited(4) ? false : null;
+        return waited(2) ? true : null;
     }
     return null;
   }

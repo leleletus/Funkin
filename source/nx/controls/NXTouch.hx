@@ -3,6 +3,7 @@ package nx.controls;
 #if switch
 import flixel.FlxG;
 import funkin.Preferences;
+import funkin.util.TouchUtil;
 
 /**
  * The touch mode ("Touch Controls" in the Nintendo Switch settings, off by default): the game's own touch interface, the
@@ -53,6 +54,19 @@ class NXTouch
   public static function update():Void
   {
     NXTouchReader.update(layout && canTouch() && NXMain.appState == APP_IN_FOCUS);
+  }
+
+  /**
+   * A tap on the pause button in a scene made with the characters of the song (Spaghetti, Eggnog Erect, Philly Nice): the
+   * first one says that it can be skipped and the second one skips it. Their scripts only look at that button on phones.
+   */
+  public static function sceneTapped():Bool
+  {
+    if (song == 0 || !songTouch) return false;
+    var game = funkin.play.PlayState.instance;
+    if (game == null || !game.isInCutscene || game.currentConversation != null) return false;
+    if (funkin.play.cutscene.VideoCutscene.isPlaying()) return false;
+    return TouchUtil.justPressed && @:privateAccess TouchUtil.overlapsComplex(game.pauseButton);
   }
 
   /** From the constructor of the song, before its strumlines are made. */
