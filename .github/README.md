@@ -34,7 +34,8 @@ The `.nro` contains **no game assets**. On first launch it downloads the officia
 - **Audio driver for Switch** that replaces SDL2's, which can stall for good when its thread runs late; audio recovers after HOME, sleep and long sessions.
 - **Memory management for the console's heap**: large-block region, banded texture uploads, single-copy image decoding and per-stage cache purges, tested week by week against the console's memory budget. Native ASTC textures for mods, and a check that stops a song that would not fit instead of closing the game.
 - **Clocks** (Switch 1): GPU at 460.8 MHz in handheld and 768 MHz docked (the highest speeds Nintendo allows games), with a CPU boost while loading. On Switch 2 these settings have no effect; its build has its own (below).
-- **Switch controls**: Nintendo button layout and names in menus, HD Rumble, and an options page for Switch settings.
+- **Switch controls**: Nintendo button layout and names in menus, HD Rumble, a single Joy-Con held sideways, and an options page for Switch settings.
+- **Touch mode** in handheld, off by default (Options > Preferences > Nintendo Switch > Touch Controls): menus and songs with the fingers, with the controls of the mobile version. The buttons keep working.
 - **Nintendo Switch 2 build** (kaiHEN, [ounce-devkit](https://github.com/ouncebrew/ounce-devkit)): the same game, files and folders; Mesa's glthread for Zink, 4 garbage-collector threads and an optional CPU boost. It updates itself from its own release file. See [Nintendo Switch 2](#nintendo-switch-2).
 
 ## Installing
@@ -178,13 +179,13 @@ Done:
 - Asset-less `.nro` with downloader and verifier.
 - Native cutscenes from the official video files.
 - Mods with videos, native ASTC textures and the memory check for heavy mods.
+- Touch mode in handheld.
 
 In progress / planned:
 
 - Console validation of the installer (with and without internet, interrupted downloads).
 - ASTC for the official files, generated on the console after the download, and an automatic converter for mods on the console.
 - Performance: internal resolution, garbage collector pauses and animation CPU cost in the heaviest songs.
-- Touch controls in handheld mode, like the mobile version.
 - Switch 2: measure the build (FPS with and without the CPU boost) and run the full-game test there. Pending list: [docs/SWITCH2.md](../docs/SWITCH2.md#pendientes-y-próximos-pasos-switch-2).
 - Heavy mods (Vs. Sonic.exe Triple Trouble drops to ~43 FPS at 1 % lows on both consoles): find whether it is texture uploads on character changes or the full-screen filters.
 - Lime 8.3 / SDL3 on Switch (branch `feature/switch-lime83-sdl3`), to follow upstream's newer input and library features.
