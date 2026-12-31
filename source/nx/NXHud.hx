@@ -9,8 +9,8 @@ import openfl.display.BitmapData;
  * clocks, load of the cores and RAM. In every build, the public one too. Hidden until + and - are held together for
  * 1.5 s; the same hides it. While it is up, the game's own debug display is hidden, as both use the same corner.
  *
- * + and - reach the game 3 frames late, and not at all while both are held, so that opening the panel does not pause the
- * song: an SDL event filter takes the presses of the controllers and pushes back what lnx_hud_buttons lets through.
+ * + and - alone wait 0.15 s for the other one before they reach the game (a shorter press reaches it when it is released),
+ * and neither does while both are held, so that opening the panel does not pause the song: an SDL event filter takes the presses of the controllers and pushes back what lnx_hud_buttons lets through.
  */
 @:buildXml("<files id='haxe'><compilerflag value='-I${DEVKITPRO}/portlibs/switch/include'/><compilerflag value='-I${NX_INSTALLER_DIR}'/></files>")
 @:cppFileCode('

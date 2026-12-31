@@ -33,7 +33,8 @@
 #define LNX_HUD_H 160
 #define LNX_HUD_HISTORY 60
 #define LNX_HUD_HOLD_NS 1500000000ull
-#define LNX_HUD_KEY_DELAY 3 /* calls that - and + are held back, so that pressing both does not pause the game */
+#define LNX_HUD_KEY_WAIT_NS 150000000ull /* - or + alone waits this long for the other one, so that pressing both does nothing in the game */
+#define LNX_HUD_KEY_TAP_NS 50000000ull   /* a press shorter than that wait reaches the game when it is released, for this long */
 
 /* What the port knows. 0 (or less than 0 in the loads) = unknown: that line is not drawn. */
 typedef struct {
@@ -57,7 +58,7 @@ typedef struct {
 typedef struct {
     uint64_t since;       /* when both went down; 0 = they are not */
     int done, wait;
-    unsigned plus_past, minus_past;
+    uint64_t down[2], tap[2]; /* +, -: when it went down, 0 = up; until when a short press is given to the game */
 } lnx_hud_keys;
 
 typedef struct { int x, y, w, h; } lnx_hud_rect;
@@ -68,13 +69,15 @@ static inline void lnx_hud_show(lnx_hud *s, int on) { __atomic_store_n(&s->on, o
 /*
  * *plus and *minus: in, the buttons as read; out, what the game should see (neither while both are held, and until both are
  * released). 1 = it has just shown or hidden the panel. A hold counts once. Do not call it for a single Joy-Con.
+ * The wait is measured in time, not in calls: nobody presses both at once, and a port may read the buttons at any rate.
  */
 static inline int lnx_hud_buttons(lnx_hud *s, lnx_hud_keys *k, int *plus, int *minus, uint64_t now_ns) {
-    const int p = *plus != 0, m = *minus != 0;
-    int changed = 0;
-    if (p && m) {
+    const int in[2] = {*plus != 0, *minus != 0};
+    int out[2] = {0, 0}, changed = 0, i;
+    if (!now_ns) now_ns = 1;
+    if (in[0] && in[1]) {
         k->wait = 1;
-        if (!k->since) k->since = now_ns ? now_ns : 1;
+        if (!k->since) k->since = now_ns;
         if (!k->done && now_ns - k->since >= LNX_HUD_HOLD_NS) {
             k->done = changed = 1;
             __atomic_fetch_xor(&s->on, 1, __ATOMIC_RELAXED);
@@ -82,12 +85,22 @@ static inline int lnx_hud_buttons(lnx_hud *s, lnx_hud_keys *k, int *plus, int *m
     } else {
         k->since = 0;
         k->done = 0;
-        if (!p && !m) k->wait = 0;
     }
-    k->plus_past = k->wait ? 0 : k->plus_past << 1 | (unsigned)p;
-    k->minus_past = k->wait ? 0 : k->minus_past << 1 | (unsigned)m;
-    *plus = (int)(k->plus_past >> LNX_HUD_KEY_DELAY & 1);
-    *minus = (int)(k->minus_past >> LNX_HUD_KEY_DELAY & 1);
+    for (i = 0; i < 2; i++) {
+        if (k->wait) {
+            k->down[i] = k->tap[i] = 0;
+        } else if (in[i]) {
+            if (!k->down[i]) k->down[i] = now_ns;
+            out[i] = now_ns - k->down[i] >= LNX_HUD_KEY_WAIT_NS;
+        } else {
+            if (k->down[i] && now_ns - k->down[i] < LNX_HUD_KEY_WAIT_NS) k->tap[i] = now_ns + LNX_HUD_KEY_TAP_NS;
+            k->down[i] = 0;
+            out[i] = now_ns < k->tap[i];
+        }
+    }
+    if (!in[0] && !in[1]) k->wait = 0;
+    *plus = out[0];
+    *minus = out[1];
     return changed;
 }
 

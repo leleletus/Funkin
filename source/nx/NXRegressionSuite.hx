@@ -728,7 +728,7 @@ class NXRegressionSuite
 
   #if NX_SD_ASSETS
   /**
-   * HUD_PANEL: during a song, + and - held together (- one frame later) show the performance panel (NXHud), the same hides
+   * HUD_PANEL: during a song, + and - held together (- 0.1 s later, as a person does) show the performance panel (NXHud), the same hides
    * it, and neither pauses the song; + alone still pauses. Before that, a song the bot played in part is ended with
    * botplay off, as the last one of a week: neither score may reach the save.
    */
@@ -797,7 +797,7 @@ class NXRegressionSuite
         NXInputInject.push(NXInputInject.SWITCH_PLUS, true);
         next();
       case 2 | 5:
-        if (counter++ == 0) NXInputInject.push(NXInputInject.SWITCH_MINUS, true);
+        if (t > 0.1 && counter++ == 0) NXInputInject.push(NXInputInject.SWITCH_MINUS, true);
         if (t > 2)
         {
           counter = 0;
