@@ -18,7 +18,7 @@ import funkin.ui.options.items.CheckboxPreferenceItem;
 import funkin.ui.options.items.EnumPreferenceItem;
 import funkin.ui.options.items.NumberPreferenceItem;
 import funkin.Preferences;
-#if mobile
+#if FEATURE_TOUCH_CONTROLS
 import funkin.mobile.ui.FunkinBackButton;
 #end
 
@@ -78,8 +78,7 @@ class SwitchSettingsMenu extends Page<OptionsState.OptionsMenuPageName>
     });
 
     #if FEATURE_TOUCH_CONTROLS
-    var backButton:FunkinBackButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, exit, 1.0);
-    add(backButton);
+    if (nx.controls.NXTouch.layout) add(new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, exit, 1.0));
     #end
   }
 
@@ -127,6 +126,10 @@ class SwitchSettingsMenu extends Page<OptionsState.OptionsMenuPageName>
     createPrefItemCheckbox('Note Splashes', 'When enabled, particle effects appear when hitting Sick notes. Disabling them can improve performance.', function(value:Bool):Void {
       Preferences.switchNoteSplashes = value;
     }, Preferences.switchNoteSplashes);
+
+    createPrefItemCheckbox('Touch Controls', 'When enabled, menus and songs are played by touching the screen, like on phones (handheld mode only). Applies when you leave the options.', function(value:Bool):Void {
+      Preferences.switchTouchControls = value;
+    }, Preferences.switchTouchControls);
   }
 
   override function update(elapsed:Float):Void

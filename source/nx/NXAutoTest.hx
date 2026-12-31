@@ -173,6 +173,16 @@ class NXAutoTest
       {
         startCreditsCheck();
       }
+      #if (switch && NX_DEV_TOOLS)
+      else if (scenario.indexOf("TOUCH") != -1)
+      {
+        var at:Int = scenario.indexOf("TOUCH_SONGS=");
+        // TOUCH_FROM=<step> starts at a step that leaves from the main menu.
+        var from:Int = scenario.indexOf("TOUCH_FROM=");
+        NXTouchTest.start(at == -1 ? null : scenario.substr(at + "TOUCH_SONGS=".length).split(" ")[0],
+          from == -1 ? 1 : Std.parseInt(scenario.substr(from + "TOUCH_FROM=".length)) ?? 1);
+      }
+      #end
       else if (scenario.indexOf("SCREENSHOTS") != -1)
       {
         startScreenshots();
@@ -355,6 +365,15 @@ class NXAutoTest
     if (!isRunning) return;
     testTimer += FlxG.elapsed;
     if (currentScenario.indexOf("VERSUS") != -1) return;
+    #if (switch && NX_DEV_TOOLS)
+    if (currentScenario.indexOf("TOUCH") != -1)
+    {
+      if (testTimer > 900) failTest('Global test timeout reached');
+      else
+        NXTouchTest.update();
+      return;
+    }
+    #end
 
     // Timeout de seguridad global por si algo se bloquea por completo
     var globalTimeout:Float = (currentScenario.indexOf("FULL_GAME") != -1 || currentScenario.indexOf("REPEAT_SONG") != -1 || currentScenario.indexOf("PERF_SONGS") != -1) ? 12.0 * 3600.0 : (currentScenario == "REFCAPTURE") ? 3600.0 : (currentScenario.indexOf("SCREENSHOTS") != -1) ? 900.0 : (currentScenario.indexOf("MEMORY_BUDGET") != -1) ? 7200.0 : (currentScenario.indexOf("PLAYTHROUGH") != -1 || currentScenario.indexOf("INC49_REPRO") != -1) ? 4500.0 : (currentScenario.indexOf("CUTSCENE_SKIP") != -1) ? 600.0 : (currentScenario.indexOf("SOAK") != -1) ? 2700.0 : (currentScenario.indexOf("WEEKEND1_FULL") != -1) ? 1500.0 : ((currentScenario.indexOf("PLAYLIST") != -1

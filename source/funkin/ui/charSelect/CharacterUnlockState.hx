@@ -17,6 +17,9 @@ import funkin.ui.mainmenu.MainMenuState;
 import funkin.util.TouchUtil;
 import funkin.util.DeviceUtil;
 #end
+#if switch
+import funkin.util.TouchUtil;
+#end
 
 using flixel.util.FlxSpriteUtil;
 
@@ -115,7 +118,7 @@ class CharacterUnlockState extends MusicBeatState
   {
     super.update(elapsed);
 
-    if (controls.ACCEPT_P || controls.BACK_P #if mobile || TouchUtil.pressAction() #end && !busy)
+    if (controls.ACCEPT_P || controls.BACK_P #if (mobile || switch) || TouchUtil.pressAction() #end && !busy)
     {
       busy = true;
       startClose();

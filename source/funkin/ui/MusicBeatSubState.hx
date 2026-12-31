@@ -13,7 +13,7 @@ import funkin.util.SortUtil;
 import funkin.util.WindowUtil;
 import flixel.util.FlxSort;
 import funkin.input.Controls;
-#if mobile
+#if (mobile || switch)
 import funkin.graphics.FunkinCamera;
 import funkin.mobile.ui.FunkinHitbox;
 import funkin.mobile.input.PreciseInputHandler;
@@ -48,7 +48,7 @@ class MusicBeatSubState extends FlxSubState implements IEventHandler
 
   inline function get_controls():Controls return PlayerSettings.player1.controls;
 
-  #if mobile
+  #if (mobile || switch)
   public var hitbox:Null<FunkinHitbox>;
   public var backButton:Null<FunkinBackButton>;
   public var camControls:Null<FunkinCamera>;
@@ -56,6 +56,9 @@ class MusicBeatSubState extends FlxSubState implements IEventHandler
   public function addHitbox(visible:Bool = true, initInput:Bool = true, ?schemeOverride:String, ?directionsOverride:Array<NoteDirection>,
       ?colorsOverride:Array<FlxColor>):Void
   {
+    #if switch
+    if (!nx.controls.NXTouch.layout) return;
+    #end
     if (hitbox != null)
     {
       hitbox.kill();
@@ -81,6 +84,9 @@ class MusicBeatSubState extends FlxSubState implements IEventHandler
   public function addBackButton(?xPos:Float = 0, ?yPos:Float = 0, ?color:FlxColor = FlxColor.WHITE, ?confirmCallback:Void->Void = null,
       ?restOpacity:Float = 0.3, ?instant:Bool = false):Void
   {
+    #if switch
+    if (!nx.controls.NXTouch.layout) return;
+    #end
     if (backButton != null) remove(backButton);
 
     if (camControls == null)
@@ -126,7 +132,7 @@ class MusicBeatSubState extends FlxSubState implements IEventHandler
   {
     super.destroy();
 
-    #if mobile
+    #if (mobile || switch)
     if (camControls != null) FlxG.cameras.remove(camControls);
     #end
 

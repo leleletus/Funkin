@@ -129,6 +129,11 @@ class NXDevTools
             NXSmallFiles.enabled = value;
           case 'frame_profiler':
             cfgFrameProfiler = value;
+          #if switch
+          case 'touch_controls':
+            // force: the touch mode on, and also on the TV (the emulator).
+            nx.controls.NXTouch.force = raw == 'force';
+          #end
           case 'frame_pacing':
             NXFramePacing.setMode(raw);
           case 'gc_free_space_percent':
@@ -200,7 +205,7 @@ class NXDevTools
   public static function isBotplayOn():Bool
   {
     init();
-    if (NXAutoTest.isActive()) return !NXHumanPlayer.isOn();
+    if (NXAutoTest.isActive()) return !NXHumanPlayer.isOn() #if switch && !NXTouchTest.isOn() #end;
     if (botplayOverride != null) return botplayOverride;
     return cfgBotplayStart || NXAutoTest.isActive();
   }

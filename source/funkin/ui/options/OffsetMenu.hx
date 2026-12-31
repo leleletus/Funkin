@@ -4,7 +4,7 @@ import funkin.ui.MenuList.MenuTypedList;
 import funkin.ui.TextMenuList.TextMenuItem;
 import funkin.util.GRhythmUtil;
 import funkin.mobile.ui.FunkinBackButton;
-#if mobile
+#if (mobile || switch)
 import funkin.mobile.ui.FunkinHitbox;
 import funkin.mobile.ui.FunkinHitbox.FunkinHitboxControlSchemes;
 import funkin.mobile.input.ControlsHandler;
@@ -260,6 +260,9 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
       #if mobile
       jumpInText.text = 'Tap to the beat!';
       #end
+      #if switch
+      if (nx.controls.NXTouch.layout) jumpInText.text = 'Tap to the beat!';
+      #end
 
       jumpInText.y = 100;
 
@@ -316,7 +319,11 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
       trace('Testing strumline at beat: ' + arrowBeat + ' diff: ' + diffBeats);
 
       jumpInText.text = 'Hit the notes as they come in!';
-      #if mobile
+      #if (mobile || switch)
+      #if switch
+      if (nx.controls.NXTouch.layout)
+      {
+      #end
       if (OptionsState.instance.hitbox != null) OptionsState.instance.hitbox.visible = true;
       if (!ControlsHandler.hasExternalInputDevice)
       {
@@ -349,6 +356,9 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
         testStrumline.scrollFactor.set(0, 0);
         add(testStrumline);
       }
+      #if switch
+      }
+      #end
       #end
       MenuTypedList.pauseInput = true;
       OptionsState.instance.drumsBG.fadeIn(1, 0, 1);
@@ -357,7 +367,7 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
 
       jumpInText.y = 350;
 
-      #if mobile
+      #if (mobile || switch)
       if (ControlsHandler.hasExternalInputDevice)
       {
       #end
@@ -365,7 +375,7 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
         testStrumline.y = Preferences.downscroll ? FlxG.height - (height + 45) - Constants.STRUMLINE_Y_OFFSET : (height / 2) - Constants.STRUMLINE_Y_OFFSET;
         if (Preferences.downscroll) jumpInText.y = FlxG.height - 425;
         testStrumline.isDownscroll = Preferences.downscroll;
-      #if mobile
+      #if (mobile || switch)
       }
       else
       {
@@ -378,6 +388,9 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
 
     backButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, FlxColor.WHITE, handleMobileExit);
     #if FEATURE_TOUCH_CONTROLS // We do this here because we want to animate the back button (on Mobile), but we don't want it on Desktop.
+    #if switch
+    if (nx.controls.NXTouch.layout)
+    #end
     add(backButton);
     #end
   }
@@ -406,7 +419,7 @@ class OffsetMenu extends Page<OptionsState.OptionsMenuPageName>
   {
     backButton.enabled = false;
     shouldOffset = -1;
-    #if mobile
+    #if (mobile || switch)
     if (OptionsState.instance.hitbox != null) OptionsState.instance.hitbox.visible = false;
     #end
     tempOffset = 0;

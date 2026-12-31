@@ -6,7 +6,7 @@ import funkin.graphics.FunkinSprite;
 import funkin.ui.MusicBeatState;
 import flixel.addons.transition.FlxTransitionableState;
 import funkin.ui.mainmenu.MainMenuState;
-#if mobile
+#if (mobile || switch)
 import funkin.util.TouchUtil;
 import funkin.util.SwipeUtil;
 #end
@@ -62,7 +62,7 @@ class GitarooPause extends MusicBeatState
     super.create();
   }
 
-  #if mobile
+  #if (mobile || switch)
   function checkSelectionPress():Bool
   {
     var buttonAcceptCheck:Bool = replaySelect ? TouchUtil.pressAction(replayButton) : TouchUtil.pressAction(cancelButton);
@@ -72,9 +72,9 @@ class GitarooPause extends MusicBeatState
 
   override function update(elapsed:Float):Void
   {
-    if (controls.UI_LEFT_P || controls.UI_RIGHT_P #if mobile || SwipeUtil.justSwipedLeft || SwipeUtil.justSwipedRight #end) changeThing();
+    if (controls.UI_LEFT_P || controls.UI_RIGHT_P #if (mobile || switch) || SwipeUtil.justSwipedLeft || SwipeUtil.justSwipedRight #end) changeThing();
 
-    if (controls.ACCEPT_P #if mobile || checkSelectionPress() #end)
+    if (controls.ACCEPT_P #if (mobile || switch) || checkSelectionPress() #end)
     {
       if (replaySelect)
       {

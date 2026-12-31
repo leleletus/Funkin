@@ -833,6 +833,9 @@ class FreeplayState extends MusicBeatSubState
     #if FEATURE_TOUCH_CONTROLS
     addBackButton(FlxG.width, FlxG.height - 200, FlxColor.WHITE, goBack, 0.3, true);
 
+    #if switch
+    if (backButton != null)
+    #end
     FlxTween.tween(backButton, {x: FlxG.width - 230}, 0.5, {ease: FlxEase.expoOut});
     #end
 
@@ -1549,6 +1552,9 @@ class FreeplayState extends MusicBeatSubState
 
     #if FEATURE_TOUCH_CONTROLS
     backTransitioning = true;
+    #if switch
+    if (backButton != null)
+    #end
     FlxTween.tween(backButton, {alpha: 0}, 0.4, {ease: FlxEase.quadOut});
     #end
 
@@ -1802,9 +1808,16 @@ class FreeplayState extends MusicBeatSubState
     if (!uiStateMachine.canInteract() || (stickerSubState?.switchingState ?? false)) return;
 
     #if FEATURE_TOUCH_CONTROLS
+    #if switch
+    if (nx.controls.NXTouch.layout)
+    {
+    #end
     handleTouchCapsuleClick();
     handleTouchFavoritesAndDifficulties();
     handleTouchSelectionScroll(elapsed);
+    #if switch
+    }
+    #end
     #end
 
     updateFreeplayHintText();
@@ -2080,7 +2093,7 @@ class FreeplayState extends MusicBeatSubState
         if (!Math.isFinite(delta)) continue;
         if (Math.abs(delta) >= 2)
         {
-          var dpiScale = FlxG.stage.window.display.dpi / 160;
+          var dpiScale = #if switch 2.0 #else FlxG.stage.window.display.dpi / 160 #end;
 
           dpiScale = dpiScale.clamp(0.5, #if android 1 #else 2 #end);
 
@@ -2107,7 +2120,7 @@ class FreeplayState extends MusicBeatSubState
       if (Math.isFinite(flickVelocity))
       {
         _flickEnded = false;
-        var dpiScale = FlxG.stage.window.display.dpi / 160;
+        var dpiScale = #if switch 2.0 #else FlxG.stage.window.display.dpi / 160 #end;
 
         dpiScale = dpiScale.clamp(0.5, #if android 1 #else 2 #end);
         var velocityMove = flickVelocity * elapsed / dpiScale;
@@ -2329,7 +2342,13 @@ class FreeplayState extends MusicBeatSubState
     }
 
     #if FEATURE_TOUCH_CONTROLS
+    #if switch
+    if (backButton != null)
+    #end
     FlxTween.tween(backButton, {x: FlxG.width + 300}, 0.45, {ease: FlxEase.expoIn});
+    #if switch
+    if (backButton != null)
+    #end
     FlxTween.tween(backButton, {alpha: 0}, 0.3, {ease: FlxEase.quadOut, startDelay: 0.15});
     #end
 
@@ -3302,6 +3321,9 @@ class DifficultySelector extends FlxSprite
   override function updateHitbox()
   {
     super.updateHitbox();
+    #if switch
+    if (!nx.controls.NXTouch.layout) return;
+    #end
     width *= 1.5;
     height *= 1.5;
   }

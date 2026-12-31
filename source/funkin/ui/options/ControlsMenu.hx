@@ -214,6 +214,9 @@ class ControlsMenu extends Page<OptionsState.OptionsMenuPageName>
     popup.exists = false;
     add(popup);
 
+    #if switch
+    if (!nx.controls.NXTouch.layout) return;
+    #end
     #if FEATURE_TOUCH_CONTROLS
     var backButton:FunkinBackButton = new FunkinBackButton(FlxG.width - 230, FlxG.height - 200, function():Void
     {

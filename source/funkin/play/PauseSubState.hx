@@ -184,7 +184,7 @@ class PauseSubState extends MusicBeatSubState
   // Graphics Variables
   // ===============
 
-  #if mobile
+  #if (mobile || switch)
   /**
    * The pause button for the game, only appears in Mobile targets. Shows up breifly to finish the pause animation.
    */
@@ -413,7 +413,10 @@ class PauseSubState extends MusicBeatSubState
     background.updateHitbox();
     add(background);
 
-    #if mobile
+    #if (mobile || switch)
+    #if switch
+    if (!nx.controls.NXTouch.layout) return;
+    #end
     pauseButton = FunkinSprite.createSparrow(0, 0, 'pauseButton');
     pauseButton.animation.addByIndices('idle', 'pause', [0], '', 24, false);
     pauseButton.animation.addByIndices('hold', 'pause', [5], '', 24, false);
@@ -473,7 +476,7 @@ class PauseSubState extends MusicBeatSubState
     add(metadata);
 
     var metadataSong:FlxText = new FlxText(20,
-      #if mobile (PlayState.instance?.isPracticeMode ?? false) ? camera.height - 185 : camera.height - 155 #else 15 #end,
+      #if switch !nx.controls.NXTouch.layout ? 15 : #end #if (mobile || switch) (PlayState.instance?.isPracticeMode ?? false) ? camera.height - 185 : camera.height - 155 #else 15 #end,
       camera.width - Math.max(40, funkin.ui.FullScreenScaleMode.gameNotchSize.x), 'Song Name');
     metadataSong.setFormat(Paths.font('vcr.ttf'), 32, FlxColor.WHITE, FlxTextAlign.RIGHT);
     if (PlayState.instance?.currentChart != null)
@@ -530,8 +533,16 @@ class PauseSubState extends MusicBeatSubState
     offsetTextInfo.y = offsetText.y + offsetText.height + 4;
 
     #if !mobile
+    #if switch
+    // In the touch mode the song's data is there.
+    if (!nx.controls.NXTouch.layout)
+    {
+    #end
     metadata.add(offsetText);
     metadata.add(offsetTextInfo);
+    #if switch
+    }
+    #end
     #end
 
     metadataArtist.alpha = 0;
@@ -611,7 +622,14 @@ class PauseSubState extends MusicBeatSubState
   {
     FlxTween.tween(background, {alpha: 0.6}, 0.8, {ease: FlxEase.quartOut});
 
-    #if mobile
+    #if (mobile || switch)
+    #if switch
+    if (!nx.controls.NXTouch.layout)
+    {
+      transitionMetadataIn();
+      return;
+    }
+    #end
     HapticUtil.vibrate(0, 0.05, 0.5);
 
     pauseButton.animation.play('confirm');
@@ -641,7 +659,7 @@ class PauseSubState extends MusicBeatSubState
     var delay:Float = 0.1;
     for (child in metadata.members)
     {
-      FlxTween.tween(child, {alpha: 1, y: #if mobile child.y - 5 #else child.y + 5 #end}, 1.8, {ease: FlxEase.quartOut, startDelay: delay});
+      FlxTween.tween(child, {alpha: 1, y: #if switch !nx.controls.NXTouch.layout ? child.y + 5 : #end #if (mobile || switch) child.y - 5 #else child.y + 5 #end}, 1.8, {ease: FlxEase.quartOut, startDelay: delay});
       delay += 0.1;
     }
   }
@@ -827,6 +845,18 @@ class PauseSubState extends MusicBeatSubState
       // Set the transparency.
       text.alpha = isCurrent ? 1.0 : 0.6;
 
+      #if switch
+      if (nx.controls.NXTouch.layout)
+      {
+        if (isCurrent && currentEntry != prevEntry)
+        {
+          FlxTween.globalManager.cancelTweensOf(text);
+          text.x = 165;
+          FlxTween.tween(text, {x: 150}, 0.2, {ease: FlxEase.backInOut});
+        }
+        continue;
+      }
+      #end
       #if mobile
       // Set the position.
       if (isCurrent && currentEntry != prevEntry)
@@ -935,6 +965,24 @@ class PauseSubState extends MusicBeatSubState
       else
       {
         // Handle visible entries.
+        #if switch
+        if (nx.controls.NXTouch.layout)
+        {
+          var text:AtlasText = new AtlasText(110, (105 * entryIndex) + 150, entry.text, AtlasFont.BOLD);
+          text.scrollFactor.set(0, 0);
+          text.alpha = 0;
+          for (letter in text)
+          {
+            letter.width *= 1.2;
+            letter.height *= 1.4;
+          }
+          menuEntryText.add(text);
+          FlxTween.tween(text, {x: 150}, 0.4 * (entryIndex + 1), {ease: FlxEase.expoOut});
+          entry.sprite = text;
+          entryIndex++;
+          continue;
+        }
+        #end
         #if mobile
         // var yPos:Float = (150 * entryIndex) + 100;
 
@@ -989,8 +1037,8 @@ class PauseSubState extends MusicBeatSubState
   {
     metadataPractice.visible = PlayState.instance?.isPracticeMode ?? false;
 
-    #if mobile
-    if (metadata.members[0].y != camera.height - 185 && metadataPractice.visible)
+    #if (mobile || switch)
+    if (#if switch nx.controls.NXTouch.layout && #end metadata.members[0].y != camera.height - 185 && metadataPractice.visible)
     {
       for (text in metadata)
       {

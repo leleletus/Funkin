@@ -781,6 +781,39 @@ class Preferences
   }
 
   /**
+   * Whether the game is played with the fingers, with the touch interface of phones, on Switch (see NXTouch).
+   * @default `false`
+   */
+  public static var switchTouchControls(get, set):Bool;
+
+  static function get_switchTouchControls():Bool
+  {
+    return Save?.instance?.options?.switchTouchControls ?? false;
+  }
+
+  static function set_switchTouchControls(value:Bool):Bool
+  {
+    if (Save.instance != null && Save.instance.options != null)
+    {
+      var save:Save = Save.instance;
+      save.options.switchTouchControls = value;
+      if (Save.system != null) Save.system.flush();
+    }
+    return value;
+  }
+
+  /**
+   * The layout of the notes in the touch mode: the arrows themselves, at the bottom. The official game has no other one
+   * on display either (its menu is disabled in OptionsState).
+   */
+  public static var controlsScheme(get, never):String;
+
+  static function get_controlsScheme():String
+  {
+    return funkin.mobile.ui.FunkinHitbox.FunkinHitboxControlSchemes.Arrows;
+  }
+
+  /**
    * Whether performance HUD (FPS / RAM) is shown on Switch.
    * @default `true`
    */

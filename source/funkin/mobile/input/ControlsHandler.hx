@@ -48,6 +48,10 @@ class ControlsHandler
     function doGamepad(gamepad:LimeGamepad)
     {
       gamepad.onButtonDown.add((_) -> lastInputTouch = false);
+      #if switch
+      // The menus are also moved with the stick.
+      gamepad.onAxisMove.add((_, value) -> if (Math.abs(value) > 0.5) lastInputTouch = false);
+      #end
     }
 
     for (gamepad in LimeGamepad.devices.values()) doGamepad(gamepad);
@@ -144,6 +148,10 @@ class ControlsHandler
   @:noCompletion
   static function get_hasExternalInputDevice():Bool
   {
+    #if switch
+    // The buttons are always there: what counts is whether the screen on display is the touch one.
+    return !nx.controls.NXTouch.layout;
+    #end
     var gamepads:Bool = FlxG.gamepads.numActiveGamepads > 0;
     var keyboards:Bool = #if android KeyboardUtil.keyboardConnected #elseif ios KeyboardUtil.isKeyboardConnected() #else false #end;
     var chromebook:Bool = #if android extension.androidtools.Tools.isChromebook() #else false #end;
@@ -154,6 +162,9 @@ class ControlsHandler
   @:noCompletion
   static function get_usingExternalInputDevice():Bool
   {
+    #if switch
+    return !nx.controls.NXTouch.usingTouch();
+    #end
     return ControlsHandler.hasExternalInputDevice && !ControlsHandler.lastInputTouch;
   }
 }

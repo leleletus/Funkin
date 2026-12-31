@@ -168,6 +168,14 @@ class FunkinBackButton extends FunkinButton
     super.update(elapsed);
   }
 
+  #if switch
+  override public function draw():Void
+  {
+    // Nothing to touch on the TV.
+    if (nx.controls.NXTouch.canTouch()) super.draw();
+  }
+  #end
+
   override function destroy():Void
   {
     super.destroy();

@@ -108,12 +108,32 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
     if (enabled && !busy && !pauseInput) updateControls();
   }
 
+  #if switch
+  /** The camera this list is drawn on: its page's, which is not always the second one of the game (the Switch settings). */
+  var drawCamera:Null<flixel.FlxCamera> = null;
+
+  /** The selected item under a finger that has not moved yet, or -1. Lifting the finger accepts it, dragging does not. */
+  var touchedItem:Int = -1;
+
+  override public function draw():Void
+  {
+    // A page puts its camera as the default one while it draws what is inside.
+    @:privateAccess
+    drawCamera = getCamerasLegacy()[0];
+    super.draw();
+  }
+  #end
+
   inline function updateControls():Void
   {
     var controls = PlayerSettings.player1.controls;
 
     var wrapX = wrapMode.match(Horizontal | Both);
     var wrapY = wrapMode.match(Vertical | Both);
+    #if switch
+    // A drag stops at the end of the list, instead of going back to its start.
+    if (nx.controls.NXTouch.usingTouch()) wrapX = wrapY = false;
+    #end
 
     var newIndex = 0;
 
@@ -146,6 +166,20 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
       touchBuddy.setPosition(TouchUtil.touch.x, TouchUtil.touch.y);
     }
 
+    #if switch
+    // The item chosen is where the next drag usually starts: it only counts as a tap if the finger stays in its place.
+    if (touchedItem != -1)
+    {
+      var touch = TouchUtil.touch;
+      if (touch == null || touchedItem != selectedIndex || touch.getViewPosition().distanceTo(touch.justPressedPosition) > 25) touchedItem = -1;
+      else if (touch.justReleased)
+      {
+        touchedItem = -1;
+        accept();
+      }
+    }
+    #end
+
     if (funkin.mobile.input.ControlsHandler.usingExternalInputDevice)
     {
       if (newIndex != selectedIndex)
@@ -159,7 +193,7 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
       for (i in 0...members.length)
       {
         final item = members[i];
-        final menuCamera = FlxG.cameras.list[1];
+        final menuCamera = #if switch drawCamera ?? #end FlxG.cameras.list[1];
 
         final itemOverlaps:Bool = !_isMainMenuState && TouchUtil.overlaps(item, menuCamera);
         final itemPixelOverlap:Bool = _isMainMenuState && FlxG.pixelPerfectOverlap(touchBuddy, item, 0);
@@ -175,6 +209,13 @@ class MenuTypedList<T:MenuListItem> extends FlxTypedGroup<T>
             newIndex = i;
             break;
           }
+          #if switch
+          else if (!_isMainMenuState)
+          {
+            touchedItem = i;
+            break;
+          }
+          #end
           else
           {
             FunkinSound.playOnce(Paths.sound('scrollMenu'), 0.4);

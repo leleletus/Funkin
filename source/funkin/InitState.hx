@@ -286,6 +286,9 @@ class InitState extends FlxState
       funkin.util.plugins.TouchPointerPlugin.initialize();
       funkin.mobile.input.ControlsHandler.initInputTrackers();
       #end
+      #if switch
+      funkin.mobile.input.ControlsHandler.initInputTrackers();
+      #end
 
       _coreInitialized = true;
     }

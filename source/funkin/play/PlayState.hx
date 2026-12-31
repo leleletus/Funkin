@@ -69,7 +69,7 @@ import funkin.util.SerializerUtil;
 import funkin.util.HapticUtil;
 import funkin.util.GRhythmUtil;
 import haxe.Int64;
-#if mobile
+#if (mobile || switch)
 import funkin.util.TouchUtil;
 import funkin.mobile.ui.FunkinHitbox;
 import funkin.mobile.input.ControlsHandler;
@@ -667,9 +667,14 @@ class PlayState extends MusicBeatSubState
    * Watchdog timer for completing the song if audio stops or fails to trigger onComplete.
    */
   var postSongWatchdogTimer:Float = 0.0;
+
+  /**
+   * This song for the touch mode (NXTouch).
+   */
+  var touchSong:Int = 0;
   #end
 
-  #if mobile
+  #if (mobile || switch)
   /**
    * The pause button for the game, only appears in Mobile targets.
    */
@@ -798,6 +803,7 @@ class PlayState extends MusicBeatSubState
     isPracticeMode = params.practiceMode ?? false;
     #if switch
     isBotPlayMode = (params.botPlayMode ?? false) || Preferences.botplay;
+    touchSong = nx.controls.NXTouch.beginSong(); // Before the strumlines, which are made for the fingers or not.
     #else
     isBotPlayMode = params.botPlayMode ?? false;
     #end
@@ -859,9 +865,22 @@ class PlayState extends MusicBeatSubState
     comboPopUps = new PopUpStuff(noteStyle);
 
     // Pause sprites
-    #if mobile
+    #if (mobile || switch)
+    #if switch
+    if (!nx.controls.NXTouch.layout)
+    {
+      // Played with the buttons: they stay empty and are never on the screen.
+      pauseButton = new FunkinSprite();
+      pauseCircle = new FunkinSprite();
+    }
+    else
+    {
+    #end
     pauseButton = FunkinSprite.createSparrow(0, 0, "pauseButton");
     pauseCircle = FunkinSprite.create(0, 0, 'pauseCircle');
+    #if switch
+    }
+    #end
     #end
 
     // Don't do anything else here! Wait until create() when we attach to the camera.
@@ -945,7 +964,7 @@ class PlayState extends MusicBeatSubState
     initStrumlines();
     initPopups();
 
-    #if mobile
+    #if (mobile || switch)
     if (!ControlsHandler.hasExternalInputDevice)
     {
       // Initialize the hitbox for mobile controls
@@ -963,6 +982,7 @@ class PlayState extends MusicBeatSubState
         }
       }
     }
+    #if !switch
     else
     {
       // The camera is still needed for the pause button!
@@ -970,6 +990,7 @@ class PlayState extends MusicBeatSubState
       FlxG.cameras.add(camControls, false);
       camControls.bgColor = 0x0;
     }
+    #end
     #end
 
     #if FEATURE_DISCORD_RPC
@@ -997,7 +1018,7 @@ class PlayState extends MusicBeatSubState
     startCountdown();
 
     // Create the pause button.
-    #if mobile
+    #if (mobile || switch)
     initPauseSprites();
     #end
 
@@ -1024,7 +1045,7 @@ class PlayState extends MusicBeatSubState
 
   public function togglePauseButton(visible:Bool = false):Void
   {
-    #if mobile
+    #if (mobile || switch)
     pauseCircle.alpha = visible ? 0.1 : 0;
     pauseButton.alpha = visible ? 1 : 0;
     #end
@@ -1370,7 +1391,7 @@ class PlayState extends MusicBeatSubState
     var pauseButtonCheck:Bool = false;
     var androidPause:Bool = false;
     // So the player wouldn't miss when pressing the pause button
-    #if mobile
+    #if (mobile || switch)
     pauseButtonCheck = TouchUtil.pressAction(pauseButton);
     #end
 
@@ -1413,7 +1434,7 @@ class PlayState extends MusicBeatSubState
     }
     #end
 
-    #if mobile
+    #if (mobile || switch)
     if (justUnpaused)
     {
       tweenPauseButtonIn();
@@ -1548,7 +1569,7 @@ class PlayState extends MusicBeatSubState
     nx.NXFrameProfiler.zoneEnd(nx.NXFrameProfiler.ZONE_NOTES, nxNotes);
     #end
 
-    #if mobile
+    #if (mobile || switch)
     if ((VideoCutscene.isPlaying() || isInCutscene) && !pauseButton.visible) pauseButton.visible = true;
     pauseCircle.visible = pauseButton.visible;
     #end
@@ -1636,7 +1657,7 @@ class PlayState extends MusicBeatSubState
 
   function preparePauseUI():Void
   {
-    #if mobile
+    #if (mobile || switch)
     FlxTween.cancelTweensOf(pauseButton);
     FlxTween.cancelTweensOf(pauseCircle);
     pauseButton.alpha = 0;
@@ -2313,6 +2334,11 @@ class PlayState extends MusicBeatSubState
   {
     #if switch
     var stageIdToPurge:String = currentStageId;
+    nx.controls.NXTouch.endSong(touchSong);
+    // Only added in the touch mode (initPauseSprites). These lists are static: they would keep this song in memory.
+    VideoCutscene.onVideoEnded.remove(tweenPauseButtonIn);
+    VideoCutscene.onVideoResumed.remove(tweenPauseButtonIn);
+    VideoCutscene.onVideoRestarted.remove(tweenPauseButtonIn);
     #end
     performCleanup();
 
@@ -2386,7 +2412,7 @@ class PlayState extends MusicBeatSubState
      */
   function initHealthBar():Void
   {
-    final isDownscroll:Bool = #if mobile (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
+    final isDownscroll:Bool = #if (mobile || switch) (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
       && !ControlsHandler.hasExternalInputDevice)
       || #end Preferences.downscroll;
 
@@ -2426,7 +2452,7 @@ class PlayState extends MusicBeatSubState
     // Create subtitles if they are enabled.
     if (Preferences.subtitles)
     {
-      final isDownscroll:Bool = #if mobile (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
+      final isDownscroll:Bool = #if (mobile || switch) (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
         && !ControlsHandler.hasExternalInputDevice)
         || #end Preferences.downscroll;
 
@@ -2677,7 +2703,7 @@ class PlayState extends MusicBeatSubState
     opponentStrumline.zIndex = 1000;
     opponentStrumline.cameras = [camHUD];
 
-    #if mobile
+    #if (mobile || switch)
     if (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows && !ControlsHandler.hasExternalInputDevice)
     {
       initNoteHitbox();
@@ -2691,7 +2717,7 @@ class PlayState extends MusicBeatSubState
   /**
      * Configures the position of strumline for the default control scheme
      */
-  #if mobile
+  #if (mobile || switch)
   function initNoteHitbox()
   {
     final amplification:Float = (FlxG.width / FlxG.height) / (FlxG.initialWidth / FlxG.initialHeight);
@@ -2723,6 +2749,9 @@ class PlayState extends MusicBeatSubState
 
   function initPauseSprites()
   {
+    #if switch
+    if (!nx.controls.NXTouch.layout) return;
+    #end
     pauseButton.animation.addByIndices('idle', 'back', [0], '', 24, false);
     pauseButton.animation.addByIndices('hold', 'back', [5], '', 24, false);
     pauseButton.animation.addByIndices('confirm', 'back', [
@@ -3113,7 +3142,7 @@ class PlayState extends MusicBeatSubState
   {
     startingSong = false;
 
-    #if mobile
+    #if (mobile || switch)
     if (hitbox != null) hitbox.visible = true;
     #end
 
@@ -4144,14 +4173,14 @@ class PlayState extends MusicBeatSubState
     androidPause = FlxG.android.justPressed.BACK;
     #end
 
-    #if mobile
+    #if (mobile || switch)
     pauseButtonCheck = TouchUtil.overlapsComplex(pauseButton);
     #end
 
     if (currentConversation != null)
     {
       // Pause/unpause may conflict with advancing the conversation!
-      if ((controls.CUTSCENE_ADVANCE #if mobile || (!pauseButtonCheck && TouchUtil.justPressed) #end) && !justUnpaused)
+      if ((controls.CUTSCENE_ADVANCE #if (mobile || switch) || (!pauseButtonCheck && TouchUtil.justPressed) #end) && !justUnpaused)
       {
         currentConversation.advanceConversation();
       }
@@ -4198,7 +4227,7 @@ class PlayState extends MusicBeatSubState
     // Prevent ghost misses while the song is ending.
     disableKeys = true;
 
-    #if mobile
+    #if (mobile || switch)
     // Hide the buttons while the song is ending.
     if (hitbox != null) hitbox.visible = false;
     pauseButton.visible = false;

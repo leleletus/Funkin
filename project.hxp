@@ -947,7 +947,8 @@ class Project extends HXProject
 
     // Should be true only on mobile builds.
     FEATURE_HAPTICS.apply(this, isMobile());
-    FEATURE_TOUCH_CONTROLS.apply(this, isMobile());
+    // On Switch it is an option of the player, off by default (NXTouch).
+    FEATURE_TOUCH_CONTROLS.apply(this, isMobile() || isSwitch());
 
     // Should be true only on mobile release builds. Remember you can add the flag manually for testing.
     FEATURE_MOBILE_ADVERTISEMENTS.apply(this, (isMobile() && isRelease()) && envConfig != null);

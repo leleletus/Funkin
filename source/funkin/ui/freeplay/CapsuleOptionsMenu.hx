@@ -8,7 +8,7 @@ import flixel.util.FlxColor;
 import flixel.util.FlxTimer;
 import flixel.text.FlxText;
 import flixel.text.FlxText.FlxTextAlign;
-#if mobile
+#if (mobile || switch)
 import funkin.util.TouchUtil;
 #end
 
@@ -84,24 +84,24 @@ class CapsuleOptionsMenu extends FlxSpriteGroup
     @:privateAccess
     if (!busy)
     {
-      if (parent.controls.BACK_P #if mobile || TouchUtil.pressAction(parent.backButton) #end)
+      if (parent.controls.BACK_P #if (mobile || switch) || TouchUtil.pressAction(parent.backButton) #end)
       {
         setBusy(true);
         close();
         return;
       }
 
-      if (parent.controls.UI_LEFT_P #if mobile || TouchUtil.pressAction(leftArrow) #end)
+      if (parent.controls.UI_LEFT_P #if (mobile || switch) || TouchUtil.pressAction(leftArrow) #end)
       {
         currentInstrumentalIndex = (currentInstrumentalIndex + 1) % instrumentalIds.length;
         changedInst = true;
       }
-      if (parent.controls.UI_RIGHT_P #if mobile || TouchUtil.pressAction(rightArrow) #end)
+      if (parent.controls.UI_RIGHT_P #if (mobile || switch) || TouchUtil.pressAction(rightArrow) #end)
       {
         currentInstrumentalIndex = (currentInstrumentalIndex - 1 + instrumentalIds.length) % instrumentalIds.length;
         changedInst = true;
       }
-      if (parent.controls.ACCEPT_P #if mobile
+      if (parent.controls.ACCEPT_P #if (mobile || switch)
         || ((TouchUtil.pressAction(currentInstrumental))
           && !(TouchUtil.overlapsComplex(leftArrow) || TouchUtil.overlapsComplex(rightArrow))) #end)
       {

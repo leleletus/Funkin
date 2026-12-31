@@ -61,8 +61,8 @@ Estado al 2026-12-12 (build 49 del tracker, `v1.2.0` + `Funkin-Switch2.nro`):
 | :--- | :--- | :--- |
 | Medir Funkin en Switch 2 | Sin medir. Funciona el juego base y el mod vs-sonicexe; Triple Trouble baja al 1 % a 43 FPS, como en Switch 1. | FPS con y sin `cpu_boost=true` (contador del juego o `[PERF]` de la build de pruebas) en Spaghetti y Triple Trouble; decidir si el boost va por defecto. |
 | Bajadas en Triple Trouble (también Switch 1) | Sin causa demostrada. | Ver si coinciden con los cambios de personaje (subida de texturas grandes: precargar al empezar la canción) o con el filtro de pantalla completa (cosa del mod; nota para su autor en `~/switch-builds/mods/vs-sonicexe`). |
-| Applet de mandos de 8 casillas (INC-73) | Resuelto y visto en Switch 1; mismo código en Switch 2. | Comprobarlo en la Switch 2 con los Joy-Con quitados y puestos. |
-| Controles táctiles en portátil | Por evaluar (`docs/SWITCH_FORKS.md`). | Activar el `FunkinHitbox` oficial de V-Slice (hoy solo `#if mobile`) en Switch portátil con una opción en los ajustes de Switch. Vale para Switch 1 y 2. |
+| Applet de mandos de 8 casillas (INC-73) | Resuelto y visto en las dos consolas, también con un solo Joy-Con 2. | Nada. |
+| Controles táctiles en portátil (INC-80) | Implementados con los controles oficiales de móvil, opción "Touch Controls" apagada por defecto. Mismo código en las dos consolas. | Probarlos con dedos de verdad en la Switch 2. |
 | ASTC en Switch 2 | Sin comprobar si el OpenGL de Zink/NVK anuncia `GL_KHR_texture_compression_astc_ldr`. | Mirarlo en `[PERF]` de la build de pruebas; si no está, el juego descomprime (más memoria, funciona). |
 | `FULL_GAME` en Switch 2 | No hecho. | Con la build de pruebas (`DEV=1`) y `autotest.cfg`, como en Switch 1. |
 | Renderer Vulkan | No previsto a corto plazo. | OpenGL sobre Zink cuesta CPU; un backend Vulkan nativo sería un proyecto grande en lime/OpenFL. Revisar si FunkinCrew publica su motor `bgfx` (`bgfx/public-playtest`), que tiene backend Vulkan. |

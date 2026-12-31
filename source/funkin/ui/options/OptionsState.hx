@@ -26,6 +26,9 @@ import funkin.mobile.ui.FunkinBackButton;
 import funkin.mobile.input.ControlsHandler;
 import funkin.mobile.ui.options.ControlsSchemeMenu;
 #end
+#if switch
+import funkin.mobile.ui.FunkinBackButton;
+#end
 #if FEATURE_MOBILE_IAP
 import funkin.mobile.util.InAppPurchasesUtil;
 #end
@@ -112,6 +115,9 @@ class OptionsState extends MusicBeatState
     #if mobile
     addHitbox();
     hitbox.visible = false;
+    #end
+    #if switch
+    addHitbox(false); // Only in the touch mode; the lag adjustment shows it.
     #end
   }
 
@@ -297,6 +303,13 @@ class OptionsMenu extends Page<OptionsMenuPageName>
 
   public function addExitItem():Void
   {
+    #if switch
+    if (!nx.controls.NXTouch.layout)
+    {
+      createItem('EXIT', exit);
+      return;
+    }
+    #end
     #if NO_FEATURE_TOUCH_CONTROLS
     createItem('EXIT', exit);
     #else
@@ -332,6 +345,9 @@ class OptionsMenu extends Page<OptionsMenuPageName>
     }
 
     #if FEATURE_TOUCH_CONTROLS
+    #if switch
+    if (backButton != null)
+    #end
     backButton.active = (!goingBack) ? !items.busy : true;
     #end
     super.update(elapsed);

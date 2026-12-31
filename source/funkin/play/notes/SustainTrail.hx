@@ -232,7 +232,7 @@ class SustainTrail extends FlxSprite
     graphicHeight = sustainHeight(sustainLength, parentStrumline?.scrollSpeed ?? 1.0);
     // instead of scrollSpeed, PlayState.SONG.speed
 
-    flipY = Preferences.downscroll #if mobile
+    flipY = Preferences.downscroll #if (mobile || switch)
     || (Preferences.controlsScheme == FunkinHitboxControlSchemes.Arrows
       && !funkin.mobile.input.ControlsHandler.hasExternalInputDevice) #end;
 

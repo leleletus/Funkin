@@ -218,7 +218,7 @@ class StoryMenuState extends MusicBeatState
     DiscordClient.instance.setPresence({state: 'In the Menus', details: null});
     #end
 
-    #if mobile
+    #if (mobile || switch)
     addBackButton(FlxG.width - 230, FlxG.height - 170, FlxColor.WHITE, goBack, 0.7);
     #end
 
@@ -453,6 +453,13 @@ class StoryMenuState extends MusicBeatState
 
     currentIndex += change;
 
+    #if switch
+    if (!nx.controls.NXTouch.usingTouch())
+    {
+      if (currentIndex < 0) currentIndex = levelList.length - 1;
+      if (currentIndex >= levelList.length) currentIndex = 0;
+    }
+    #end
     #if FEATURE_TOUCH_CONTROLS
     // Dont wrap around w/ touch.
     if (currentIndex < 0) currentIndex = 0;
@@ -610,7 +617,10 @@ class StoryMenuState extends MusicBeatState
 
     new FlxTimer().start(1, function(tmr:FlxTimer)
     {
-      #if mobile
+      #if (mobile || switch)
+      #if switch
+      if (backButton != null)
+      #end
       FlxTween.tween(backButton, {alpha: 0}, 0.2, {ease: FlxEase.quadOut});
       #end
 

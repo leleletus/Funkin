@@ -40,7 +40,7 @@ import funkin.ui.debug.charting.ChartEditorState;
 #if FEATURE_NEWGROUNDS
 import funkin.api.newgrounds.Medals;
 #end
-#if mobile
+#if (mobile || switch)
 import funkin.util.TouchUtil;
 #if FEATURE_MOBILE_ADVERTISEMENTS
 import funkin.mobile.util.AdMobUtil;
@@ -843,7 +843,7 @@ class ResultState extends MusicBeatSubState
     }
     #end
 
-    if (controls.PAUSE_P || controls.ACCEPT_P #if switch || controls.BACK_P || gamepadConfirm #end #if mobile || TouchUtil.pressAction() #end)
+    if (controls.PAUSE_P || controls.ACCEPT_P #if switch || controls.BACK_P || gamepadConfirm #end #if (mobile || switch) || TouchUtil.pressAction() #end)
     {
       if (busy) return;
       if (_parentState is funkin.ui.debug.results.ResultsDebugSubState)

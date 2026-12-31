@@ -371,6 +371,9 @@ class CharSelectSubState extends MusicBeatSubState
       backButton.cameras = [FlxG.camera];
     }
 
+    #if switch
+    if (backButton != null)
+    #end
     FlxTween.tween(backButton, {x: FlxG.width - 230}, 0.5, {
       ease: FlxEase.expoOut,
       onComplete: (_) ->

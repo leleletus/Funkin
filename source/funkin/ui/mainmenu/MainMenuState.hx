@@ -45,6 +45,9 @@ import funkin.api.newgrounds.NewgroundsClient;
 import funkin.mobile.input.ControlsHandler;
 import funkin.mobile.util.InAppPurchasesUtil;
 #end
+#if switch
+import funkin.mobile.input.ControlsHandler;
+#end
 
 @:nullSafety
 class MainMenuState extends MusicBeatState
@@ -318,6 +321,12 @@ class MainMenuState extends MusicBeatState
       trace('OPTIONS: Interact Start');
     });
     #end
+    #if switch
+    // Touch mode (NXTouch). The options stay in the list, where the buttons can reach them too.
+    if (!ControlsHandler.usingExternalInputDevice && bg != null) camFollow.y = bg.getGraphicMidpoint().y;
+    addBackButton(FlxG.width - 230, FlxG.height - 200, FlxColor.WHITE, goBack, 1.0);
+    backButton?.onConfirmStart.add(() -> uiStateMachine.transition(Interacting));
+    #end
 
     super.create();
 
@@ -408,7 +417,7 @@ class MainMenuState extends MusicBeatState
 
   function onMenuItemChange(selected:MenuListItem)
   {
-    if (#if mobile ControlsHandler.usingExternalInputDevice #else true #end) camFollow.setPosition(selected.getGraphicMidpoint().x,
+    if (#if (mobile || switch) ControlsHandler.usingExternalInputDevice #else true #end) camFollow.setPosition(selected.getGraphicMidpoint().x,
       selected.getGraphicMidpoint().y);
   }
 
@@ -455,7 +464,7 @@ class MainMenuState extends MusicBeatState
         item.visible = false;
     });
 
-    #if mobile
+    #if (mobile || switch)
     if (optionsButton != null) FlxTween.tween(optionsButton, {alpha: 0}, fadeOutDuration, {ease: FlxEase.quadOut});
     if (backButton != null) FlxTween.tween(backButton, {alpha: 0}, fadeOutDuration, {ease: FlxEase.quadOut});
     #end
@@ -496,7 +505,7 @@ class MainMenuState extends MusicBeatState
 
     if (menuItems != null) menuItems.busy = !canInteract;
 
-    #if mobile
+    #if (mobile || switch)
     if (optionsButton != null)
     {
       optionsButton.active = canInteract || optionsButton.confirming;

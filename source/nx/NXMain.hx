@@ -130,6 +130,7 @@ class NXMain
     #end
     nx.NXDeepTrace.init();
     nxController = new NXController();
+    nx.controls.NXTouch.init();
     #end
   }
 
@@ -143,6 +144,7 @@ class NXMain
     {
       nxController.update();
     }
+    nx.controls.NXTouch.update();
 
     nx.NXPerformance.update();
 
