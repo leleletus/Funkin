@@ -445,6 +445,15 @@ Actualizaciones:
 2. El bot de la tienda (DragoniteBot) mira la última release del repositorio de la URL del paquete; si su tag sin la `v` no es la versión del `pkgbuild.json` publicado, abre solo un PR `[auto] Update FNFVSliceNX to <versión>` con el texto de la release como changelog y las URLs nuevas de los archivos adjuntos. Los mantenedores lo aceptan; no hay que hacer nada.
 3. Para cambiar la descripción, el icono, el banner o las capturas, PR manual: fork `leleletus/switch-hbas-repo`, rama nueva desde `master` de `fortheusers`, copiar los archivos de `tools/nx-tools/store/` (salvo `release-notes/`) a `packages/FNFVSliceNX/`, commit como leleletus con el correo noreply, en inglés y sin firmas automáticas, y `gh pr create --repo fortheusers/switch-hbas-repo`. Solo con el visto bueno del responsable. Si el bot tiene un PR abierto para la misma versión, mencionarlo en la descripción (el manual lo sustituye).
 
+### Tiendas de Switch 2 (desde la `v1.3.1`)
+| Tienda | Dónde se cambia | Cómo se actualiza |
+| :--- | :--- | :--- |
+| hpak (la de kaiHEN, hpak.ouncebrew.org) | PR a `ouncebrew/hpak-repo`: `community/fnf-vslice.json` e icono en `community/icons/`. `file` debe ser el nombre exacto del asset. | Sola, una vez al día: lee `package.json` (versión, textos, changelog) e `icon.png` de la última release. `publish_release.py --switch2` los sube a partir de `tools/nx-tools/store/switch2/package.json`. |
+| brewstore | PR a `HerXayah/brewstore-repo`: solo `packages/fnf-vslice/manifest.json` (nunca `catalog.json`). Comprobar con `python3 scripts/build_catalog.py --validate-only`. | Sola: sigue la última release con `Funkin-Switch2.nro`. El icono y el banner son los de esta rama (`branding/icon.png`, `store/screen.png`): no moverlos. |
+| Switch2Homebrew (switch2homebrew.com) | Formulario web con cuenta; lo envía el responsable. | A mano, en la web. |
+
+Las dos primeras instalan `Funkin-Switch2.nro` en `/switch/Friday-Night-Funkin/`. Si ya había un `Funkin.nro` copiado a mano, quedan los dos en hbmenu, con la misma partida y los mismos archivos: basta con borrar el viejo.
+
 ### Despliegue en la consola por FTP
 - Servidor FTP de la Switch (normalmente apagado; se enciende solo para revisar o desplegar): `192.168.18.198:5000`.
 - Carpeta del juego: `/switch/Friday-Night-Funkin/` (`Funkin.nro`, `saves/`, `logs/`, `mods/`).
