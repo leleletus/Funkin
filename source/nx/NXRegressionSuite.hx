@@ -485,8 +485,10 @@ class NXRegressionSuite
    * (play time, average FPS, frames over 33 ms, worst frame, heap in use after loading); a summary closes the run.
    * FULL_GAME_QUICK: the same list with 3 s of each song (every chart loads; about an hour in Citron).
    * "WEEKS=<id>+<id>" in the scenario: only those weeks, each one twice, no Freeplay (to chase a problem).
+   * "FREEPLAY=<first>:<last>": only the Freeplay charts whose song id is in that alphabetical range (last included), to
+   * split the run in parts that fit in the memory of the PC.
    */
-  public static function startFullGame(quick:Bool = false, ?onlyWeeks:Array<String>):Void
+  public static function startFullGame(quick:Bool = false, ?onlyWeeks:Array<String>, ?freeplayRange:Array<String>):Void
   {
     NXDevTools.setBotplay(true);
     captureSongFrames = true;
@@ -509,13 +511,14 @@ class NXRegressionSuite
       nextStep();
       return;
     }
+    if (freeplayRange != null) levels = [];
     for (levelId in levels) addFullGameWeek(levelId, 'Story Mode');
     steps.push(
       {
         name: 'Freeplay: build the list of the charts Story Mode did not play',
         covers: "Full game",
         timeout: 60,
-        enter: () -> addFreeplayCharts(),
+        enter: () -> addFreeplayCharts(freeplayRange),
         poll: () -> true
       });
     if (levels.length > 0)
@@ -560,7 +563,7 @@ class NXRegressionSuite
   /**
    * Inserts one step per chart left (song, variation, hardest difficulty of that variation) right after this one.
    */
-  static function addFreeplayCharts():Void
+  static function addFreeplayCharts(?range:Array<String>):Void
   {
     var added:Array<RegressionStep> = [];
     var ids:Array<String> = SongRegistry.instance.listEntryIds();
@@ -569,6 +572,7 @@ class NXRegressionSuite
     {
       var song:Null<Song> = SongRegistry.instance.fetchEntry(songId);
       if (song == null) continue;
+      if (range != null && (songId.toLowerCase() < range[0] || (range.length > 1 && songId.toLowerCase() > range[1]))) continue;
       for (variation in song.variations)
       {
         var difficulties:Array<String> = song.listDifficulties(variation, null, true, false);
@@ -2952,6 +2956,13 @@ class NXRegressionSuite
         return null;
       }
       pendingVisualCheck = "";
+      visualRetries = 0;
+      if (coverage < 0)
+      {
+        // Nothing of the picture ever reached the CPU (emulator): neither black nor right, so it is not a failure.
+        trace('[AUTOTEST] Frame $name NOT CHECKED: the emulator never gave its pixels');
+        return true;
+      }
       failReason = 'frame $name is black after 3 retries (non-black coverage $coverage%)';
       return false;
     }

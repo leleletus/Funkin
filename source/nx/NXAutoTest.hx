@@ -200,7 +200,10 @@ class NXAutoTest
         var weeks:Null<Array<String>> = null;
         var at:Int = scenario.indexOf("WEEKS=");
         if (at != -1) weeks = scenario.substr(at + "WEEKS=".length).split(" ")[0].toLowerCase().split("+");
-        NXRegressionSuite.startFullGame(scenario.indexOf("FULL_GAME_QUICK") != -1, weeks);
+        var freeplay:Null<Array<String>> = null;
+        at = scenario.indexOf("FREEPLAY=");
+        if (at != -1) freeplay = scenario.substr(at + "FREEPLAY=".length).split(" ")[0].toLowerCase().split(":");
+        NXRegressionSuite.startFullGame(scenario.indexOf("FULL_GAME_QUICK") != -1, weeks, freeplay);
       }
       else if (scenario.indexOf("PLAYTHROUGH") != -1)
       {
@@ -811,6 +814,7 @@ class NXAutoTest
   // and saves it as PNG next to the trace log, as visual evidence for headless runs.
   // ---------------------------------------------------------------------------
 
+  static inline final BAND_ROWS:Int = 36;
   static var pendingCaptureName:Null<String> = null;
   public static var lastCaptureName:String = "";
   public static var lastCaptureCoverage:Float = -1.0;
@@ -839,25 +843,49 @@ class NXAutoTest
       var w:Int = FlxG.stage.stageWidth;
       var h:Int = FlxG.stage.stageHeight;
       var gl = lime.graphics.opengl.GL;
-      var pixels = new lime.utils.UInt8Array(w * h * 4);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
 
-      // GL origin is bottom-left: flip rows.
+      // Read in bands: the emulator sometimes returns before a large picture is copied and leaves the rest at zero,
+      // alpha included (a rendered pixel is opaque). An incomplete band is read again; rows that never arrive are not
+      // counted as black, they are reported.
       var rowBytes:Int = w * 4;
       var flipped = haxe.io.Bytes.alloc(w * h * 4);
-      var src = pixels.toBytes();
       var nonBlack:Int = 0;
-      for (y in 0...h)
+      var sampled:Int = 0;
+      var missingRows:Int = 0;
+      var y0:Int = 0;
+      while (y0 < h)
       {
-        flipped.blit((h - 1 - y) * rowBytes, src, y * rowBytes, rowBytes);
+        var rows:Int = Std.int(Math.min(BAND_ROWS, h - y0));
+        var src:haxe.io.Bytes = null;
+        for (attempt in 0...10)
+        {
+          var band = new lime.utils.UInt8Array(rows * rowBytes);
+          gl.readPixels(0, y0, w, rows, gl.RGBA, gl.UNSIGNED_BYTE, band);
+          src = band.toBytes();
+          if (src.get(3) != 0 && src.get(rows * rowBytes - 1) != 0) break;
+          Sys.sleep(0.005);
+        }
+        // GL origin is bottom-left: flip rows.
+        for (r in 0...rows)
+        {
+          flipped.blit((h - 1 - y0 - r) * rowBytes, src, r * rowBytes, rowBytes);
+          if (src.get(r * rowBytes + 3) == 0)
+          {
+            missingRows++;
+            continue;
+          }
+          var i:Int = r * rowBytes;
+          while (i < (r + 1) * rowBytes)
+          {
+            sampled++;
+            if (src.get(i) > 16 || src.get(i + 1) > 16 || src.get(i + 2) > 16) nonBlack++;
+            i += 4 * 16;
+          }
+        }
+        y0 += rows;
       }
-      var i:Int = 0;
-      while (i < flipped.length)
-      {
-        if (flipped.get(i) > 16 || flipped.get(i + 1) > 16 || flipped.get(i + 2) > 16) nonBlack++;
-        i += 4 * 16;
-      }
+      if (missingRows > 0) trace('[AUTOTEST] Frame $name: $missingRows of $h rows were not copied by the GPU');
 
       var image = new lime.graphics.Image(new lime.graphics.ImageBuffer(lime.utils.UInt8Array.fromBytes(flipped), w, h));
       var png = image.encode(PNG);
@@ -867,7 +895,7 @@ class NXAutoTest
       var path:String = 'logs/autotest_$name.png';
       #end
       sys.io.File.saveBytes(path, png);
-      var coverage:Float = Math.round(nonBlack / ((w * h) / 16) * 1000) / 10;
+      var coverage:Float = sampled == 0 ? -1 : Math.round(nonBlack / sampled * 1000) / 10;
       lastCaptureName = name;
       lastCaptureCoverage = coverage;
       trace('[AUTOTEST] Frame captured: $path (${w}x${h}, non-black coverage: $coverage%)');
