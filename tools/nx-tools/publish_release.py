@@ -21,7 +21,8 @@ Steps, each one stops the script if it fails:
   4. PUBLIC_SMOKE in Citron with that .nro.
   5. tools/nx-tools/store/pkgbuild.json gets the new version, URL and changelog, and is committed.
   6. Push of nx-develop, annotated tag with the notes, GitHub release (marked latest) with Funkin.nro.
-  7. The .nro is downloaded back from GitHub and its SHA-256 compared with the local one.
+  7. The .nro is downloaded back from GitHub and its SHA-256 compared with the local one. With --switch2 the release is a
+     draft until the Switch 2 build, package.json and icon.png are uploaded and checked too; only then it is public.
   8. With --sync-branches, the feature branches are fast-forwarded to nx-develop when possible.
 
 After that the store bot notices the new tag and opens its own update pull request on fortheusers/switch-hbas-repo
@@ -226,8 +227,10 @@ def publish(args, tag, version, notes_path, nro, tag_exists):
         run(['gh', 'release', 'upload', tag, asset, checksum, '--repo', REPO, '--clobber'], dry=args.dry_run)
         run(['gh', 'release', 'edit', tag, '--repo', REPO, '--notes-file', notes_path], dry=args.dry_run)
     else:
+        # With the Switch 2 build it stays a draft until every file is there: hpak took v1.3.3 out of its list because it
+        # read the latest release in the minutes when it still had no package.json.
         run(['gh', 'release', 'create', tag, asset, checksum, '--repo', REPO, '--title', title, '--notes-file', notes_path,
-             '--latest'], dry=args.dry_run)
+             '--draft' if args.switch2 else '--latest'], dry=args.dry_run)
     return asset
 
 
@@ -269,6 +272,7 @@ def publish_switch2(args, tag, version, notes):
             if sha256(os.path.join(tmp, 'Funkin-Switch2.nro')) != sha256(asset):
                 fail('the uploaded Funkin-Switch2.nro differs from the local one')
         print('  same SHA-256 on GitHub')
+    run(['gh', 'release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest'], dry=args.dry_run)
 
 
 def verify(args, tag, asset):
@@ -309,6 +313,8 @@ def main():
     tag = args.tag
     notes_path = os.path.abspath(args.notes or os.path.join(NOTES_DIR, f'{tag}.md'))
     notes, tag_exists = checks(args, tag, notes_path)
+    if not tag_exists and not args.switch2:
+        fail('use --switch2: every release needs the Switch 2 build and its package.json (hpak reads the latest one)')
     version = tag[1:]
     nro = build(args, version)
     smoke(args, nro)
