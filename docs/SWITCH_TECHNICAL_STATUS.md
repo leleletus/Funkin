@@ -153,6 +153,8 @@ Activas: Polymod (mods), FunkVis, Lag Adjustment, Newgrounds, menú de depuraci�
 
 ## 6. Pendientes (orden acordado con el responsable del port)
 
+> Al 2026-12-31 (`v1.3.4`) ya están publicados A (V-Slice 0.8.7), C (instalador), F (release pública) y la parte táctil de G (INC-80). El texto de la tabla es el del plan original; el resumen de cierre está en la sección 0 del tracker.
+
 | Paso | Qué | Detalle |
 | :--- | :--- | :--- |
 | **A** | Cerrar la Build 40 (0.8.7) | Terminar la validación en Citron (`MEMORY_BUDGET`, `AUDIO_DRIVER_STALL`, `SOAK`); `.nro` público con `PUBLIC_SMOKE` y la comprobación de `strings`; etiqueta `v0.8.7-nx-preview-1`. Prueba en consola: Freeplay, Spaghetti en portátil (GPU a 460,8 MHz), cinemáticas, antialiasing, memoria en sesión larga, nombres de botones, atajos L/R, relojes (460,8 MHz portátil, 768 MHz en dock) y el DJ con DARKEN. Instalar SwitchRPC v0.1.7 desactivado y, si sigue fallando, comentar en su issue #17. |

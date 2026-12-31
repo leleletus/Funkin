@@ -55,14 +55,14 @@ manteniendo **R** (desde la segunda vez se abre hbmenu) y elige Funkin.
 
 ## Pendientes y próximos pasos (Switch 2)
 
-Estado al 2026-12-12 (build 49 del tracker, `v1.2.0` + `Funkin-Switch2.nro`):
+Estado al 2026-12-31 (build 54 del tracker, `v1.3.4` + `Funkin-Switch2.nro`):
 
 | Pendiente | Estado | Siguiente paso |
 | :--- | :--- | :--- |
 | Medir Funkin en Switch 2 | Sin medir. Funciona el juego base y el mod vs-sonicexe; Triple Trouble baja al 1 % a 43 FPS, como en Switch 1. | FPS con y sin `cpu_boost=true` (contador del juego o `[PERF]` de la build de pruebas) en Spaghetti y Triple Trouble; decidir si el boost va por defecto. |
 | Bajadas en Triple Trouble (también Switch 1) | Sin causa demostrada. | Ver si coinciden con los cambios de personaje (subida de texturas grandes: precargar al empezar la canción) o con el filtro de pantalla completa (cosa del mod; nota para su autor en `~/switch-builds/mods/vs-sonicexe`). |
 | Applet de mandos de 8 casillas (INC-73) | Resuelto y visto en las dos consolas, también con un solo Joy-Con 2. | Nada. |
-| Controles táctiles en portátil (INC-80) | Implementados con los controles oficiales de móvil, opción "Touch Controls" apagada por defecto. Mismo código en las dos consolas. | Probarlos con dedos de verdad en la Switch 2. |
+| Controles táctiles en portátil (INC-80) | Implementados con los controles oficiales de móvil, opción "Touch Controls" apagada por defecto. Mismo código en las dos consolas. Probados con dedos reales en la Switch 2 por el responsable (`v1.3.3`). | Nada. |
 | ASTC en Switch 2 | Sin comprobar si el OpenGL de Zink/NVK anuncia `GL_KHR_texture_compression_astc_ldr`. | Mirarlo en `[PERF]` de la build de pruebas; si no está, el juego descomprime (más memoria, funciona). |
 | `FULL_GAME` en Switch 2 | No hecho. | Con la build de pruebas (`DEV=1`) y `autotest.cfg`, como en Switch 1. |
 | Renderer Vulkan | No previsto a corto plazo. | OpenGL sobre Zink cuesta CPU; un backend Vulkan nativo sería un proyecto grande en lime/OpenFL. Revisar si FunkinCrew publica su motor `bgfx` (`bgfx/public-playtest`), que tiene backend Vulkan. |
