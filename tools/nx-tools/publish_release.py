@@ -112,6 +112,10 @@ def checks(args, tag, notes_path):
     notes = open(notes_path, encoding='utf-8').read()
     if len(notes) > NOTES_LIMIT:
         fail(f'notes are {len(notes)} characters; keep them under {NOTES_LIMIT}, the store shows them as the changelog')
+    guide = open(os.path.join(ROOT, 'docs', 'GAME_FILES.md'), encoding='utf-8').read()
+    assets_commit = git('rev-parse', 'HEAD:assets')
+    if guide.count(f'archive/{assets_commit}.zip') != 2:
+        fail(f'docs/GAME_FILES.md (the QR code of the installer) does not link the official files of this version, {assets_commit}')
     if git('rev-parse', '--abbrev-ref', 'HEAD') != BRANCH:
         fail(f'not on {BRANCH}')
     if git('status', '--porcelain', '--untracked-files=no'):

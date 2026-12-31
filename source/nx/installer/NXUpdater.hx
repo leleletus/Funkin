@@ -9,8 +9,8 @@ import openfl.events.Event;
  * 1. The build knows its own version and repository (romfs:/nx/release.txt, written by package_sd_build.py). Test
  *    builds carry the version of the last tag, so they also hear about newer releases; the offer warns that the update
  *    is the public build, without the test options. Automated tests (autotest.cfg) skip the check.
- * 2. If the console is online (nifm), it asks GitHub's API for the latest release (at most 6 s; no internet or no
- *    answer: the game starts as usual).
+ * 2. If the console is online (nifm), it asks GitHub's API for the latest release (at most 4 s; no internet or no
+ *    answer: the game starts as usual, with no screen).
  * 3. When that release is newer, a screen shows its version and notes: [A] update now, [B] later, [X] skip this
  *    version (remembered in update.cfg).
  * 4. Funkin.nro is downloaded to "<nro>.new" and checked against the SHA-256 GitHub publishes for it (the asset's
@@ -60,7 +60,7 @@ static void nxupd_check_run(void)
   long status = 0;
   long n;
   nxupd_curl_init();
-  n = nxu_get(nxupd_url, nxupd_user_agent, 6, nxupd_reply, sizeof(nxupd_reply), &status);
+  n = nxu_get(nxupd_url, nxupd_user_agent, 4, nxupd_reply, sizeof(nxupd_reply), &status);
   nxupd_status = status;
   nxupd_check = (n > 0 && status == 200) ? 2 : 3;
 }
@@ -126,13 +126,11 @@ static const char *nxupd_nro_path(void)
   return (__system_argc >= 1 && __system_argv[0]) ? __system_argv[0] : "";
 }
 ')
+@:allow(nx.installer.NXInstaller)
 class NXUpdater
 {
   static inline final RELEASE_FILE:String = 'romfs:/nx/release.txt';
-  static inline final CHECK_SECONDS:Float = 7.0;
-  /** Height of the offer text (from y = 120) that keeps it clear of the footer at y = 640. */
-  static inline final NOTES_HEIGHT:Float = 500;
-
+  static inline final CHECK_SECONDS:Float = 5.0;
   /** True while the update screen is up: NXInstaller routes the buttons here. */
   public static var active(default, null):Bool = false;
 
@@ -145,6 +143,7 @@ class NXUpdater
   static var checkStarted:Float = 0;
   static var downloadStarted:Float = 0;
   static var lastLoggedPercent:Int = -1;
+  static var lastDrawn:Float = -1;
   static var autostart:Bool = false;
   static var nroOverride:String = '';
   static var captureScreens:Bool = false;
@@ -243,6 +242,13 @@ class NXUpdater
     return current != '' && repo != '';
   }
 
+  /** The port version of this build for the title band ('' when it has none). */
+  static function version():String
+  {
+    readRelease();
+    return current;
+  }
+
   static function onFrame(_:Event):Void
   {
     switch (mode)
@@ -322,27 +328,12 @@ class NXUpdater
 
   static function showOffer(notes:String, size:Float):Void
   {
-    if (NXInstaller.screen == null) NXInstaller.showScreen();
+    NXInstaller.stage = stage;
+    NXInstaller.showScreen();
     active = true;
     mode = 'offer';
-    NXInstaller.title.text = 'Update available: $latest';
     var assetName:String = untyped __cpp__('::String(nxupd_asset)');
-    var intro:String = 'You have $current. The update downloads $assetName (${NXInstaller.formatBytes(size)}) from the port\'s '
-      + 'GitHub releases ($repo), checks its SHA-256 and replaces the game. Your saves, settings, mods and game files are kept.\n\n';
-    #if NX_DEV_TOOLS
-    intro += 'This is a test build: the update replaces it with the public one, without botplay and the other test options.\n\n';
-    #end
-    var lines:Array<String> = summary(notes);
-    NXInstaller.body.text = intro + lines.join('\n');
-    // Whole lines are dropped from the end until the notes fit above the footer.
-    while (lines.length > 0 && NXInstaller.body.textHeight > NOTES_HEIGHT)
-    {
-      lines.pop();
-      NXInstaller.body.text = intro + StringTools.trim(lines.join('\n')) + '\n\nMore in the release notes on GitHub.';
-    }
-    NXInstaller.footer.text = '[A] Update now     [B] Later     [X] Skip this version';
-    NXInstaller.bar.graphics.clear();
-    NXInstaller.syncLabels();
+    NXScreens.updateOffer(latest, current, assetName, NXInstaller.formatBytes(size), summary(notes).join('\n'));
     NXInstaller.log('update: offering $latest (${NXInstaller.formatBytes(size)})');
     shot('offer');
     if (autostart) startDownload();
@@ -376,7 +367,6 @@ class NXUpdater
     if (mode == 'downloading')
     {
       untyped __cpp__('nxupd_progress.cancel = 1');
-      NXInstaller.footer.text = 'Stopping...';
       return;
     }
     if (mode == 'offer' || mode == 'failed') done();
@@ -399,10 +389,7 @@ class NXUpdater
     mode = 'downloading';
     downloadStarted = haxe.Timer.stamp();
     lastLoggedPercent = -1;
-    NXInstaller.title.text = 'Downloading the update ($latest)';
-    NXInstaller.percentText.visible = true;
-    NXInstaller.percentText.text = '0 %';
-    NXInstaller.footer.text = 'Keep the console on and connected.     [B] Cancel';
+    lastDrawn = -1;
     untyped __cpp__('memset((void *)&nxupd_progress, 0, sizeof(nxupd_progress))');
     NXInstaller.log('update: downloading $latest');
     sys.thread.Thread.create(function()
@@ -420,13 +407,14 @@ class NXUpdater
     var elapsed:Float = haxe.Timer.stamp() - downloadStarted;
     var rate:Float = elapsed > 1 ? done_ / elapsed : 0;
     var waiting:Int = untyped __cpp__('nxupd_progress.waiting_seconds');
-    var line:String = '${NXInstaller.formatBytes(done_)} of ${NXInstaller.formatBytes(total)}';
-    if (rate > 0) line += '  ·  ${NXInstaller.formatBytes(rate)}/s';
-    if (waiting > 0) line += '\n\nConnection lost. Retrying in $waiting s...';
-    NXInstaller.body.text = line;
     var fraction:Float = total > 0 ? done_ / total : 0;
-    NXInstaller.percentText.text = '${Std.int(fraction * 100)} %';
-    NXInstaller.drawBar(fraction);
+    if (lastDrawn < 0 || haxe.Timer.stamp() - lastDrawn >= 0.5)
+    {
+      lastDrawn = haxe.Timer.stamp();
+      var stopping:Bool = untyped __cpp__('nxupd_progress.cancel != 0');
+      NXScreens.updateProgress(latest, NXInstaller.formatBytes(done_), NXInstaller.formatBytes(total), rate > 0 ? '${NXInstaller.formatBytes(rate)}/s' : '',
+        waiting, fraction, stopping);
+    }
     var percent:Int = Std.int(fraction * 100);
     if (percent >= lastLoggedPercent + 10)
     {
@@ -446,19 +434,13 @@ class NXUpdater
     {
       untyped __cpp__('remove(nxupd_dest)');
       mode = 'failed';
-      NXInstaller.title.text = 'The update could not be installed';
-      NXInstaller.body.text = 'The game could not replace its own file on the SD card. Nothing was changed.';
-      NXInstaller.footer.text = '[A] Try again     [B] Later';
+      NXScreens.result(NXScreens.UPDATE_NOT_INSTALLED);
       NXInstaller.log('update: install failed (rename), nothing changed');
       return;
     }
-    NXInstaller.drawBar(1);
-    NXInstaller.percentText.text = '100 %';
-    NXInstaller.title.text = 'Updated to $latest';
     NXInstaller.log('update: installed, asking to reopen the game');
     mode = 'restart';
-    NXInstaller.body.text = 'Version $latest is installed. Close the game and open it again to play it.';
-    NXInstaller.footer.text = '[A] Close the game';
+    NXScreens.result(NXScreens.UPDATED, latest);
     shot('installed');
   }
 
@@ -467,10 +449,7 @@ class NXUpdater
     mode = 'failed';
     var error:String = untyped __cpp__('::String(nxupd_progress.error)');
     NXInstaller.log('update: ${cancelled ? "cancelled" : "FAILED"}: $error');
-    NXInstaller.percentText.visible = false;
-    NXInstaller.title.text = cancelled ? 'Update cancelled' : 'The update stopped';
-    NXInstaller.body.text = (cancelled ? 'Nothing was changed.' : 'Nothing was changed. Check the internet connection and try again.\n\n($error)');
-    NXInstaller.footer.text = '[A] Try again     [B] Play without updating';
+    NXScreens.result(cancelled ? NXScreens.UPDATE_CANCELLED : NXScreens.UPDATE_FAILED, error);
     shot('failed');
   }
 
@@ -480,7 +459,7 @@ class NXUpdater
     mode = '';
     active = false;
     stage.removeEventListener(Event.ENTER_FRAME, onFrame);
-    if (NXInstaller.screen != null) NXInstaller.hideScreen();
+    NXInstaller.hideScreen();
     var go = next;
     next = null;
     if (go != null) go();

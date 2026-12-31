@@ -2,15 +2,9 @@ package nx.installer;
 
 import lime.ui.Gamepad;
 import lime.ui.GamepadButton;
-import openfl.display.Bitmap;
-import openfl.display.BitmapData;
-import openfl.display.Shape;
-import openfl.display.Sprite;
 import openfl.display.Stage;
 import openfl.events.Event;
 import openfl.events.KeyboardEvent;
-import openfl.text.TextField;
-import openfl.text.TextFormat;
 
 /**
  * Asset installer of the asset-less Switch build (-DNX_SD_ASSETS), run by ApplicationMain before lime loads any
@@ -25,7 +19,9 @@ import openfl.text.TextFormat;
  * 3. When everything is in place, it asks to close and reopen the game, which then starts clean with the files of the
  *    SD card (relaunching through hbloader in the same process is not reliable on the console, see NXUpdater).
  *
- * Native part: nx_install_core.h (manifest, checks, state) and nx_install_download.h (libcurl).
+ * Without internet, the same screen explains how to copy the files from a computer (a QR code opens docs/GAME_FILES.md).
+ *
+ * Native part: nx_install_core.h (manifest, checks, state) and nx_install_download.h (libcurl). Screens: NXScreens.
  */
 @:buildXml("<files id='haxe'><compilerflag value='-I${NX_INSTALLER_DIR}'/></files>")
 @:cppFileCode('
@@ -93,7 +89,7 @@ static int nxinst_online(void)
 }
 
 ')
-@:allow(nx.installer.NXUpdater)
+@:allow(nx.installer)
 class NXInstaller
 {
   static inline final MANIFEST:String = 'romfs:/nx/assets-manifest.tsv';
@@ -120,13 +116,7 @@ class NXInstaller
 
   static var stage:Stage;
   static var onReady:Void->Void;
-  static var screen:Sprite;
-  static var title:TextField;
-  static var body:TextField;
-  static var footer:TextField;
-  static var bar:Shape;
-  static var percentText:TextField;
-  static var note:TextField;
+  static var screenOpen:Bool = false;
   static var mode:String = '';
   static var neededFiles:Int = 0;
   static var neededBytes:Float = 0;
@@ -177,8 +167,6 @@ class NXInstaller
     }
     showScreen();
     showOffer();
-    syncLabels();
-    log('screen: font "${textFont()}", title "${title.text}" measured ${Math.round(title.textWidth)}x${Math.round(title.textHeight)}');
     #if NX_DEV_TOOLS
     // Test builds: installer_autostart=true in nx_devtools.cfg starts the download without input (Citron runs).
     var cfg:String = nx.NXAssetRoot.ROOT + 'nx_devtools.cfg';
@@ -195,34 +183,9 @@ class NXInstaller
 
   static function showScreen():Void
   {
-    screen = new Sprite();
-    // Plain rectangles only: OpenFL draws those without Cairo, which Switch builds don't have.
-    fillRect(0, 0, 1280, 720, 0x140C22); // background
-    fillRect(0, 0, 1280, 96, 0x2B1450); // title band
-    fillRect(0, 96, 1280, 4, 0xF2388F);
-    fillRect(0, 626, 1280, 94, 0x1F1238); // buttons band
-    fillRect(0, 624, 1280, 2, 0x31A2FD);
-    title = makeText(60, 24, 1160, 34, 0xFFFFFF);
-    body = makeText(60, 120, 1160, 21, 0xD8D8D8);
-    footer = makeText(60, 640, 1160, 22, 0xFFFFFF);
-    percentText = makeText(60, 500, 1160, 56, 0xFFFFFF);
-    note = makeText(60, 120, 1160, 21, 0x9FD3FF);
-    percentText.visible = false;
-    note.visible = false;
-    bar = new Shape();
-    bar.x = 60;
-    bar.y = 590;
-    screen.addChild(bar);
-    // OpenFL only draws a TextField on screen with lime's Cairo backend, which Switch builds don't have; like FlxText,
-    // each text is drawn into a bitmap instead (see syncLabels).
-    for (field in [title, body, footer, percentText, note])
-    {
-      var image:Bitmap = new Bitmap();
-      labels.push({field: field, image: image, drawn: null});
-      screen.addChild(image);
-    }
-    syncLabels();
-    stage.addChild(screen);
+    if (screenOpen) return;
+    screenOpen = true;
+    NXScreens.open(stage, NXUpdater.version());
     stage.addEventListener(Event.ENTER_FRAME, onFrame);
     stage.addEventListener(KeyboardEvent.KEY_DOWN, onKey);
     for (gamepad in Gamepad.devices)
@@ -230,43 +193,10 @@ class NXInstaller
     Gamepad.onConnect.add(watchGamepad);
   }
 
-  static function fillRect(x:Float, y:Float, width:Float, height:Float, color:Int):Void
-  {
-    screen.graphics.beginFill(color);
-    screen.graphics.drawRect(x, y, width, height);
-    screen.graphics.endFill();
-  }
-
-  static var labels:Array<{field:TextField, image:Bitmap, drawn:Null<String>}> = [];
-
-  /**
-   * Redraws the bitmap of every text whose content, position or visibility changed.
-   */
-  static function syncLabels():Void
-  {
-    for (label in labels)
-    {
-      var field:TextField = label.field;
-      label.image.visible = field.visible && field.text.length > 0;
-      label.image.x = field.x;
-      label.image.y = field.y;
-      if (!label.image.visible || label.drawn == field.text) continue;
-      var height:Int = Std.int(Math.max(1, Math.min(field.textHeight + 8, field.height)));
-      var bitmap:BitmapData = new BitmapData(Std.int(field.width), height, true, 0);
-      bitmap.draw(field);
-      if (label.image.bitmapData != null) label.image.bitmapData.dispose();
-      label.image.bitmapData = bitmap;
-      label.drawn = field.text;
-    }
-  }
-
-  static var screenFont:Null<String> = null;
-
   /**
    * OpenFL's Noto fonts (SIL OFL) ship in the .nro's RomFS. lime registers them with a path under the asset root (the
    * SD card), where they don't exist; OpenFL skips a registered font that fails to load and takes the next one with the
-   * same name, so these copies are used, both by this screen and by the game (Switch has no system fonts), and the SD
-   * card gets no extra files.
+   * same name, so these copies are used by the game (Switch has no system fonts), and the SD card gets no extra files.
    */
   static function registerRomfsFonts():Void
   {
@@ -281,36 +211,12 @@ class NXInstaller
         var font:Null<openfl.text.Font> = openfl.text.Font.fromBytes(openfl.utils.ByteArray.fromBytes(bytes));
         if (font == null || font.fontName == null) continue;
         openfl.text.Font.registerFont(font);
-        if (name == 'NotoSans-Regular.ttf') screenFont = font.fontName;
       }
       catch (e:Dynamic)
       {
         log('fonts: could not load romfs:/assets/fonts/$name: $e');
       }
     }
-  }
-
-  /**
-   * Embedded fonts are looked up by their exact registered name ("_sans" would find nothing).
-   */
-  static function textFont():String
-  {
-    return screenFont ?? '_sans';
-  }
-
-  static function makeText(x:Float, y:Float, width:Float, size:Int, color:Int):TextField
-  {
-    var field:TextField = new TextField();
-    field.embedFonts = true;
-    field.defaultTextFormat = new TextFormat(textFont(), size, color);
-    field.x = x;
-    field.y = y;
-    field.width = width;
-    field.height = 520;
-    field.multiline = true;
-    field.wordWrap = true;
-    field.selectable = false;
-    return field;
   }
 
   /** False once the screen is gone (NXUpdater leaving it): the game then gets the buttons alone. */
@@ -321,15 +227,13 @@ class NXInstaller
    */
   static function hideScreen():Void
   {
+    if (!screenOpen) return;
+    screenOpen = false;
     inputEnabled = false;
     stage.removeEventListener(Event.ENTER_FRAME, onFrame);
     stage.removeEventListener(KeyboardEvent.KEY_DOWN, onKey);
     Gamepad.onConnect.remove(watchGamepad);
-    if (screen != null && screen.parent != null) screen.parent.removeChild(screen);
-    for (label in labels)
-      if (label.image.bitmapData != null) label.image.bitmapData.dispose();
-    labels = [];
-    screen = null;
+    NXScreens.close();
   }
 
   static function watchGamepad(gamepad:Gamepad):Void
@@ -337,7 +241,8 @@ class NXInstaller
     gamepad.onButtonDown.add(function(button:GamepadButton)
     {
       if (!inputEnabled) return;
-      // SDL reports the Switch's right face button (A) as B, the bottom one (B) as A and the top one (X) as Y.
+      // SDL reports the Switch's right face button (A) as B, the bottom one (B) as A, the top one (X) as Y and
+      // the left one (Y) as X.
       if (NXUpdater.active)
       {
         switch (button)
@@ -352,6 +257,8 @@ class NXInstaller
       switch (button)
       {
         case GamepadButton.B: onConfirm();
+        case GamepadButton.A: onBack();
+        case GamepadButton.X: onSteps();
         case GamepadButton.START: onExit();
         default:
       }
@@ -369,27 +276,22 @@ class NXInstaller
     }
     if (event.keyCode == 13) onConfirm(); // Enter
     else if (event.keyCode == 27) onExit(); // Escape
+    else if (event.keyCode == 89) onSteps(); // Y
+    else if (event.keyCode == 66) onBack(); // B
+  }
+
+  static function isOnline():Bool
+  {
+    // -1 (the console cannot tell) counts as connected: the download itself will say.
+    return untyped __cpp__('nxinst_online() != 0');
   }
 
   static function showOffer():Void
   {
     mode = 'offer';
-    var version:String = untyped __cpp__('::String(nxinst_manifest.version)');
-    var commit:String = untyped __cpp__('::String(nxinst_manifest.commit)');
-    var total:Int = untyped __cpp__('(int)nxinst_manifest.count');
-    var resuming:Bool = neededFiles < total;
-    title.text = resuming ? 'Resume download: ${formatBytes(neededBytes)} left ($neededFiles of $total files)' : 'Game files needed';
-    body.text = 'This port doesn\'t include Friday Night Funkin\'s art, music, charts or videos. '
-      + 'They can be downloaded now from The Funkin\' Crew\'s official GitHub repository (FunkinCrew/funkin.assets, files for v$version) '
-      + 'to sdmc:/switch/Friday-Night-Funkin/assets/.\n\n'
-      + 'Download: ${formatBytes(neededBytes)} ($neededFiles of $total files). Free space needed: about ${formatBytes(neededBytes * 1.1 + 50 * 1024 * 1024)}.\n\n'
-      + 'These files are proprietary content of The Funkin\' Crew Inc., protected by copyright and trademark laws. '
-      + 'Keep them for your own use; don\'t share them.\n\n'
-      + 'Without internet on the console: on a computer, download github.com/FunkinCrew/funkin.assets/archive/$commit.zip, '
-      + 'extract it and copy everything inside its folder to /switch/Friday-Night-Funkin/assets/ on the SD card '
-      + '(so that assets/preload/ exists), then open the game again.';
-    footer.text = '[A] Download     [+] Exit';
-    drawBar(0);
+    NXScreens.filesNeeded(formatBytes(neededBytes), formatBytes(neededBytes * 1.1 + 50 * 1024 * 1024), neededFiles,
+      untyped __cpp__('(int)nxinst_manifest.count'), isOnline());
+    NXUpdater.shot('files');
   }
 
   static function onConfirm():Void
@@ -398,12 +300,25 @@ class NXInstaller
     else if (mode == 'restart') onExit();
   }
 
+  /** The steps to copy the files from a computer. */
+  static function onSteps():Void
+  {
+    if (mode != 'offer' && mode != 'failed') return;
+    mode = 'steps';
+    NXScreens.pcSteps(untyped __cpp__('::String(nxinst_manifest.version)'));
+    NXUpdater.shot('steps');
+  }
+
+  static function onBack():Void
+  {
+    if (mode == 'steps') showOffer();
+  }
+
   static function onExit():Void
   {
     if (mode == 'downloading')
     {
       untyped __cpp__('nxinst_progress.cancel = 1');
-      footer.text = 'Stopping...';
       return;
     }
     lime.system.System.exit(0);
@@ -412,37 +327,22 @@ class NXInstaller
   static var downloadStarted:Float = 0;
   static var lastLoggedPercent:Int = -1;
   static var lastLoggedWait:Int = 0;
+  /** When the progress was last drawn; drawing it every frame would take time from the download. */
+  static var lastDrawn:Float = -1;
 
   static function startDownload():Void
   {
-    var online:Int = untyped __cpp__('nxinst_online()');
-    if (online == 0)
+    if (!isOnline())
     {
       log('download: not started, the console is not connected to the internet (nifm)');
-      mode = 'failed';
-      title.text = 'No internet connection';
-      body.text = 'Connect the console to the internet (System Settings > Internet) and try again, '
-        + 'or copy the files from a computer:\n\n'
-        + 'download github.com/FunkinCrew/funkin.assets/archive/${untyped __cpp__('::String(nxinst_manifest.commit)')}.zip, '
-        + 'extract it and copy everything inside its folder to /switch/Friday-Night-Funkin/assets/ on the SD card '
-        + '(so that assets/preload/ exists), then open the game again.';
-      footer.text = '[A] Try again     [+] Exit';
+      showOffer();
       return;
     }
     mode = 'downloading';
     downloadStarted = haxe.Timer.stamp();
     lastLoggedPercent = -1;
     log('download: start, ${formatBytes(neededBytes)} in $neededFiles files from raw.githubusercontent.com');
-    title.text = 'Downloading game files';
-    note.text = 'Downloading the official game files from The Funkin\' Crew\'s GitHub repository (FunkinCrew/funkin.assets). '
-      + 'Nothing else on your console is changed: the files only go to /switch/Friday-Night-Funkin/assets/, and each one is checked '
-      + 'against its official fingerprint (SHA-256) before it is kept.\n\n'
-      + 'If the connection drops or the game is closed, the files already downloaded are kept and the download continues from there.';
-    note.visible = true;
-    percentText.visible = true;
-    percentText.text = '0 %';
-    body.y = 340;
-    footer.text = 'Keep the console on and connected.     [+] Stop (continue later)';
+    lastDrawn = -1;
     untyped __cpp__('memset((void *)&nxinst_progress, 0, sizeof(nxinst_progress))');
     var version:String = lime.app.Application.current.meta.get('version') ?? '?';
     untyped __cpp__('snprintf(nxinst_progress.user_agent, sizeof(nxinst_progress.user_agent), "FunkinNX-installer/%s", {0}.utf8_str())', version);
@@ -455,7 +355,6 @@ class NXInstaller
 
   static function onFrame(_:Event):Void
   {
-    syncLabels();
     if (mode != 'downloading') return;
     var state:Int = untyped __cpp__('nxinst_progress.state');
     var done:Float = untyped __cpp__('(double)nxinst_progress.bytes_done');
@@ -465,21 +364,19 @@ class NXInstaller
     var rate:Float = untyped __cpp__('nxinst_progress.bytes_per_second');
     var waiting:Int = untyped __cpp__('nxinst_progress.waiting_seconds');
     var current:String = untyped __cpp__('::String(nxinst_progress.current)');
-    var line:String = '${formatBytes(done)} of ${formatBytes(total)}  ·  $filesDone of $filesTotal files';
-    if (rate > 0) line += '  ·  ${formatBytes(rate)}/s';
     // Many small files come first, so neither bytes nor files alone give a fair estimate; average both fractions.
     var fraction:Float = total > 0 && filesTotal > 0 ? (done / total + filesDone / filesTotal) / 2 : 0;
-    var elapsed:Float = haxe.Timer.stamp() - downloadStarted;
-    if (fraction > 0.02 && fraction < 1) line += '  ·  about ${formatTime(elapsed * (1 - fraction) / fraction)} left';
-    if (waiting > 0)
+    var now:Float = haxe.Timer.stamp();
+    var elapsed:Float = now - downloadStarted;
+    if (lastDrawn < 0 || now - lastDrawn >= 0.5)
     {
+      lastDrawn = now;
       var status:Int = untyped __cpp__('(int)nxinst_progress.http_status');
-      if (status == 429 || status == 403) line += '\n\nGitHub is limiting downloads from your network for a moment. Downloaded files are kept. Continuing in ${waiting} s...';
-      else line += '\n\nConnection lost. Downloaded files are kept. Retrying in ${waiting} s...';
+      var stopping:Bool = untyped __cpp__('nxinst_progress.cancel != 0');
+      var left:String = fraction > 0.02 && fraction < 1 ? formatTime(elapsed * (1 - fraction) / fraction) : '';
+      NXScreens.filesProgress(formatBytes(done), formatBytes(total), filesDone, filesTotal, rate > 0 ? '${formatBytes(rate)}/s' : '', left, current, waiting,
+        status == 429 || status == 403, total > 0 ? done / total : 0, stopping);
     }
-    body.text = line + '\n\nNow: ' + current;
-    percentText.text = '${total > 0 ? Std.int(done / total * 100) : 0} %';
-    drawBar(total > 0 ? done / total : 0);
     var percent:Int = total > 0 ? Std.int(done / total * 100) : 0;
     if (percent >= lastLoggedPercent + 5)
     {
@@ -501,63 +398,32 @@ class NXInstaller
   static function finish():Void
   {
     untyped __cpp__('nxinst_write_state({0}.utf8_str())', assetsDir());
-    drawBar(1);
     var rate:Float = untyped __cpp__('nxinst_progress.bytes_per_second');
     log('download: done in ${Math.round(haxe.Timer.stamp() - downloadStarted)} s (${formatBytes(rate)}/s average), install state written');
     // No relaunch through hbloader (envSetNextLoad): a .nro started that way in this same process crashed during its
     // start on the console (NXUpdater, 2026-12-10). The player opens the game again.
     log('install: asking to reopen the game');
     mode = 'restart';
-    note.visible = false;
-    percentText.text = '100 %';
-    body.y = 120;
-    title.text = 'Game files ready';
-    body.text = 'Close the game and open it again to play.';
-    footer.text = '[A] / [+] Exit';
+    NXScreens.result(NXScreens.FILES_READY);
   }
 
   static function failed():Void
   {
-    note.visible = false;
-    percentText.visible = false;
-    body.y = 120;
     mode = 'failed';
     var error:String = untyped __cpp__('::String(nxinst_progress.error)');
     var status:Int = untyped __cpp__('(int)nxinst_progress.http_status');
     log('download: FAILED after ${Math.round(haxe.Timer.stamp() - downloadStarted)} s, HTTP $status: $error');
-    title.text = 'The download stopped';
-    var hint:String = 'Check the internet connection and try again. Files already downloaded are kept.';
-    if (status == 429 || status == 403) hint = 'GitHub is limiting downloads from your network right now. Try again later; files already downloaded are kept.';
-    else if (error.indexOf('SSL') != -1 || error.indexOf('certificate') != -1)
-      hint = 'Secure connection failed. Check that the console\'s date and time are correct (System Settings > System), then try again.';
-    body.text = '$hint\n\n($error)\n\nYou can also copy the files from a computer (see the previous screen).';
-    footer.text = '[A] Try again     [+] Exit';
+    var kind:Int = NXScreens.FILES_FAILED;
+    if (status == 429 || status == 403) kind = NXScreens.FILES_LIMITED;
+    else if (error.indexOf('SSL') != -1 || error.indexOf('certificate') != -1) kind = NXScreens.FILES_CLOCK;
+    NXScreens.result(kind, error);
   }
 
   static function onStopped():Void
   {
-    note.visible = false;
-    percentText.visible = false;
-    body.y = 120;
     log('download: stopped by the player after ${Math.round(haxe.Timer.stamp() - downloadStarted)} s');
     mode = 'failed';
-    title.text = 'Download stopped';
-    body.text = 'Files already downloaded are kept; the next time it continues from there.';
-    footer.text = '[A] Continue     [+] Exit';
-  }
-
-  static function drawBar(fraction:Float):Void
-  {
-    bar.graphics.clear();
-    bar.graphics.beginFill(0x3A2560);
-    bar.graphics.drawRect(0, 0, 1160, 18);
-    bar.graphics.endFill();
-    if (fraction > 0)
-    {
-      bar.graphics.beginFill(0xF2388F);
-      bar.graphics.drawRect(0, 0, 1160 * Math.min(1, fraction), 18);
-      bar.graphics.endFill();
-    }
+    NXScreens.result(NXScreens.FILES_STOPPED);
   }
 
   // ------------------------------------------------------------------ helpers

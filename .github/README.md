@@ -85,11 +85,13 @@ When the official files are missing, the game shows what it needs (size and numb
 - Each file is written as `.part`, checked against the SHA-256 listed in the build, and only then renamed. A lost connection is retried automatically; closing the game keeps everything downloaded so far, and the next launch continues from there.
 - When everything is in place, the game asks to be closed and opened again, and then loads normally. Later launches skip the check (a few milliseconds).
 
-**Without internet on the console:** on a computer, download the archive of the official repository at the commit shown on screen (`github.com/FunkinCrew/funkin.assets/archive/<commit>.zip`), extract it and copy everything inside its folder to `/switch/Friday-Night-Funkin/assets/`, so that `assets/preload/` exists. The game checks the files on the next launch.
+**Without internet on the console:** the screen shows a QR code and the steps (**Y**) to copy the files from a computer: [docs/GAME_FILES.md](../docs/GAME_FILES.md). The game checks the files on the next launch.
+
+The installer and update screens are in English, or in Spanish when the console is in Spanish.
 
 ## Updates
 
-Release builds (Switch 1 and Switch 2) check this repository's latest GitHub release at launch (only when the console is online; at most 7 seconds, otherwise the game just starts). When a newer version exists, a screen shows its notes and size:
+Release builds (Switch 1 and Switch 2) check this repository's latest GitHub release at launch (only when the console is online; at most 5 seconds; with no internet, no answer or nothing new the game just starts, with no screen). When a newer version exists, a screen shows its notes and size:
 
 - **A** downloads it, **B** plays the current version this time, **X** stops asking for that version (saved in `/switch/Friday-Night-Funkin/update.cfg`; a later version asks again).
 - The new `Funkin.nro` is written next to the running one as `Funkin.nro.new` and checked against the SHA-256 that GitHub publishes for the release asset. Only then is it swapped in; the previous `.nro` is kept as `Funkin.nro.old` until the next launch, so a failed or interrupted update never leaves the console without a working game.
