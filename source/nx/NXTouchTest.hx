@@ -30,7 +30,7 @@ private typedef TouchStep =
 /**
  * TOUCH: the whole game with fingers only (NXTouch), from the title screen to a song and back. The fingers go in where
  * the console's samples are read, so they follow the same way as real ones. TOUCH_SONGS=<song>:<variation>:<difficulty>,...
- * plays the start of each song instead. Pictures in logs/screens/touch-*.png.
+ * plays the start of each song instead, TOUCH_ONLY=<step>,... only those steps. Pictures in logs/screens/touch-*.png.
  */
 @:access(funkin.ui.mainmenu.MainMenuState)
 @:access(funkin.ui.title.TitleState)
@@ -75,7 +75,7 @@ class NXTouchTest
   static inline function now():Float
     return haxe.Timer.stamp();
 
-  public static function start(?list:String, from:Int = 1):Void
+  public static function start(?list:String, from:Int = 1, ?only:Array<String>):Void
   {
     running = true;
     NXTouch.force = true;
@@ -106,9 +106,10 @@ class NXTouchTest
         {name: 'Philly Nice (Pico): the pause button skips the scene', timeout: 90, poll: sceneStep.bind('philly-nice')},
         {name: 'Ugh: the pause button skips the video', timeout: 90, poll: videoStep}
       ];
+    if (only != null) steps = [for (i => step in steps) if (only.contains('${i + 1}')) step];
     results = [];
     index = from - 1;
-    if (from > 1) FlxG.switchState(() -> new MainMenuState());
+    if (from > 1 || only != null) FlxG.switchState(() -> new MainMenuState());
     trace('[AUTOTEST] TOUCH: ${steps.length} steps');
     begin();
   }
@@ -375,7 +376,7 @@ class NXTouchTest
     if (options == null)
     {
       if (phase == 0) menuStep('options', () -> false);
-      if (phase < 8) return phase == 0 ? null : false;
+      if (phase < 9) return phase == 0 ? null : false;
       return Std.isOfType(FlxG.state, MainMenuState) && waited(1) ? true : null;
     }
     if (phase == 0) next();
@@ -391,6 +392,19 @@ class NXTouchTest
     {
       case 1:
         if (!waited(1)) return null;
+        // This page fits in the screen: a drag leaves it as it is.
+        if (count == 0)
+        {
+          count = 1;
+          number = page.items.selectedIndex;
+          scrolled = FlxG.camera.scroll.y;
+          drag(640, 560, 640, 160, 12);
+          drag(640, 160, 640, 460, 12);
+          return null;
+        }
+        trace('[AUTOTEST] options after two drags: chosen ${page.items.selectedIndex} (before $number), camera ${FlxG.camera.scroll.y} (before $scrolled)');
+        reason = 'a drag moved the page of the options, which fits in the screen';
+        if (page.items.selectedIndex != number || Math.abs(FlxG.camera.scroll.y - scrolled) > 1) return false;
         options.optionsCodex.switchPage(Preferences);
         next();
       case 2:
@@ -426,10 +440,14 @@ class NXTouchTest
         reason = 'the last entry is at $y after going to the end';
         if (y < 300 || y > 560) return false;
         shot('preferences-end');
+        next();
+      case 6:
+        // Not in the update of the picture, which stops the game for a moment.
+        if (!waited(1)) return null;
         number = now();
         back(3);
         next();
-      case 6:
+      case 7:
         reason = 'the back button did not go back';
         if (Std.isOfType(page, OptionsMenu))
         {
@@ -437,7 +455,7 @@ class NXTouchTest
           next();
         }
         else if (waited(1)) return false;
-      case 7:
+      case 8:
         reason = 'three taps on the back button left more than one page';
         if (!Std.isOfType(page, OptionsMenu)) return false;
         if (!waited(1.5)) return null;
@@ -502,7 +520,13 @@ class NXTouchTest
     var ps = PlayState.instance;
     if (phase == 0)
     {
-      if (!waited(1)) return null;
+      // Out of the song before, as a player would.
+      if (count == 0)
+      {
+        count = 1;
+        FlxG.switchState(() -> new MainMenuState());
+      }
+      if (!Std.isOfType(FlxG.state, MainMenuState) || !waited(2)) return null;
       @:privateAccess NXRegressionSuite.launchStory('week7');
       next();
       return null;

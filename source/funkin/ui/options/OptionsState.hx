@@ -283,6 +283,9 @@ class OptionsMenu extends Page<OptionsMenuPageName>
     #if FEATURE_TOUCH_CONTROLS
     FlxG.touches.swipeThreshold.y = 100;
     #end
+    #if switch
+    if (nx.controls.NXTouch.layout) items.scroll = new nx.controls.NXTouchScroll(items, FlxG.camera, camFocusPoint, 35);
+    #end
   }
 
   public function addSaveDataOptionsItem(saveDataMenu:SaveDataMenu):Void

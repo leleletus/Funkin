@@ -179,8 +179,11 @@ class NXAutoTest
         var at:Int = scenario.indexOf("TOUCH_SONGS=");
         // TOUCH_FROM=<step> starts at a step that leaves from the main menu.
         var from:Int = scenario.indexOf("TOUCH_FROM=");
+        // TOUCH_ONLY=<step>,<step>,... plays those, also from the main menu.
+        var only:Int = scenario.indexOf("TOUCH_ONLY=");
         NXTouchTest.start(at == -1 ? null : scenario.substr(at + "TOUCH_SONGS=".length).split(" ")[0],
-          from == -1 ? 1 : Std.parseInt(scenario.substr(from + "TOUCH_FROM=".length)) ?? 1);
+          from == -1 ? 1 : Std.parseInt(scenario.substr(from + "TOUCH_FROM=".length)) ?? 1,
+          only == -1 ? null : scenario.substr(only + "TOUCH_ONLY=".length).split(" ")[0].split(","));
       }
       #end
       else if (scenario.indexOf("SCREENSHOTS") != -1)

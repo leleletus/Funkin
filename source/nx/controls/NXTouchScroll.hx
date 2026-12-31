@@ -10,7 +10,7 @@ import funkin.util.TouchUtil;
 /**
  * A long list of options moved with the finger, like the songs of Freeplay: the page goes with it and keeps going when it
  * is thrown. The chosen entry only changes when it would leave the screen. With the buttons the camera follows the chosen
- * entry again, as always.
+ * entry again, as always. A list that fits in the screen does not move.
  */
 class NXTouchScroll<T:MenuListItem>
 {
@@ -22,9 +22,6 @@ class NXTouchScroll<T:MenuListItem>
 
   static inline var SLOWEST:Float = 25;
   static inline var FASTEST:Float = 5000;
-
-  /** The lowest place of the screen for the chosen entry, over the description. */
-  static inline var LOWEST:Float = 520;
 
   static inline var ITEM_HEIGHT:Float = 70;
 
@@ -47,7 +44,7 @@ class NXTouchScroll<T:MenuListItem>
   var sideways:Bool = false;
   var velocity:Float = 0;
 
-  /** `margin`: the one of the camera's dead zone, above and below. */
+  /** `margin`: what stays free under the last entry, and under the chosen one while the page moves. */
   public function new(list:MenuTypedList<T>, camera:FlxCamera, follow:FlxObject, margin:Float, columns:Int = 1)
   {
     this.list = list;
@@ -143,14 +140,15 @@ class NXTouchScroll<T:MenuListItem>
   {
     var index:Int = list.selectedIndex;
     var y:Float = list.members[index].y - camera.scroll.y;
-    var step:Int = y < 0 ? columns : y > LOWEST ? -columns : 0;
+    var lowest:Float = camera.height - margin - ITEM_HEIGHT + 1;
+    var step:Int = y < 0 ? columns : y > lowest ? -columns : 0;
     if (step == 0) return;
 
     var i:Int = index + step;
     while (i >= 0 && i < list.length)
     {
       y = list.members[i].y - camera.scroll.y;
-      if (list.members[i].available && (step > 0 ? y >= 0 : y <= LOWEST))
+      if (list.members[i].available && (step > 0 ? y >= 0 : y <= lowest))
       {
         list.selectItem(i);
         return;
